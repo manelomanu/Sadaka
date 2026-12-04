@@ -1,7 +1,7 @@
 {
   "name": "Sadaka",
   "short_name": "Sadaka",
-  "description": "Ayuda directa post-catástrofe por Bitcoin Lightning.",
+  "description": "Direct post-disaster aid over Bitcoin Lightning.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0b1020",

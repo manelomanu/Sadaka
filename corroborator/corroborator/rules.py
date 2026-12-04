@@ -72,7 +72,7 @@ def evaluate(signals: Sequence[InstitutionalSignal],
     spec = spec_for(criteria.crisis_type)
     if not spec.point_level:
         raise NotImplementedError(
-            "los tipos agregados (conflicto) usan evaluate_conflict, no evaluate")
+            "aggregated types (conflict) use evaluate_conflict, not evaluate")
 
     # Threshold: only institutional sources of the requested type above the severity.
     inst = [s for s in signals

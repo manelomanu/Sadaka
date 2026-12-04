@@ -10,7 +10,7 @@ import OTS from 'opentimestamps';
 import { RELAYS, KIND, eventTag, arg } from './common.mjs';
 
 const dir = arg('dir'); const event = arg('event', 'prueba');
-if (!dir) { console.error('uso: node publicar.mjs --dir=<carpeta> [--event=prueba]'); process.exit(2); }
+if (!dir) { console.error('usage: node publicar.mjs --dir=<folder> [--event=prueba]'); process.exit(2); }
 const read = (f) => readFileSync(join(dir, f), 'utf8');
 const claim = {
   v: 1,
@@ -29,10 +29,10 @@ const ev = finalizeEvent({
   content,
 }, generateSecretKey());
 
-console.log(`Registro: ${(content.length / 1024).toFixed(1)} KB, evento Nostr ${ev.id}`);
+console.log(`Record: ${(content.length / 1024).toFixed(1)} KB, Nostr event ${ev.id}`);
 const pool = new SimplePool();
 const res = await Promise.allSettled(pool.publish(RELAYS, ev));
-res.forEach((r, i) => console.log(`  ${RELAYS[i]}: ${r.status === 'fulfilled' ? 'publicado' : 'fallo (' + (r.reason?.message || r.reason) + ')'}`));
+res.forEach((r, i) => console.log(`  ${RELAYS[i]}: ${r.status === 'fulfilled' ? 'published' : 'failed (' + (r.reason?.message || r.reason) + ')'}`));
 pool.close(RELAYS);
 
 // Anchoring: the Nostr event id commits to all its content.
@@ -40,8 +40,8 @@ const detached = OTS.DetachedTimestampFile.fromHash(new OTS.Ops.OpSHA256(), Buff
 try {
   await OTS.stamp(detached);
   writeFileSync(join(dir, 'registro.ots'), Buffer.from(detached.serializeToBytes()));
-  console.log('Anclaje OpenTimestamps: pendiente de confirmar en un bloque (unas horas). Guardado registro.ots');
-} catch (e) { console.log('Anclaje OpenTimestamps falló: ' + e.message); }
+  console.log('OpenTimestamps anchoring: pending confirmation in a block (a few hours). Saved registro.ots');
+} catch (e) { console.log('OpenTimestamps anchoring failed: ' + e.message); }
 writeFileSync(join(dir, 'nostr-event.json'), JSON.stringify(ev, null, 1));
-console.log(`Hecho. Que un donante lo compruebe con: node donante.mjs --event=${event}`);
+console.log(`Done. A donor can check it with: node donante.mjs --event=${event}`);
 process.exit(0);

@@ -42,7 +42,7 @@ process.env.GUARDIAN_PUBKEYS = guardians.map((g) => g.pubkey).join(',');
 const relayPath = fileURLToPath(new URL('./relay.mjs', import.meta.url));
 const relay = spawn('node', [relayPath], { env: { ...process.env, RELAY_PORT: String(PORT) } });
 await new Promise<void>((resolve) => {
-  const onData = (d: Buffer) => { if (d.toString().includes('escuchando')) { relay.stdout.off('data', onData); resolve(); } };
+  const onData = (d: Buffer) => { if (d.toString().includes('listening')) { relay.stdout.off('data', onData); resolve(); } };
   relay.stdout.on('data', onData);
   setTimeout(resolve, 1500);
 });
@@ -53,7 +53,7 @@ const { ADJ_SK, ADJ_PK } = await import('../src/config.js');
 const { issueChallenge, certifyClaim, ingestAuthorization } = await import('../src/adjudicator.js');
 const { startRelayListener } = await import('../src/relay-listener.js');
 
-console.log('\nRound-trip del RECLAMO por relays (listener + núcleo REALES)\n');
+console.log('\nCLAIM round-trip over relays (REAL listener + core)\n');
 console.log('  relay:', RELAY, '  db temporal:', tmpDir);
 console.log('  adjudicador:', ADJ_PK.slice(0, 12) + '…\n');
 
@@ -70,7 +70,7 @@ const auth = {
 const content = JSON.stringify(auth);
 const authEvents = guardians.map((g) => finalizeEvent({ kind: KIND.EVENT_AUTHORIZATION, created_at: now(), tags: [['d', EVENT_ID]], content }, g.sk));
 ingestAuthorization(authEvents);
-console.log('  evento sembrado:', EVENT_ID, '\n');
+console.log('  event seeded:', EVENT_ID, '\n');
 
 // --- Starts the REAL listener ------------------------------------------------
 const pool = new SimplePool();
@@ -106,24 +106,24 @@ function signClaim(cliSk: Uint8Array, cliPk: string, nonce: string) {
 }
 
 // === ROUND 1: happy challenge + claim → certificate ==========================
-console.log('── RONDA 1: challenge + claim (ida y vuelta) ──');
+console.log('── ROUND 1: challenge + claim (round trip) ──');
 const cliSk = generateSecretKey(); const cliPk = getPublicKey(cliSk);
 const ch1 = await sendAndAwait({ request_id: 'rid_ch1', type: 'challenge', event_id: EVENT_ID }, cliSk, cliPk);
-check(!!ch1 && ch1.ok === true && typeof ch1.nonce === 'string', `challenge por relays → nonce (${ch1?.nonce?.slice(0, 10)}…)`);
+check(!!ch1 && ch1.ok === true && typeof ch1.nonce === 'string', `challenge over relays → nonce (${ch1?.nonce?.slice(0, 10)}…)`);
 const claim1 = signClaim(cliSk, cliPk, ch1.nonce);
 const cl1 = await sendAndAwait({ request_id: claim1.id, type: 'claim', claim: claim1 }, cliSk, cliPk);
-check(!!cl1 && cl1.ok === true && !!cl1.claim_id && !!cl1.certificate, 'claim por relays → certificado (núcleo real)');
+check(!!cl1 && cl1.ok === true && !!cl1.claim_id && !!cl1.certificate, 'claim over relays → certificate (real core)');
 
 // === ROUND 2: retry from the SAME device → already_pending (no double spend) ==
-console.log('\n── RONDA 2: reintento idempotente (mismo device_anchor) ──');
+console.log('\n── ROUND 2: idempotent retry (same device_anchor) ──');
 const cliSk2 = generateSecretKey(); const cliPk2 = getPublicKey(cliSk2);
 const ch2 = await sendAndAwait({ request_id: 'rid_ch2', type: 'challenge', event_id: EVENT_ID }, cliSk2, cliPk2);
 const claim2 = signClaim(cliSk2, cliPk2, ch2.nonce); // same DEVICE_ANCHOR → same nullifier
 const cl2 = await sendAndAwait({ request_id: claim2.id, type: 'claim', claim: claim2 }, cliSk2, cliPk2);
-check(!!cl2 && cl2.ok === false && cl2.reason === 'already_pending', `reintento → already_pending (fue: ${cl2?.reason})`);
+check(!!cl2 && cl2.ok === false && cl2.reason === 'already_pending', `retry → already_pending (was: ${cl2?.reason})`);
 
 // === ROUND 3: seen-set → a DUPLICATE gift-wrap produces no 2nd reply ==========
-console.log('\n── RONDA 3: seen-set (sobre duplicado) ──');
+console.log('\n── ROUND 3: seen-set (duplicate envelope) ──');
 const cliSk3 = generateSecretKey(); const cliPk3 = getPublicKey(cliSk3);
 const dupReq = { request_id: 'rid_dup', type: 'challenge', event_id: EVENT_ID };
 const dupWrap = wrapEvent(cliSk3, { publicKey: ADJ_PK }, JSON.stringify(dupReq));
@@ -135,12 +135,12 @@ await Promise.any(pool.publish([RELAY], dupWrap));
 await Promise.any(pool.publish([RELAY], dupWrap)); // SAME id (duplicate)
 await withTimeout(new Promise((r) => setTimeout(r, 1200)), 1300, null); // let it flow
 subDup.close();
-check(replies === 1, `sobre duplicado → ${replies} respuesta(s) (esperado 1: seen-set del listener real)`);
+check(replies === 1, `duplicate envelope → ${replies} reply(ies) (expected 1: seen-set of the real listener)`);
 
 // --- Shutdown ----------------------------------------------------------------
 listener.close();
 pool.close([RELAY]);
 relay.kill();
 try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
-console.log('\n' + (failed ? '❌ RELAY-CLAIM: algún check falló (ver arriba).' : '✅ RELAY-CLAIM OK: listener real + núcleo real por relays (challenge+claim, idempotencia, seen-set).'));
+console.log('\n' + (failed ? '❌ RELAY-CLAIM: some check failed (see above).' : '✅ RELAY-CLAIM OK: real listener + real core over relays (challenge+claim, idempotence, seen-set).'));
 process.exit(failed ? 1 : 0);

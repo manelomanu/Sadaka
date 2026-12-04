@@ -160,15 +160,15 @@ export async function proveLocation() {
     const { lowConfidence } = assessConfidence(pos);
     const insideGeofence = pointInPolygon(pos.lng, pos.lat, geofence.polygon);
     const coarseCell = coarseCellOf(pos.lat, pos.lng);
-    if (pos.injected) console.warn('[location] posición INYECTADA (VITE_DEMO_LAT/LNG) — demo, no es GPS real.');
+    if (pos.injected) console.warn('[location] INJECTED position (VITE_DEMO_LAT/LNG) — demo, not real GPS.');
     // Best-effort signal, NOT authoritative (see assessConfidence): degenerate reading
     // (no accuracy / huge radius). It does not block — acceptable-fraud doctrine.
-    if (lowConfidence) console.warn('[location] precisión baja/ausente — señal débil, no bloqueante (la detección real es nativa).');
+    if (lowConfidence) console.warn('[location] low/missing accuracy — weak signal, not blocking (real detection is native).');
     // Only the boolean, the cell and NON-positional diagnostics leave.
     return { ok: true, insideGeofence, coarseCell, accuracyM: Math.round(pos.accuracy) || null, lowConfidence, injected: pos.injected };
   } catch (e) {
     if (e instanceof LocationError) return { ok: false, error: e.code };
-    console.error('[location] fallo inesperado:', e);
+    console.error('[location] unexpected failure:', e);
     return { ok: false, error: 'position_unavailable' };
   }
 }

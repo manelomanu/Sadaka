@@ -3,7 +3,7 @@
 // and as a TCP client sends a framed random payload. It checks that it comes back
 // framed and with the bytes intact (it tests the relay's TCP↔UDP plumbing).
 //
-//   node prueba-local.mjs   → "PRUEBA OK" and exits 0, or fails and exits 1.
+//   node prueba-local.mjs   → "TEST OK" and exits 0, or fails and exits 1.
 
 import net from "node:net";
 import dgram from "node:dgram";
@@ -32,7 +32,7 @@ await once(cli, "connect");
 cli.write(enmarcar(payload));
 
 const limpiar = (codigo, msg) => { try { cli.end(); } catch {} try { eco.close(); } catch {} try { srv.close(); } catch {} console.log(msg); process.exit(codigo); };
-const t = setTimeout(() => limpiar(1, "PRUEBA FALLA: timeout"), 3000);
+const t = setTimeout(() => limpiar(1, "TEST FAILED: timeout"), 3000);
 
 let buf = Buffer.alloc(0);
 cli.on("data", (c) => {
@@ -45,6 +45,6 @@ cli.on("data", (c) => {
   const resp = buf.subarray(12, 12 + len);
   const ok = magicOk && resp.equals(esperado);
   limpiar(ok ? 0 : 1, ok
-    ? "PRUEBA OK: el relé reenvía TCP↔UDP y conserva los bytes exactos"
-    : `PRUEBA FALLA: magic=${magicOk} bytes=${resp.equals(esperado)}`);
+    ? "TEST OK: the relay forwards TCP↔UDP and preserves the exact bytes"
+    : `TEST FAILED: magic=${magicOk} bytes=${resp.equals(esperado)}`);
 });

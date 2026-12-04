@@ -26,7 +26,7 @@ def is_allowed(url: str, allowed_hosts: FrozenSet[str]) -> bool:
 
 def check_allowed(url: str, allowed_hosts: FrozenSet[str]) -> None:
     if not is_allowed(url, allowed_hosts):
-        raise AllowlistViolation(f"URL fuera del allowlist (o no-https): {url!r}")
+        raise AllowlistViolation(f"URL off the allowlist (or non-https): {url!r}")
 
 
 class _AllowlistRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -35,7 +35,7 @@ class _AllowlistRedirectHandler(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not is_allowed(newurl, self.allowed_hosts):
-            raise AllowlistViolation(f"redirect hacia fuera del allowlist: {newurl!r}")
+            raise AllowlistViolation(f"redirect off the allowlist: {newurl!r}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 

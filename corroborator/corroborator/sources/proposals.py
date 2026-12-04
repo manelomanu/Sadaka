@@ -28,13 +28,13 @@ IncomingProposal = Union[EventProposal, RegionEventProposal]
 
 def _as_int(v: Any, field: str) -> int:
     if isinstance(v, bool) or not isinstance(v, int):   # bool is a subclass of int
-        raise ProposalParseError(f"campo {field!r} debe ser entero, no {type(v).__name__}")
+        raise ProposalParseError(f"field {field!r} must be an integer, not {type(v).__name__}")
     return v
 
 
 def _as_str(v: Any, field: str) -> str:
     if not isinstance(v, str):
-        raise ProposalParseError(f"campo {field!r} debe ser str")
+        raise ProposalParseError(f"field {field!r} must be str")
     return v
 
 
@@ -42,7 +42,7 @@ def _as_nonempty_str(v: Any, field: str) -> str:
     """Mandatory NON-empty field. Empty would reopen the match-by-box-only hole."""
     s = _as_str(v, field)
     if not s:
-        raise ProposalParseError(f"campo {field!r} es obligatorio y no puede ir vacío")
+        raise ProposalParseError(f"field {field!r} is mandatory and cannot be empty")
     return s
 
 
@@ -50,35 +50,35 @@ def parse_incoming_proposal(raw: bytes) -> IncomingProposal:
     try:
         doc = json.loads(raw)
     except (ValueError, TypeError) as e:
-        raise ProposalParseError(f"JSON inválido: {e}")
+        raise ProposalParseError(f"invalid JSON: {e}")
     if not isinstance(doc, dict):
-        raise ProposalParseError("la propuesta debe ser un objeto JSON")
+        raise ProposalParseError("the proposal must be a JSON object")
 
     # Discrimination by version: v1 = EventProposal (quake/UCDP-point); v2 =
     # RegionEventProposal (corroborates with a table source, OCHA). Any other value => unknown.
     sv = _as_int(doc.get("schema_version"), "schema_version")
     if sv not in (PROPOSAL_SCHEMA_VERSION, REGION_PROPOSAL_SCHEMA_VERSION):
-        raise ProposalParseError(f"schema_version desconocido: {sv}")
+        raise ProposalParseError(f"unknown schema_version: {sv}")
 
     zone_raw = doc.get("zone")
     if not isinstance(zone_raw, list) or not zone_raw:
-        raise ProposalParseError("zone debe ser una lista no vacía de puntos")
+        raise ProposalParseError("zone must be a non-empty list of points")
     zone: List[Tuple[int, int]] = []
     for pt in zone_raw:
         if not isinstance(pt, list) or len(pt) != 2:
-            raise ProposalParseError("cada punto de zone debe ser [lat, lon]")
+            raise ProposalParseError("each zone point must be [lat, lon]")
         zone.append((_as_int(pt[0], "zone.lat"), _as_int(pt[1], "zone.lon")))
 
     src_raw = doc.get("sources_cited")
     if not isinstance(src_raw, list) or not src_raw:
-        raise ProposalParseError("sources_cited debe ser una lista no vacía")
+        raise ProposalParseError("sources_cited must be a non-empty list")
     sources: List[SourceCitation] = []
     for c in src_raw:
         if not isinstance(c, dict):
-            raise ProposalParseError("cada cita debe ser un objeto")
+            raise ProposalParseError("each citation must be an object")
         df = c.get("derives_from", [])
         if not isinstance(df, list) or not all(isinstance(x, str) for x in df):
-            raise ProposalParseError("derives_from debe ser lista de str")
+            raise ProposalParseError("derives_from must be a list of str")
         sources.append(SourceCitation(
             source=_as_str(c.get("source"), "source"),
             severity=_as_int(c.get("severity"), "severity"),

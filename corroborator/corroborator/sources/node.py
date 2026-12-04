@@ -85,7 +85,7 @@ def _confirm_incoming(incoming, *,
             ucdp_fetch=ucdp_fetch, ocha_fetch=ocha_fetch)
     if isinstance(incoming, EventProposal) and incoming.crisis_type == EARTHQUAKE:
         return _confirm_against_own(incoming, start=start, end=end, criteria=criteria, fetch=fetch)
-    raise ValueError(f"tipo/esquema de propuesta no soportado: {incoming.crisis_type!r}")
+    raise ValueError(f"unsupported proposal type/schema: {incoming.crisis_type!r}")
 
 
 def process_incoming(raw_proposal: bytes, *,
@@ -122,7 +122,7 @@ def receive_and_confirm(nostr_event: Dict, *,
     touching the network; the content remains UNtrusted and goes through the same Phase C guard
     (parse → dispatch-by-type → fetch from the node's own allowlist)."""
     if not verify_event(nostr_event):
-        raise ValueError("evento Nostr con firma/id inválidos")   # authorship gate (k-of-n)
+        raise ValueError("Nostr event with invalid signature/id")   # authorship gate (k-of-n)
     incoming = parse_incoming_proposal(nostr_event["content"].encode("utf-8"))
     return _confirm_incoming(
         incoming, start=start, end=end, criteria=criteria, fetch=fetch,

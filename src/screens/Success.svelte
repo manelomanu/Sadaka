@@ -22,7 +22,7 @@
     <div class="k" style="margin-bottom:6px;color:var(--muted);font-size:.9rem">{$t('preimageLabel')}</div>
     <div class="mono">{pay ? pay.preimage : '—'}</div>
     {#if pay && pay.simulated}
-      <div class="mock" style="margin-top:8px">MOCK · preimage SIMULADO (sin VITE_NWC_URL) — no es un pago real.</div>
+      <div class="mock" style="margin-top:8px">MOCK · SIMULATED preimage (no VITE_NWC_URL) — not a real payment.</div>
     {/if}
   </div>
 </div>

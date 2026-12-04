@@ -25,7 +25,7 @@ def test_our_event_id_matches_nostr_tools_for_all_vectors():
         our = hashlib.sha256(
             _serialize_for_id(v["pubkey"], v["created_at"], v["kind"], v["tags"], v["content"])
         ).hexdigest()
-        assert our == v["id"], f"id NIP-01 divergente para content={v['content'][:24]!r}"
+        assert our == v["id"], f"divergent NIP-01 id for content={v['content'][:24]!r}"
 
 
 def test_we_verify_an_event_signed_by_nostr_tools():

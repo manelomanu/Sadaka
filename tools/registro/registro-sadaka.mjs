@@ -31,7 +31,7 @@ export const TIPO_ANCLA_BLOCKHASH = 'ancla-blockhash';
 export function normalizarBlockhash(blockhash) {
   const bh = String(blockhash).trim().toLowerCase();
   if (!HEX32.test(bh)) {
-    throw new Error('blockhash inválido: se esperan 64 caracteres hex (32 bytes)');
+    throw new Error('invalid blockhash: 64 hex characters (32 bytes) expected');
   }
   return bh;
 }
@@ -51,7 +51,7 @@ export function itemsConAncla(items, blockhash) {
  */
 export function cerrarRondaSadaka(items, blockhash) {
   if (!Array.isArray(items) || items.length === 0) {
-    throw new Error('la ronda necesita al menos un ítem además del ancla');
+    throw new Error('the round needs at least one item besides the anchor');
   }
   return cerrarRonda(itemsConAncla(items, blockhash));
 }

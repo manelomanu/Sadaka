@@ -33,7 +33,7 @@ def _own_signals(ucdp_window=WIN, ocha_year=YEAR):
 
 def _a_conflict_proposal_raw():
     props = evaluate_conflict(_own_signals(), CC).proposals
-    assert props, "el fixture debe producir al menos una propuesta v2 (Sudán)"
+    assert props, "the fixture must produce at least one v2 proposal (Sudan)"
     return canonical_bytes(props[0])
 
 

@@ -26,7 +26,7 @@ let raw;
 try { raw = JSON.parse(readFileSync(CREDS, 'utf8')); }
 catch (e) {
   console.error(`\n[spike] No pude leer ${CREDS}: ${e.message}`);
-  console.error('[spike] Copia tools/.nwc-test.example.json → tools/.nwc-test.json con cadenas NWC reales.\n');
+  console.error('[spike] Copy tools/.nwc-test.example.json → tools/.nwc-test.json with real NWC strings.\n');
   process.exit(1);
 }
 // Accepts an array of strings, an array of {label,url}, or { connections, level2 }.
@@ -34,7 +34,7 @@ const connsIn = Array.isArray(raw) ? raw : (raw.connections || []);
 const conns = connsIn
   .map((c, i) => (typeof c === 'string' ? { label: `conn${i + 1}`, url: c } : { label: c.label || `conn${i + 1}`, url: c.url }))
   .filter((c) => typeof c.url === 'string' && c.url.startsWith('nostr+walletconnect://'));
-if (conns.length === 0) { console.error('[spike] Sin conexiones NWC válidas en el fichero.'); process.exit(1); }
+if (conns.length === 0) { console.error('[spike] No valid NWC connections in the file.'); process.exit(1); }
 
 const level2 = (raw.level2 || {});
 const SPEND_ENABLED = SPEND || level2.enabled === true;
@@ -47,7 +47,7 @@ const sats = (msat) => (msat == null ? null : Math.round(msat / 1000));
 // Relay of the NWC string (without exposing the secret): used to see which connections
 // SHARE a relay → the rate-limit bottleneck is per relay/provider.
 function relayOf(url) {
-  try { return new URL(url).searchParams.get('relay') || '(sin relay)'; } catch { return '(no parseable)'; }
+  try { return new URL(url).searchParams.get('relay') || '(no relay)'; } catch { return '(no parseable)'; }
 }
 async function timed(fn, timeoutMs = 15000) {
   const t = now();
@@ -62,17 +62,17 @@ async function timed(fn, timeoutMs = 15000) {
 const pct = (arr, p) => { if (!arr.length) return null; const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p / 100 * s.length))]; };
 
 console.log('\n========================================================');
-console.log(' SPIKE NWC multi-donante (ejecutor) — Fase 0');
+console.log(' SPIKE NWC multi-donor (executor) — Phase 0');
 console.log('========================================================');
-console.log(`Conexiones: ${conns.length}   Nivel 2 (gasto): ${SPEND_ENABLED ? `SÍ (${AMOUNT_SATS} sat/pago)` : 'no (solo lectura)'}`);
+console.log(`Conexiones: ${conns.length}   Nivel 2 (gasto): ${SPEND_ENABLED ? `YES (${AMOUNT_SATS} sat/payment)` : 'no (read-only)'}`);
 const relayGroups = conns.reduce((m, c) => { const r = relayOf(c.url); (m[r] ||= []).push(c.label); return m; }, {});
-console.log('Relays NWC (conexiones que comparten relay = mismo límite):');
+console.log('NWC relays (connections sharing a relay = same limit):');
 for (const [r, labels] of Object.entries(relayGroups)) console.log(`  ${r}  ←  ${labels.join(', ')}`);
 
 // ============================================================================
 //  LEVEL 1 — SNAPSHOT (read-only): connect, getInfo/getBalance/getBudget.
 // ============================================================================
-console.log('\n── NIVEL 1: snapshot de presupuestos vivos (solo lectura) ──');
+console.log('\n── LEVEL 1: snapshot of live budgets (read-only) ──');
 const clients = conns.map((c) => ({ ...c, client: new NWCClient({ nostrWalletConnectUrl: c.url }) }));
 
 const snapStart = now();
@@ -101,30 +101,30 @@ for (const r of level1) {
   console.log(`\n  ${head} ${r.label}  [${r.relay}]`);
   if (r.connected) {
     console.log(`     alias=${r.alias ?? '?'} pubkey=${r.pubkey ?? '?'}  balance=${r.balanceSats ?? '?'} sat`);
-    console.log(`     latencia: getInfo=${r.infoMs}ms  getBalance=${r.balanceMs}ms  getBudget=${r.budgetSupported ? r.budgetMs + 'ms' : 'NO SOPORTADO'}`);
+    console.log(`     latencia: getInfo=${r.infoMs}ms  getBalance=${r.balanceMs}ms  getBudget=${r.budgetSupported ? r.budgetMs + 'ms' : 'NOT SUPPORTED'}`);
     if (r.budget) console.log(`     budget: ${r.budget.usedSats}/${r.budget.totalSats} sat (periodo ${r.budget.period})`);
-    if (r.methods) console.log(`     métodos NIP-47: ${r.methods.join(', ')}`);
+    if (r.methods) console.log(`     NIP-47 methods: ${r.methods.join(', ')}`);
   } else {
     console.log(`     ERROR: ${r.error}`);
   }
 }
 const live = level1.filter((r) => r.connected);
-console.log(`\n  SNAPSHOT: ${live.length}/${conns.length} conexiones vivas, tomado en ${snapMs}ms (todas en paralelo).`);
+console.log(`\n  SNAPSHOT: ${live.length}/${conns.length} live connections, taken in ${snapMs}ms (all in parallel).`);
 
 // --- Rate-limit probe: burst of getBalance over ONE live connection -----------
 if (live.length) {
   const target = clients.find((c) => c.label === live[0].label);
   const BURST = 8;
-  console.log(`\n── Sonda de rate-limit: ${BURST}× getBalance en paralelo sobre "${target.label}" (${relayOf(target.url)}) ──`);
+  console.log(`\n── Rate-limit probe: ${BURST}× getBalance in parallel over "${target.label}" (${relayOf(target.url)}) ──`);
   const burstStart = now();
   const results = await Promise.all(Array.from({ length: BURST }, () => timed(() => target.client.getBalance())));
   const burstMs = ms(now() - burstStart);
   const oks = results.filter((r) => r.ok);
   const lat = oks.map((r) => r.ms);
-  console.log(`  ${oks.length}/${BURST} OK en ${burstMs}ms  ·  latencia p50=${pct(lat, 50)}ms p90=${pct(lat, 90)}ms máx=${lat.length ? Math.max(...lat) : '-'}ms`);
+  console.log(`  ${oks.length}/${BURST} OK in ${burstMs}ms  ·  latencia p50=${pct(lat, 50)}ms p90=${pct(lat, 90)}ms max=${lat.length ? Math.max(...lat) : '-'}ms`);
   const errs = results.filter((r) => !r.ok);
-  if (errs.length) console.log(`  ⚠️  ${errs.length} fallos en ráfaga (posible rate-limit): ${[...new Set(errs.map((e) => e.error))].join(' | ')}`);
-  else console.log('  sin errores en ráfaga → el relay/wallet aguanta esta concurrencia puntual.');
+  if (errs.length) console.log(`  ⚠️  ${errs.length} failures in the burst (possible rate-limit): ${[...new Set(errs.map((e) => e.error))].join(' | ')}`);
+  else console.log('  no errors in the burst → the relay/wallet withstands this one-off concurrency.');
 }
 
 // ============================================================================
@@ -135,9 +135,9 @@ let level2Report = null;
 if (SPEND_ENABLED) {
   console.log('\n── NIVEL 2: batch-fire (GASTA sats reales) ──');
   const funded = live.filter((r) => (r.balanceSats ?? 0) >= AMOUNT_SATS + 1 && (!r.methods || (r.methods.includes('pay_invoice') && r.methods.includes('make_invoice'))));
-  console.log(`  wallets financiadas y con pay/make_invoice: ${funded.map((f) => f.label).join(', ') || '(ninguna)'}`);
+  console.log(`  funded wallets with pay/make_invoice: ${funded.map((f) => f.label).join(', ') || '(none)'}`);
   if (funded.length < 2) {
-    console.log('  ⚠️  Hacen falta ≥2 wallets financiadas para el roundrobin. Nivel 2 OMITIDO.');
+    console.log('  ⚠️  ≥2 funded wallets are needed for the roundrobin. Level 2 SKIPPED.');
     level2Report = { skipped: true, reason: 'need>=2 funded' };
   } else {
     const fc = funded.map((f) => clients.find((c) => c.label === f.label));
@@ -147,7 +147,7 @@ if (SPEND_ENABLED) {
     const invoices = await Promise.all(fc.map((c) => timed(() => c.client.makeInvoice({ amount: amountMsat, description: `spike roundrobin ${c.label}` }))));
     const invMs = ms(now() - invStart);
     const madeOk = invoices.filter((r) => r.ok).length;
-    console.log(`  makeInvoice: ${madeOk}/${fc.length} OK en ${invMs}ms (paralelo)  ·  factura de un solo uso por wallet`);
+    console.log(`  makeInvoice: ${madeOk}/${fc.length} OK in ${invMs}ms (parallel)  ·  single-use invoice per wallet`);
 
     // 2) pair up: payer[i] pays the invoice of payee[(i+1)%k]
     const pairs = [];
@@ -166,12 +166,12 @@ if (SPEND_ENABLED) {
     const paidOk = pays.filter((r) => r.ok && r.value?.preimage);
     for (const r of pays) {
       if (r.ok && r.value?.preimage) console.log(`     ✅ ${r.from} → ${r.to}: ${r.ms}ms  preimage=${r.value.preimage.slice(0, 12)}…  fees=${sats(r.value.fees_paid) ?? '?'}sat`);
-      else console.log(`     ❌ ${r.from} → ${r.to}: ${r.ms}ms  ${r.ok ? 'SIN preimage' : 'ERROR: ' + r.error}`);
+      else console.log(`     ❌ ${r.from} → ${r.to}: ${r.ms}ms  ${r.ok ? 'NO preimage' : 'ERROR: ' + r.error}`);
     }
     const lat = paidOk.map((r) => r.ms);
     const tput = payMs > 0 ? (paidOk.length / (payMs / 1000)) : 0;
-    console.log(`\n  BATCH-FIRE: ${paidOk.length}/${pairs.length} pagos liquidados en ${payMs}ms (paralelo).`);
-    console.log(`  latencia de pago p50=${pct(lat, 50)}ms p90=${pct(lat, 90)}ms máx=${lat.length ? Math.max(...lat) : '-'}ms  ·  throughput≈${tput.toFixed(1)} pagos/s`);
+    console.log(`\n  BATCH-FIRE: ${paidOk.length}/${pairs.length} payments settled in ${payMs}ms (paralelo).`);
+    console.log(`  payment latency p50=${pct(lat, 50)}ms p90=${pct(lat, 90)}ms max=${lat.length ? Math.max(...lat) : '-'}ms  ·  throughput≈${tput.toFixed(1)} payments/s`);
     level2Report = { pairs: pairs.length, paidOk: paidOk.length, payMs, p50: pct(lat, 50), p90: pct(lat, 90), tput };
   }
 }
@@ -190,29 +190,29 @@ const balLat = live.map((r) => r.balanceMs);
 const nRelays = Object.keys(relayGroups).length;
 const budgetAny = live.some((r) => r.budgetSupported);
 
-console.log(`\n1) Multi-conexión viable: ${live.length}/${conns.length} conexiones NWC vivas en un solo proceso.`);
-console.log(`   Snapshot de ${live.length} presupuestos en ${snapMs}ms → un ejecutor SÍ puede fotografiar el estado antes de pagar.`);
+console.log(`\n1) Multi-connection viable: ${live.length}/${conns.length} live NWC connections in a single process.`);
+console.log(`   Snapshot of ${live.length} budgets in ${snapMs}ms → an executor CAN snapshot the state before paying.`);
 console.log(`   Lectura: getInfo p50=${pct(infoLat, 50)}ms, getBalance p50=${pct(balLat, 50)}ms.`);
-console.log(`   get_budget soportado por al menos una wallet: ${budgetAny ? 'SÍ' : 'NO'} → ${budgetAny ? 'presupuesto leíble directo' : 'si no, el ejecutor debe LLEVAR LA CUENTA del gasto él mismo (NWC a veces no expone budget)'}.`);
+console.log(`   get_budget supported by at least one wallet: ${budgetAny ? 'YES' : 'NO'} → ${budgetAny ? 'budget directly readable' : 'otherwise the executor must KEEP TRACK of the spending itself (NWC sometimes does not expose the budget)'}.`);
 if (SPEND_ENABLED && level2Report && !level2Report.skipped) {
-  console.log(`\n2) Batch-fire viable: ${level2Report.paidOk}/${level2Report.pairs} pagos en paralelo liquidados (preimage), ${level2Report.payMs}ms, ≈${level2Report.tput.toFixed(1)} pagos/s.`);
-  console.log('   makeInvoice de un solo uso + payInvoice en paralelo funcionan → el modelo de factura-de-un-solo-uso de DISTRIBUTION §4 se sostiene en la mecánica.');
+  console.log(`\n2) Batch-fire viable: ${level2Report.paidOk}/${level2Report.pairs} payments in parallel settled (preimage), ${level2Report.payMs}ms, ≈${level2Report.tput.toFixed(1)} payments/s.`);
+  console.log('   single-use makeInvoice + payInvoice in parallel work → the single-use-invoice model of DISTRIBUTION §4 holds up mechanically.');
 } else {
-  console.log('\n2) Batch-fire: NO ejecutado (Nivel 2 off o <2 wallets financiadas). Corre con --spend y 2+ wallets con sats para medirlo.');
+  console.log('\n2) Batch-fire: NOT run (Level 2 off or <2 funded wallets). Run with --spend and 2+ wallets with sats to measure it.');
 }
 
-console.log('\n3) Cuellos de botella (medidos + razonados):');
-console.log(`   · RELAY compartido por proveedor: ${nRelays} relay(s) distinto(s) para ${conns.length} conexiones. Varias conexiones del MISMO proveedor (p.ej. 2× Coinos) COMPARTEN su relay → el rate-limit es POR RELAY/PROVEEDOR, no por conexión. Es el límite dominante al escalar.`);
-console.log('   · LATENCIA por operación (cientos de ms típicos): cada comando NWC es un round-trip cifrado por relay Nostr. A mayor N en paralelo contra un mismo relay, la cola crece.');
-console.log('   · RATE-LIMIT de wallets custodiales (Coinos/Alby) y de relays: ráfagas grandes pueden ser throttled o cortadas (ver sonda arriba).');
-console.log('   · get_budget no universal → contabilidad propia obligatoria en el ejecutor.');
+console.log('\n3) Bottlenecks (measured + reasoned):');
+console.log(`   · RELAY shared per provider: ${nRelays} distinct relay(s) for ${conns.length} connections. Several connections from the SAME provider (e.g. 2× Coinos) SHARE its relay → the rate-limit is PER RELAY/PROVIDER, not per connection. It is the dominant limit when scaling.`);
+console.log('   · LATENCY per operation (hundreds of ms typical): each NWC command is an encrypted round-trip over a Nostr relay. The larger N in parallel against the same relay, the longer the queue.');
+console.log('   · RATE-LIMIT of custodial wallets (Coinos/Alby) and of relays: large bursts can be throttled or cut (see probe above).');
+console.log('   · get_budget not universal → own accounting is mandatory in the executor.');
 
-console.log('\n4) Escala a cientos/miles (razonado desde lo medido, NO probado literal):');
-console.log('   · El límite NO es tener N clientes NWC en memoria (barato); es la CONCURRENCIA CONTRA CADA RELAY. Con ~L ms por pago y un relay que tolera C en vuelo, el throughput por relay ≈ C/L·1000 pagos/s → se escala repartiendo donantes entre MUCHOS proveedores/relays, no apilándolos en uno.');
-console.log('   · Mitigaciones: (a) ventana de batch + límite de concurrencia POR RELAY con backoff ante throttle; (b) diversificar proveedores/relays de donantes; (c) relay propio para los donantes que lo permitan; (d) separar SNAPSHOT (lectura, cacheable) del FIRE (escritura) y reusar clientes persistentes; (e) contabilidad de presupuesto en el ejecutor (no depender de get_budget); (f) reintento→siguiente-donante ante fallo/timeout (ya es la robustez de DISTRIBUTION §5); (g) colas por ronda en vez de un disparo único masivo.');
-console.log('   · Factura de un solo uso = coordinación sin coordinador (el 2º pagador rebota) → encaja con escalado horizontal.');
+console.log('\n4) Scaling to hundreds/thousands (reasoned from what was measured, NOT literally tested):');
+console.log('   · The limit is NOT holding N NWC clients in memory (cheap); it is the CONCURRENCY AGAINST EACH RELAY. With ~L ms per payment and a relay tolerating C in flight, throughput per relay ≈ C/L·1000 payments/s → you scale by spreading donors across MANY providers/relays, not by stacking them on one.');
+console.log('   · Mitigations: (a) batch window + PER-RELAY concurrency limit with backoff on throttling; (b) diversify donor providers/relays; (c) own relay for donors who allow it; (d) separate SNAPSHOT (read, cacheable) from FIRE (write) and reuse persistent clients; (e) budget accounting in the executor (do not depend on get_budget); (f) retry→next-donor on failure/timeout (already the robustness of DISTRIBUTION §5); (g) queues per round instead of a single massive shot.');
+console.log('   · Single-use invoice = coordination without a coordinator (the 2nd payer bounces) → fits horizontal scaling.');
 
-console.log('\n5) Conclusión Fase 0: la mecánica multi-conexión NWC es' + (live.length >= 2 ? ' VIABLE para un ejecutor' : ' NO CONCLUYENTE (conecta ≥2 wallets para confirmar)') + '.');
-console.log('   El riesgo real NO es "el ejecutor no puede"; es rate-limit/latencia por relay a escala → se gestiona con concurrencia acotada + diversificación + reintentos, no con un único relay. Validar el batch-fire con --spend antes de construir la Fase 1.\n');
+console.log('\n5) Phase 0 conclusion: the multi-connection NWC mechanics are' + (live.length >= 2 ? ' VIABLE for an executor' : ' NOT CONCLUSIVE (connect ≥2 wallets to confirm)') + '.');
+console.log('   The real risk is NOT "the executor cannot"; it is rate-limit/latency per relay at scale → managed with bounded concurrency + diversification + retries, not with a single relay. Validate the batch-fire with --spend before building Phase 1.\n');
 
 process.exit(0);

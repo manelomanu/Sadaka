@@ -26,8 +26,8 @@ async function loadMockAdjudicator() {
 beforeEach(() => { vi.stubEnv('VITE_USE_MOCK_ADJUDICATOR', 'true'); });
 afterEach(() => { vi.unstubAllEnvs(); });
 
-describe('settleClaim — el nullifier solo se gasta con preimage', () => {
-  it('pago fallido → el mismo receptor puede reintentar (nullifier NO gastado)', async () => {
+describe('settleClaim — the nullifier is only spent with a preimage', () => {
+  it('failed payment → the same recipient can retry (nullifier NOT spent)', async () => {
     const { certifyClaim, settleClaim } = await loadMockAdjudicator();
     const recipient = { pubkey: 'npub_retry_1' };
 
@@ -45,7 +45,7 @@ describe('settleClaim — el nullifier solo se gasta con preimage', () => {
     expect(c2.ok).toBe(true);
   });
 
-  it('control positivo: pago con éxito → segundo intento = already_claimed', async () => {
+  it('positive control: successful payment → second attempt = already_claimed', async () => {
     const { certifyClaim, settleClaim } = await loadMockAdjudicator();
     const recipient = { pubkey: 'npub_spent_1' };
 

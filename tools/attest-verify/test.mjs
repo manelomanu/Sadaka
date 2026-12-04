@@ -11,7 +11,7 @@ const walk = (d) => readdirSync(d).flatMap((f) => { const p = join(d, f); return
 const pems = walk(join(repo, 'testdata')).filter((p) => p.endsWith('.pem'));
 
 let pass = 0, fail = 0, skipped = 0;
-const note = (ok, name, msg) => { ok ? pass++ : fail++; if (!ok) console.log(`FALLA  ${name}: ${msg}`); };
+const note = (ok, name, msg) => { ok ? pass++ : fail++; if (!ok) console.log(`FAIL   ${name}: ${msg}`); };
 
 for (const pem of pems) {
   const name = pem.slice(repo.length + 1);
@@ -22,18 +22,18 @@ for (const pem of pems) {
     // Deliberately malformed cases: they must be rejected (or at least not return OK).
     if (name.includes('/invalid/')) {
       const r = verifyAttestation(text, { roots, at: null });
-      note(!r.ok, name, 'un certificado inválido ha pasado como bueno');
+      note(!r.ok, name, 'an invalid certificate passed as good');
     } else skipped++;
     continue;
   }
   const expected = JSON.parse(readFileSync(jsonPath, 'utf8').replace(/^\s*\/\/.*$/gm, ''));
   // 1) chain: signatures up to a Google root (no dates: the test ones may have expired)
   const c = verifyChain(chain, { roots, at: null });
-  if (c.problems.some((p) => p.includes('no soportado'))) { skipped++; console.log(`omitido ${name}: ${c.problems[0]}`); continue; }
+  if (c.problems.some((p) => p.includes('unsupported signature algorithm'))) { skipped++; console.log(`skipped ${name}: ${c.problems[0]}`); continue; }
   // SOFTWARE attestation chains (no chip): their root is not the hardware one and they must be rejected.
   const softwareRoot = chain.some((x) => x.subject.includes('Software Attestation'));
-  if (softwareRoot) { note(!c.ok && c.problems.some((p) => p.includes('raíz')), name + ' [raíz de software rechazada]', 'aceptó una atestación sin chip'); continue; }
-  note(c.ok, name + ' [cadena]', c.problems.join('; '));
+  if (softwareRoot) { note(!c.ok && c.problems.some((p) => p.includes('attestation root')), name + ' [software root rejected]', 'accepted an attestation without a chip'); continue; }
+  note(c.ok, name + ' [chain]', c.problems.join('; '));
   // 2) content: what we read matches what Google says it contains
   const r = verifyAttestation(text, { roots, at: null });
   const kd = r.keyDescription;
@@ -56,7 +56,7 @@ for (const pem of pems) {
     ['noAuthRequired', !!kd.hardwareEnforced.noAuthRequired, !!expected.hardwareEnforced?.noAuthRequired],
   ];
   const bad = checks.filter(([, a, b]) => a !== b);
-  note(bad.length === 0, name + ' [contenido]', bad.map(([k, a, b]) => `${k}: leído ${a} ≠ esperado ${b}`).join('; '));
+  note(bad.length === 0, name + ' [content]', bad.map(([k, a, b]) => `${k}: read ${a} ≠ expected ${b}`).join('; '));
 }
 
 // 3) tampering: changing one byte of the leaf must break the signature
@@ -67,7 +67,7 @@ for (const pem of pems) {
   raw[Math.floor(raw.length / 2)] ^= 0x01;
   let ok;
   try { ok = verifyChain([new X509Certificate(raw), ...chain.slice(1)], { roots, at: null }).ok; } catch { ok = false; }
-  note(!ok, 'hoja manipulada', 'un certificado alterado ha pasado');
+  note(!ok, 'tampered leaf', 'an altered certificate passed');
 }
 // 4) foreign root: without Google's roots it must fail
 {
@@ -75,7 +75,7 @@ for (const pem of pems) {
   const chain = splitPem(text);
   const other = splitPem(readFileSync(join(repo, 'testdata/marlin/sdk29/TEE_EC_NONE.pem'), 'utf8'));
   const r = verifyChain(chain, { roots: [other[0].toString()], at: null });
-  note(!r.ok && r.problems.some((p) => p.includes('raíz')), 'raíz ajena', 'aceptó una raíz que no es de Google');
+  note(!r.ok && r.problems.some((p) => p.includes('attestation root')), 'foreign root', 'accepted a root that is not from Google');
 }
 // 5) policy on a real locked Pixel: it must pass with its app and its challenge, and fail with others
 {
@@ -84,19 +84,19 @@ for (const pem of pems) {
   const ex = JSON.parse(readFileSync(base + '.json', 'utf8'));
   const app = ex.softwareEnforced.attestationApplicationId;
   const good = { packageName: app.packages[0].name, signatureDigestB64: app.signatures[0], challengeB64: ex.attestationChallenge };
-  note(verifyAttestation(text, { roots, at: null, policy: good }).ok, 'política: Pixel bloqueado + app y reto correctos', 'debería pasar');
-  note(!verifyAttestation(text, { roots, at: null, policy: { ...good, packageName: 'org.sadaka.falsa' } }).ok, 'política: otra app', 'debería fallar');
-  note(!verifyAttestation(text, { roots, at: null, policy: { ...good, challengeB64: 'AAAA' } }).ok, 'política: otro reto', 'debería fallar');
-  note(!verifyAttestation(text, { roots, at: null, policy: { ...good, requireBiometric: true } }).ok, 'política: exige biometría y la clave no la pide', 'debería fallar');
+  note(verifyAttestation(text, { roots, at: null, policy: good }).ok, 'policy: locked Pixel + correct app and challenge', 'should pass');
+  note(!verifyAttestation(text, { roots, at: null, policy: { ...good, packageName: 'org.sadaka.falsa' } }).ok, 'policy: another app', 'should fail');
+  note(!verifyAttestation(text, { roots, at: null, policy: { ...good, challengeB64: 'AAAA' } }).ok, 'policy: another challenge', 'should fail');
+  note(!verifyAttestation(text, { roots, at: null, policy: { ...good, requireBiometric: true } }).ok, 'policy: requires biometrics and the key does not ask for them', 'should fail');
   const rev = { entries: { [splitPem(text)[1].serialNumber.toLowerCase().replace(/^0+(?=.)/, '')]: { status: 'REVOKED', reason: 'KEY_COMPROMISE' } } };
-  note(!verifyAttestation(text, { roots, at: null, revoked: rev, policy: good }).ok, 'revocación de un intermedio', 'debería fallar');
+  note(!verifyAttestation(text, { roots, at: null, revoked: rev, policy: good }).ok, 'revocation of an intermediate', 'should fail');
 }
 // 6) unlocked phone: the policy must reject it even though the chain is authentic
 {
   const text = readFileSync(join(repo, 'testdata/akita/sdk34/TEE_RSA_NONE_USERAUTH.pem'), 'utf8');
   const r = verifyAttestation(text, { roots, at: null });
-  note(!r.ok && r.problems.some((p) => p.includes('bootloader')), 'política: bootloader desbloqueado', 'debería rechazar: ' + r.problems.join('; '));
+  note(!r.ok && r.problems.some((p) => p.includes('bootloader')), 'policy: unlocked bootloader', 'should reject: ' + r.problems.join('; '));
 }
 
-console.log(`\n${pass} correctas, ${fail} fallos, ${skipped} omitidas (de ${pems.length} cadenas)`);
+console.log(`\n${pass} passed, ${fail} failed, ${skipped} skipped (of ${pems.length} chains)`);
 process.exit(fail ? 1 : 0);

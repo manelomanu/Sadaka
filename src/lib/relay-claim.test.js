@@ -146,8 +146,8 @@ const LOC = { insideGeofence: true, coarseCell: 'cell_1_1' };
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.resetModules(); });
 
-describe('reclamo por relays Nostr (PASO C, etapa 3)', () => {
-  it('challenge-por-relays → el adjudicador devuelve un nonce', async () => {
+describe('claim over Nostr relays (STEP C, stage 3)', () => {
+  it('challenge-over-relays → the adjudicator returns a nonce', async () => {
     const gs = makeGuardians(3);
     const adjSk = generateSecretKey(); const adjPk = getPublicKey(adjSk);
     const { mod } = await load({ mode: 'relays', guardians: gs, adjPk });
@@ -162,7 +162,7 @@ describe('reclamo por relays Nostr (PASO C, etapa 3)', () => {
     expect(chResp.nonce.length).toBeGreaterThan(0);
   });
 
-  it('claim-por-relays round-trip → devuelve certificado', async () => {
+  it('claim-over-relays round-trip → returns a certificate', async () => {
     const gs = makeGuardians(3);
     const adjSk = generateSecretKey(); const adjPk = getPublicKey(adjSk);
     const { mod, calls } = await load({ mode: 'relays', guardians: gs, adjPk });
@@ -178,7 +178,7 @@ describe('reclamo por relays Nostr (PASO C, etapa 3)', () => {
     expect(calls.some((u) => u.includes('/claim'))).toBe(false); // NEVER touched HTTP
   });
 
-  it('reintento idempotente → already_pending, sin doble gasto', async () => {
+  it('idempotent retry → already_pending, no double spend', async () => {
     const gs = makeGuardians(3);
     const adjSk = generateSecretKey(); const adjPk = getPublicKey(adjSk);
     const { mod } = await load({ mode: 'relays', guardians: gs, adjPk });
@@ -197,7 +197,7 @@ describe('reclamo por relays Nostr (PASO C, etapa 3)', () => {
     expect(srv.nullifiers.size).toBe(1);
   });
 
-  it('seen-set: un gift-wrap duplicado no se reprocesa', async () => {
+  it('seen-set: a duplicate gift-wrap is not reprocessed', async () => {
     const gs = makeGuardians(3);
     const adjSk = generateSecretKey(); const adjPk = getPublicKey(adjSk);
     await load({ mode: 'relays', guardians: gs, adjPk });
@@ -216,7 +216,7 @@ describe('reclamo por relays Nostr (PASO C, etapa 3)', () => {
     expect(srv.seen.has(wrap.id)).toBe(true);
   });
 
-  it('responder-auth: un respondedor impostor es descartado → fail-closed', async () => {
+  it('responder-auth: an impostor responder is discarded → fail-closed', async () => {
     const gs = makeGuardians(3);
     const adjSk = generateSecretKey(); const adjPk = getPublicKey(adjSk);
     const { mod } = await load({ mode: 'relays', guardians: gs, adjPk });
@@ -231,7 +231,7 @@ describe('reclamo por relays Nostr (PASO C, etapa 3)', () => {
     expect(out.reason).toBe('adjudicator_unreachable'); // did NOT accept a fake certificate
   });
 
-  it('bloqueo ON (auto): challenge+claim van por relays y completan', async () => {
+  it('blocking ON (auto): challenge+claim go over relays and complete', async () => {
     const gs = makeGuardians(3);
     const adjSk = generateSecretKey(); const adjPk = getPublicKey(adjSk);
     const { mod, stores, calls } = await load({ mode: 'auto', blocked: true, guardians: gs, adjPk });
@@ -247,7 +247,7 @@ describe('reclamo por relays Nostr (PASO C, etapa 3)', () => {
     expect(get(stores.degraded)).toBe(true);
   });
 
-  it('bloqueo ON + relays mudos → fail-closed honesto', async () => {
+  it('blocking ON + silent relays → honest fail-closed', async () => {
     const gs = makeGuardians(3);
     const adjSk = generateSecretKey(); const adjPk = getPublicKey(adjSk);
     const { mod } = await load({ mode: 'auto', blocked: true, guardians: gs, adjPk });

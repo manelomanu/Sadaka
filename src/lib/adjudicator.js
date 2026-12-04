@@ -131,7 +131,7 @@ export function mergeReplaceableEvents(events, eventId = null) {
 export async function fetchEventFromRelays(eventId) {
   const relays = DISCOVERY_RELAYS;
   if (!Array.isArray(relays) || relays.length === 0) {
-    console.warn('[relays] sin relays de descubrimiento configurados → NO VERIFICABLE');
+    console.warn('[relays] no discovery relays configured → UNVERIFIABLE');
     return { authorization_events: [] };
   }
   const { SimplePool } = await import('nostr-tools/pool'); // lazy
@@ -141,13 +141,13 @@ export async function fetchEventFromRelays(eventId) {
   try {
     raw = await withTimeout(pool.querySync(relays, filter), RELAY_TIMEOUT_MS, []);
   } catch (e) {
-    console.warn('[relays] querySync falló:', e?.message || e);
+    console.warn('[relays] querySync failed:', e?.message || e);
     raw = [];
   } finally {
     try { pool.close(relays); } catch { /* noop */ }
   }
   const merged = mergeReplaceableEvents(raw, eventId);
-  console.log(`[relays] descubrimiento: ${raw.length} crudos de ${relays.length} relays → ${merged.length} fusionados`);
+  console.log(`[relays] discovery: ${raw.length} raw from ${relays.length} relays → ${merged.length} merged`);
   return { authorization_events: merged };
 }
 
@@ -163,7 +163,7 @@ async function fetchEventHttp() {
 async function fetchEventRelays() {
   const ev = await fetchEventFromRelays(EVENT_ID);
   if (!ev.authorization_events || ev.authorization_events.length === 0) {
-    console.warn('[relays] 0 eventos tras la fusión → NO VERIFICABLE (relays caídos o sin el evento)');
+    console.warn('[relays] 0 events after the merge → UNVERIFIABLE (relays down or without the event)');
     throw new AuthError('relays_unavailable');
   }
   return ev;
@@ -221,8 +221,8 @@ export function getVerifiedAuthorization() {
       if (get(transport) !== 'http' && e instanceof AuthError && e.code === 'threshold_not_met') {
         const n = ev.authorization_events?.length ?? 0;
         console.warn(n < GUARDIAN_THRESHOLD
-          ? `[relays] ${n} eventos fusionados < umbral ${GUARDIAN_THRESHOLD} → NO VERIFICABLE (insuficientes)`
-          : `[relays] ${n} eventos pero no alcanzan el umbral → INVÁLIDO (firmas/contenido)`);
+          ? `[relays] ${n} merged events < threshold ${GUARDIAN_THRESHOLD} → NO VERIFICABLE (insuficientes)`
+          : `[relays] ${n} events but they do not reach the threshold → INVALID (signatures/content)`);
       }
       throw e;
     }
@@ -330,7 +330,7 @@ async function sendAndAwaitReply({ reqObj, recipient, adjPubkey, relays }) {
         const wrap = wrapEvent(sk, { publicKey: adjPubkey }, JSON.stringify(reqObj));
         await Promise.any(pool.publish(relays, wrap));
       } catch (e) {
-        console.warn('[relays] publicación del reclamo falló en todos los relays:', e?.message || e);
+        console.warn('[relays] publishing the claim failed on all relays:', e?.message || e);
       }
     })();
   });
@@ -375,7 +375,7 @@ async function claimViaRelays({ recipient, location, destination, adjPubkey, rel
     if (!cl.ok) return { ok: false, reason: cl.reason };
     return { ok: true, claimId: cl.claim_id, nullifier: cl.nullifier, certificate: cl.certificate, destination };
   } catch (e) {
-    console.error('[relays] certify por relays falló:', e);
+    console.error('[relays] certify over relays failed:', e);
     return { ok: false, reason: 'adjudicator_unreachable' };
   }
 }
@@ -451,10 +451,10 @@ export async function certifyClaim({ recipient, location }) {
     auth = await getVerifiedAuthorization();
   } catch (e) {
     if (e instanceof AuthError) {
-      console.error('[adjudicator] authorization NO verificado:', e.code);
+      console.error('[adjudicator] authorization NOT verified:', e.code);
       return { ok: false, reason: 'authorization_unverified' };
     }
-    console.error('[adjudicator] no se pudo obtener el authorization:', e);
+    console.error('[adjudicator] could not get the authorization:', e);
     return { ok: false, reason: 'adjudicator_unreachable' };
   }
   const descr = auth?.adjudicator || {};
@@ -475,7 +475,7 @@ export async function certifyClaim({ recipient, location }) {
   } catch (e) {
     // pure 'http' + blocked throws AuthError('http_blocked') (explicit choice,
     // no fallback); any other throw = transport with no way out → fail-closed.
-    if (!(e instanceof AuthError)) console.error('[adjudicator] certify falló:', e);
+    if (!(e instanceof AuthError)) console.error('[adjudicator] certify failed:', e);
     return { ok: false, reason: 'adjudicator_unreachable' };
   }
 }
@@ -500,7 +500,7 @@ export async function settleClaim(ctx, { success, preimage, sats }) {
     });
     return { ok: res.ok };
   } catch (e) {
-    console.error('[adjudicator] settle falló:', e);
+    console.error('[adjudicator] settle failed:', e);
     return { ok: false };
   }
 }
@@ -517,7 +517,7 @@ export async function fetchDashboard(eventId = EVENT_ID) {
     const d = await res.json();
     return { fundedUsd: d.budgetFiatUsd, paidUsd: d.paidUsd, paidClaims: d.paidClaims, remainingUsd: d.remainingUsd, paidSats: d.paidSats };
   } catch (e) {
-    console.error('[adjudicator] dashboard falló:', e);
+    console.error('[adjudicator] dashboard failed:', e);
     return null;
   }
 }

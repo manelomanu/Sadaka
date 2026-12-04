@@ -13,14 +13,14 @@ const policy = { packageName: 'org.sadaka.probe', requireBiometric: true, allowe
 const res = await fetch('https://android.googleapis.com/attestation/status', { cache: 'no-store' });
 const list = await res.json();
 const n = Object.keys(list.entries || {}).length;
-console.log(`Lista de Google descargada: ${n} certificados revocados o suspendidos`);
+console.log(`Google list downloaded: ${n} revoked or suspended certificates`);
 
 // 1) with the real list: your phone must remain valid
 const real = verifyAttestation(pem, { roots, revoked: list, policy });
-console.log(`Tu móvil con la lista real: ${real.ok ? 'VÁLIDO ✅' : 'RECHAZADO ❌ ' + real.problems.join('; ')}`);
+console.log(`Your phone with the real list: ${real.ok ? 'VALID ✅' : 'REJECTED ❌ ' + real.problems.join('; ')}`);
 
 // 2) simulation: if Google revoked your chip's intermediate certificate, it must fail
 const serial = splitPem(pem)[1].serialNumber.toLowerCase().replace(/^0+(?=.)/, '');
 const fake = { entries: { ...list.entries, [serial]: { status: 'REVOKED', reason: 'KEY_COMPROMISE' } } };
 const sim = verifyAttestation(pem, { roots, revoked: fake, policy });
-console.log(`Simulando que Google revoca tu chip: ${sim.ok ? 'VÁLIDO (¡mal!) ❌' : 'RECHAZADO ✅ (' + sim.problems.find((p) => /revoc/i.test(p)) + ')'}`);
+console.log(`Simulating that Google revokes your chip: ${sim.ok ? 'VALID (bad!) ❌' : 'REJECTED ✅ (' + sim.problems.find((p) => /revoc/i.test(p)) + ')'}`);

@@ -1,12 +1,12 @@
 {
-  "_comment": "Copia este fichero a tools/.nwc-test.json (gitignored) y pon cadenas NWC REALES de prueba. NUNCA lo commitees: contienen secretos.",
+  "_comment": "Copy this file to tools/.nwc-test.json (gitignored) and put in REAL test NWC strings. NEVER commit it: they contain secrets.",
   "connections": [
-    { "label": "coinos", "url": "nostr+walletconnect://PUBKEY?relay=wss://relay.coinos.io&secret=XXarchivo" },
+    { "label": "coinos", "url": "nostr+walletconnect://PUBKEY?relay=wss://relay.coinos.io&secret=XX" },
     { "label": "alby",   "url": "nostr+walletconnect://PUBKEY?relay=wss://relay.getalby.com/v1&secret=XX" },
-    { "label": "otra",   "url": "nostr+walletconnect://PUBKEY?relay=wss://...&secret=XX" }
+    { "label": "other",   "url": "nostr+walletconnect://PUBKEY?relay=wss://...&secret=XX" }
   ],
   "level2": {
-    "_comment": "Nivel 2 GASTA sats reales. Déjalo en false para correr solo lectura (Nivel 1). Actívalo (o pasa --spend) cuando al menos 2 conexiones tengan unos pocos sats. Modo roundrobin: cada wallet financiada emite una factura y otra la paga (self-contained, no necesita destino externo).",
+    "_comment": "Level 2 SPENDS real sats. Leave it false to run read-only (Level 1). Enable it (or pass --spend) when at least 2 connections hold a few sats. Roundrobin mode: each funded wallet issues an invoice and another pays it (self-contained, no external destination needed).",
     "enabled": false,
     "amountSats": 1,
     "mode": "roundrobin"

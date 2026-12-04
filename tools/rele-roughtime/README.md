@@ -56,7 +56,7 @@ node prueba-local.mjs
 ```
 It brings up a local UDP echo, runs the relay against it and verifies that the
 bytes travel there and back intact through the TCP frame. It must print
-`PRUEBA OK`.
+`TEST OK`.
 
 Testing against real servers: once the Roughtime-TCP client exists (app side),
 point it at `127.0.0.1:2102..2105` with the relay running.

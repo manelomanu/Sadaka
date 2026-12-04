@@ -99,10 +99,10 @@ app.get('/dashboard/:id', route((req, res) => {
 }));
 
 const server = app.listen(PORT, () => {
-  console.log(`[adjudicator] escuchando en http://localhost:${PORT}`);
+  console.log(`[adjudicator] listening on http://localhost:${PORT}`);
   console.log(`[adjudicator] pubkey:      ${ADJ_PK}`);
   console.log(`[adjudicator] guardianes:  ${guardianSet().length} (umbral ${GUARDIAN_THRESHOLD})`);
-  if (guardianSet().length === 0) console.log('[adjudicator] ⚠️  sin guardianes — corre `npm run seed` primero');
+  if (guardianSet().length === 0) console.log('[adjudicator] ⚠️  no guardians — run `npm run seed` first');
 });
 
 // --- Claim listener over relays (STEP C, stage 3) ----------------------------
@@ -118,10 +118,10 @@ if (RELAY_LISTENER_ENABLED) {
       deps: { issueChallenge, certifyClaim },
     });
   } catch (e) {
-    console.error('[adjudicator] el listener de relays no arrancó (HTTP sigue activo):', (e as Error)?.message || e);
+    console.error('[adjudicator] the relay listener did not start (HTTP stays up):', (e as Error)?.message || e);
   }
 } else {
-  console.log('[adjudicator] listener de relays DESACTIVADO (ADJ_RELAY_LISTENER=off) — solo HTTP');
+  console.log('[adjudicator] relay listener DISABLED (ADJ_RELAY_LISTENER=off) — HTTP only');
 }
 
 // Clean shutdown: tsx-watch restarts on every change → without this, dangling
@@ -130,7 +130,7 @@ let shuttingDown = false;
 function shutdown(sig: string): void {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`\n[adjudicator] ${sig} → cerrando listener y servidor…`);
+  console.log(`\n[adjudicator] ${sig} → closing listener and server…`);
   try { listener?.close(); } catch { /* noop */ }
   try { if (pool) pool.close(LISTEN_RELAYS); } catch { /* noop */ }
   server.close(() => process.exit(0));

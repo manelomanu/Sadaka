@@ -15,7 +15,7 @@ from corroborator.schemas import (
 from tests import fixtures as fx
 
 props = evaluate([fx.USGS, fx.GEOFON], fx.PRESS, fx.CRITERIA)
-assert props, "sin propuesta"
+assert props, "no proposal"
 
 # region v2: fixed fields (no clock), stable citation order as the core emits it.
 region = RegionEventProposal(

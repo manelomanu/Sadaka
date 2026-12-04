@@ -28,7 +28,7 @@ const withTimeout = (p, ms, fb) => Promise.race([p, new Promise((r) => setTimeou
 // --- 0) Starts B.1's local relay as a child, waits until it listens -----------
 const relay = spawn('node', ['tools/relay.mjs'], { env: { ...process.env, RELAY_PORT: String(PORT) } });
 await new Promise((resolve) => {
-  const onData = (d) => { if (d.toString().includes('escuchando')) { relay.stdout.off('data', onData); resolve(); } };
+  const onData = (d) => { if (d.toString().includes('listening')) { relay.stdout.off('data', onData); resolve(); } };
   relay.stdout.on('data', onData);
   setTimeout(resolve, 1500); // fallback
 });
@@ -45,29 +45,29 @@ const clientSK = generateSecretKey();              // recipient's ephemeral key 
 const clientPK = getPublicKey(clientSK);
 const adjSK = generateSecretKey();                 // STAND-IN for the real ADJ_SK (config.ts)
 const adjPK = getPublicKey(adjSK);
-console.log('\nSPIKE gift-wrap round-trip (NIP-17) contra relay local\n');
-console.log('  cliente (efímera):', clientPK.slice(0, 12) + '…');
-console.log('  adjudicador:      ', adjPK.slice(0, 12) + '…  (ADJ_SK de pie-de-foto)\n');
+console.log('\nSPIKE gift-wrap round-trip (NIP-17) against the local relay\n');
+console.log('  client (ephemeral):', clientPK.slice(0, 12) + '…');
+console.log('  adjudicador:      ', adjPK.slice(0, 12) + '…  (stand-in ADJ_SK)\n');
 
 // ============================================================================
 //  ROUND A — challenge-request (JSON text) → challenge response
 // ============================================================================
-console.log('── RONDA A: challenge-request → challenge (ida y vuelta) ──');
+console.log('── ROUND A: challenge-request → challenge (round trip) ──');
 const reqA = { request_id: 'req_' + Math.random().toString(36).slice(2, 10), type: 'challenge', event_id: 'evt_demo', recipient_pubkey: clientPK };
 const wrapA = wrapEvent(clientSK, { publicKey: adjPK }, JSON.stringify(reqA));   // 1059 → adjPK
-check(wrapA.kind === GIFT_WRAP, `el sobre del cliente es kind ${GIFT_WRAP} (gift-wrap)`);
-check(wrapA.tags.some((t) => t[0] === 'p' && t[1] === adjPK), 'lleva #p = pubkey del adjudicador (filtrable)');
+check(wrapA.kind === GIFT_WRAP, `the client envelope is kind ${GIFT_WRAP} (gift-wrap)`);
+check(wrapA.tags.some((t) => t[0] === 'p' && t[1] === adjPK), 'carries #p = adjudicator pubkey (filterable)');
 const skewA = now() - wrapA.created_at;
-console.log(`     created_at del sobre: ${skewA}s en el PASADO respecto a ahora (NIP-59 aleatoriza)`);
+console.log(`     envelope created_at: ${skewA}s in the PAST relative to now (NIP-59 randomizes)`);
 await publish(wrapA);
 
 // Adjudicator side: subscribes by #p=adjPK, unwraps, processes, replies.
 const inboxAdj = await query({ kinds: [GIFT_WRAP], '#p': [adjPK] });
-check(inboxAdj.length >= 1, `el adjudicador recibe ${inboxAdj.length} gift-wrap(s) por #p`);
+check(inboxAdj.length >= 1, `the adjudicator receives ${inboxAdj.length} gift-wrap(s) by #p`);
 const rumorA = unwrapEvent(inboxAdj[0], adjSK);
 const bodyA = JSON.parse(rumorA.content);
-check(bodyA.request_id === reqA.request_id, 'el adjudicador lee el rumor correcto (request_id coincide)');
-check(rumorA.pubkey === clientPK, 'correlación: rumor.pubkey === pubkey efímera del cliente (remitente autenticado por el sello)');
+check(bodyA.request_id === reqA.request_id, 'the adjudicator reads the right rumor (request_id matches)');
+check(rumorA.pubkey === clientPK, 'correlation: rumor.pubkey === client ephemeral pubkey (sender authenticated by the seal)');
 // Reply → wrapped to the client's ephemeral key.
 const respA = { request_id: reqA.request_id, ok: true, type: 'challenge', nonce: 'nonce_' + Math.random().toString(36).slice(2, 8) };
 await publish(wrapEvent(adjSK, { publicKey: clientPK }, JSON.stringify(respA)));
@@ -76,51 +76,51 @@ await publish(wrapEvent(adjSK, { publicKey: clientPK }, JSON.stringify(respA)));
 const inboxCli = await query({ kinds: [GIFT_WRAP], '#p': [clientPK] });
 const respUnwrapped = inboxCli.map((w) => { try { return JSON.parse(unwrapEvent(w, clientSK).content); } catch { return null; } }).filter(Boolean);
 const matchA = respUnwrapped.find((r) => r.request_id === reqA.request_id);
-check(!!matchA, 'el cliente recibe y desenvuelve la respuesta correlada (request_id)');
-check(matchA?.nonce === respA.nonce, `round-trip A COMPLETO: nonce "${matchA?.nonce}" de vuelta`);
+check(!!matchA, 'the client receives and unwraps the correlated reply (request_id)');
+check(matchA?.nonce === respA.nonce, `round-trip A COMPLETO: nonce "${matchA?.nonce}" back`);
 
 // ============================================================================
 //  ROUND B — SIGNED claim kind 1111 (the same event as the real flow) → cert
 // ============================================================================
-console.log('\n── RONDA B: claim firmado (kind 1111) → certificado (ida y vuelta) ──');
+console.log('\n── ROUND B: signed claim (kind 1111) → certificate (round trip) ──');
 const claim = finalizeEvent(
   { kind: KIND_CLAIM, created_at: now(), tags: [['e_ref', 'evt_demo']],
     content: JSON.stringify({ type: 'claim', event_id: 'evt_demo', nonce: respA.nonce, liveness: true, recipient_pubkey: clientPK }) },
   clientSK
 );
-check(verifyEvent(claim), 'el claim kind 1111 está bien firmado ANTES de envolver');
+check(verifyEvent(claim), 'the kind 1111 claim is properly signed BEFORE wrapping');
 const wrapB = wrapEvent(clientSK, { publicKey: adjPK }, JSON.stringify(claim)); // the whole claim as payload
 await publish(wrapB);
 const inboxAdj2 = await query({ kinds: [GIFT_WRAP], '#p': [adjPK] });
 // Takes the envelope whose rumor is a claim (not round A's challenge-request).
 let innerClaim = null;
 for (const w of inboxAdj2) { try { const r = JSON.parse(unwrapEvent(w, adjSK).content); if (r.kind === KIND_CLAIM) innerClaim = r; } catch { /* foreign */ } }
-check(!!innerClaim, 'el adjudicador desenvuelve el claim 1111 intacto');
-check(innerClaim && verifyEvent(innerClaim), 'la FIRMA del claim sobrevive al gift-wrap (verifyEvent === true tras desenvolver)');
-check(innerClaim?.id === claim.id, 'es el MISMO evento (id idéntico) — cero mutación del payload firmado');
+check(!!innerClaim, 'the adjudicator unwraps the 1111 claim intact');
+check(innerClaim && verifyEvent(innerClaim), 'the claim SIGNATURE survives the gift-wrap (verifyEvent === true after unwrapping)');
+check(innerClaim?.id === claim.id, 'it is the SAME event (identical id) — zero mutation of the signed payload');
 const cert = { request_id: claim.id, ok: true, type: 'claim_certificate', claim_id: claim.id };
 await publish(wrapEvent(adjSK, { publicKey: clientPK }, JSON.stringify(cert)));
 const inboxCli2 = await query({ kinds: [GIFT_WRAP], '#p': [clientPK] });
 const gotCert = inboxCli2.map((w) => { try { return JSON.parse(unwrapEvent(w, clientSK).content); } catch { return null; } }).filter(Boolean).find((r) => r.type === 'claim_certificate' && r.claim_id === claim.id);
-check(!!gotCert, 'round-trip B COMPLETO: el cliente recibe el certificado correlado al claim');
+check(!!gotCert, 'round-trip B COMPLETE: the client receives the certificate correlated to the claim');
 
 // ============================================================================
 //  COST PROBES (what decides MEDIUM vs LARGE)
 // ============================================================================
-console.log('\n── SONDAS DE COSTE ──');
+console.log('\n── COST PROBES ──');
 // (1) randomized created_at: a since=now filter MISSES the event.
 const sinceNow = await query({ kinds: [GIFT_WRAP], '#p': [adjPK], since: now() });
-console.log(`  · since=ahora → ${sinceNow.length} eventos (vs ${inboxAdj2.length} sin since). ` +
-  `${sinceNow.length < inboxAdj2.length ? 'CONFIRMADO: no filtrar por since; suscribir ancho por #p+kind.' : '(sin efecto aquí)'}`);
+console.log(`  · since=now → ${sinceNow.length} events (vs ${inboxAdj2.length} without since). ` +
+  `${sinceNow.length < inboxAdj2.length ? 'CONFIRMED: do not filter by since; subscribe wide by #p+kind.' : '(no effect here)'}`);
 // (2) Reprocessing: a 2nd query returns THE SAME envelopes → a seen-set is needed.
 const again = await query({ kinds: [GIFT_WRAP], '#p': [adjPK] });
-console.log(`  · 2ª query sin dedup → ${again.length} sobres (los mismos). CONFIRMADO: el listener necesita un seen-set por id.`);
+console.log(`  · 2nd query without dedup → ${again.length} envelopes (the same ones). CONFIRMED: the listener needs a seen-set by id.`);
 // (3) Correlation: there is no native RPC; it is solved with a request_id inside the rumor
 //     + rumor.pubkey (sender, authenticated by the NIP-59 seal). Already exercised above.
-console.log('  · correlación: request_id en el rumor + rumor.pubkey autenticado por el sello. Suficiente, sin RPC nativo.');
+console.log('  · correlation: request_id in the rumor + rumor.pubkey authenticated by the seal. Enough, no native RPC.');
 
 // --- Shutdown ----------------------------------------------------------------
 pool.close([RELAY]);
 relay.kill();
-console.log('\n' + (fail ? '❌ SPIKE: algún check falló (ver arriba).' : '✅ SPIKE OK: round-trip gift-wrap bidireccional limpio en ambas direcciones.'));
+console.log('\n' + (fail ? '❌ SPIKE: some check failed (see above).' : '✅ SPIKE OK: bidirectional gift-wrap round-trip clean in both directions.'));
 process.exit(fail ? 1 : 0);

@@ -45,8 +45,8 @@ async function loadRelays({ storeByRelay, guardians, threshold = 2, relays = ['w
 
 afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
 
-describe('fetchEventFromRelays — fusión entre relays', () => {
-  it('REDUNDANCIA: relayA tiene g1+g2, relayB tiene g3 → fusión=3 → verifica (umbral 3)', async () => {
+describe('fetchEventFromRelays — merge across relays', () => {
+  it('REDUNDANCY: relayA has g1+g2, relayB has g3 → merge=3 → verifies (threshold 3)', async () => {
     // Threshold 3 with 3 guardians: NO relay on its own reaches the threshold;
     // only the UNION does. This test proves the merge is what saves it.
     const gs = makeGuardians(3);
@@ -60,7 +60,7 @@ describe('fetchEventFromRelays — fusión entre relays', () => {
     expect(auth.adjudicator.http).toBe('http://adj:1');
   });
 
-  it('los 3 en UN relay → verifica (umbral 2)', async () => {
+  it('all 3 on ONE relay → verifies (threshold 2)', async () => {
     const gs = makeGuardians(3);
     const evs = sign(authContent('http://adj:2'), gs);
     const mod = await loadRelays({ storeByRelay: { 'wss://relayA': evs }, guardians: gs, threshold: 2 });
@@ -68,7 +68,7 @@ describe('fetchEventFromRelays — fusión entre relays', () => {
     expect(auth.adjudicator.http).toBe('http://adj:2');
   });
 
-  it('tras la fusión < umbral → AuthError (threshold_not_met)', async () => {
+  it('after the merge < threshold → AuthError (threshold_not_met)', async () => {
     const gs = makeGuardians(3);
     const [g1] = sign(authContent(), gs); // just 1 signature, threshold 2
     const mod = await loadRelays({ storeByRelay: { 'wss://relayA': [g1] }, guardians: gs, threshold: 2 });
@@ -76,22 +76,22 @@ describe('fetchEventFromRelays — fusión entre relays', () => {
   });
 });
 
-describe('fetchEventFromRelays — degradación honesta (no verificable)', () => {
-  it('relays vacíos → AuthError (relays_unavailable), NO "inválido"', async () => {
+describe('fetchEventFromRelays — honest degradation (unverifiable)', () => {
+  it('empty relays → AuthError (relays_unavailable), NOT "invalid"', async () => {
     const gs = makeGuardians(3);
     const mod = await loadRelays({ storeByRelay: {}, guardians: gs, threshold: 2 });
     await expect(mod.getVerifiedAuthorization()).rejects.toMatchObject({ code: 'relays_unavailable' });
   });
 
-  it('relay colgado (timeout) → AuthError (relays_unavailable)', async () => {
+  it('hung relay (timeout) → AuthError (relays_unavailable)', async () => {
     const gs = makeGuardians(3);
     const mod = await loadRelays({ storeByRelay: {}, guardians: gs, threshold: 2, hang: true, timeoutMs: 50 });
     await expect(mod.getVerifiedAuthorization()).rejects.toMatchObject({ code: 'relays_unavailable' });
   });
 });
 
-describe('fetchEventFromRelays — binding y versiones', () => {
-  it('evento de OTRO event_id mezclado → se descarta; el de ESTE evento verifica', async () => {
+describe('fetchEventFromRelays — binding and versions', () => {
+  it('event of ANOTHER event_id mixed in → discarded; the one for THIS event verifies', async () => {
     const gs = makeGuardians(3);
     const good = sign(authContent('http://adj:ok'), gs);                 // d = evt_test
     const other = sign(authContent('http://adj:evil', 'evt_other'), gs); // d = evt_other (valid signatures)
@@ -104,7 +104,7 @@ describe('fetchEventFromRelays — binding y versiones', () => {
     expect(auth.adjudicator.http).toBe('http://adj:ok'); // never the one from the foreign event
   });
 
-  it('versión vieja + nueva del mismo guardián → se queda con la NUEVA (created_at)', async () => {
+  it('old + new version from the same guardian → keeps the NEW one (created_at)', async () => {
     const gs = makeGuardians(3);
     const old = sign(authContent('http://adj:OLD'), gs, 1000); // old created_at
     const neu = sign(authContent('http://adj:NEW'), gs, 2000); // new created_at

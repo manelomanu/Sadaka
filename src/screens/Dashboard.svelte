@@ -45,12 +45,12 @@
       <div class="stat"><div class="n">{d.paidClaims}</div><div class="l">{$t('dashClaims')}</div></div>
       <div class="stat"><div class="n">${d.remainingUsd.toLocaleString()}</div><div class="l">{$t('dashRemaining')}</div></div>
     </div>
-    <p style="margin-top:14px">{d.paidSats.toLocaleString()} sats repartidos · 0% de comisión</p>
+    <p style="margin-top:14px">{d.paidSats.toLocaleString()} sats distributed · 0% fee</p>
     <div class="mock" style="margin-top:12px">
       {#if USE_MOCK_ADJUDICATOR}
-        MOCK · en real se deriva de los preimages públicos (verificable on-chain/Lightning).
+        MOCK · in real mode it is derived from the public preimages (verifiable on-chain/Lightning).
       {:else}
-        REAL · derivado de los reclamos pagados del adjudicador (payment_proof).
+        REAL · derived from the adjudicator's paid claims (payment_proof).
       {/if}
     </div>
   {:else if failed}

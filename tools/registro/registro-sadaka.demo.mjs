@@ -21,7 +21,7 @@ import {
 
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 const ok = (cond, msg) => {
-  if (!cond) throw new Error('FALLO: ' + msg);
+  if (!cond) throw new Error('FAILURE: ' + msg);
   console.log('  ✓ ' + msg);
 };
 
@@ -42,20 +42,20 @@ const itemsRonda1 = [
 ];
 
 const ronda1 = cerrarRondaSadaka(itemsRonda1, blockhash);
-console.log('Ronda 1:', ronda1.nHojas, 'hojas (incluye ancla-blockhash) · raíz', ronda1.raizRonda.slice(0, 16) + '…');
-ok(ronda1.nHojas === itemsRonda1.length + 1, 'el ancla-blockhash entra como una hoja mas (n = items + 1)');
+console.log('Round 1:', ronda1.nHojas, 'leaves (includes ancla-blockhash) · root', ronda1.raizRonda.slice(0, 16) + '…');
+ok(ronda1.nHojas === itemsRonda1.length + 1, 'the ancla-blockhash goes in as one more leaf (n = items + 1)');
 
 const hojaAncla = hashHoja({ tipo: TIPO_ANCLA_BLOCKHASH, hash: blockhash });
-ok(verificarInclusion(pruebaInclusion(ronda1, hojaAncla), ronda1.raizRonda), 'ancla-blockhash incluido (cota inferior "no antes del bloque Y")');
+ok(verificarInclusion(pruebaInclusion(ronda1, hojaAncla), ronda1.raizRonda), 'ancla-blockhash included (lower bound "not before block Y")');
 
 const hojaEvento = hashHoja({ tipo: 'nostr-event', hash: eventoNostr });
-ok(verificarInclusion(pruebaInclusion(ronda1, hojaEvento), ronda1.raizRonda), 'inclusion del evento Nostr');
+ok(verificarInclusion(pruebaInclusion(ronda1, hojaEvento), ronda1.raizRonda), 'inclusion of the Nostr event');
 
 const ausente = hashHoja({ tipo: 'nostr-event', hash: sha256('evento-que-no-existe') });
-ok(verificarNoInclusion(pruebaNoInclusion(ronda1, ausente), ronda1.raizRonda), 'no inclusion de un evento ausente');
+ok(verificarNoInclusion(pruebaNoInclusion(ronda1, ausente), ronda1.raizRonda), 'non-inclusion of an absent event');
 
-ok(verificarCompletitud(itemsConAncla(itemsRonda1, blockhash), ronda1.raizRonda), 'completitud con la lista integra');
-ok(!verificarCompletitud(itemsRonda1, ronda1.raizRonda), 'completitud FALLA si falta el ancla (un item de menos)');
+ok(verificarCompletitud(itemsConAncla(itemsRonda1, blockhash), ronda1.raizRonda), 'completeness with the full list');
+ok(!verificarCompletitud(itemsRonda1, ronda1.raizRonda), 'completeness FAILS if the anchor is missing (one item short)');
 
 // --- Chaining: round 1 + round 2 ---
 const registro = [];
@@ -66,6 +66,6 @@ const blockhash2 = sha256('signet-bloque-333260-ejemplo');
 const ronda2 = cerrarRondaSadaka([{ tipo: 'cierre-evento', hash: sha256('cierre-evento-X') }], blockhash2);
 registro.push(anadirRonda(registro, ronda2.raizRonda, ronda2.nHojas));
 
-ok(verificarConsistencia(pruebaConsistencia(registro, 0, 1), cabezaTras1), 'consistencia: la ronda 2 extiende sin reescribir');
+ok(verificarConsistencia(pruebaConsistencia(registro, 0, 1), cabezaTras1), 'consistency: round 2 extends without rewriting');
 
-console.log('\nREGISTRO SADAKA · OK — integracion con @timestamp-bot/core verificada');
+console.log('\nSADAKA LOG · OK — integration with @timestamp-bot/core verified');

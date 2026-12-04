@@ -11,8 +11,8 @@ import { encrypt, decrypt } from 'nostr-tools/nip04';
 // Equal integer split. Returns what each one gets and what is left over
 // (the remainder is not distributed in v1; it stays unassigned — the donor will see it).
 export function repartir(totalSats, n) {
-  if (!Number.isInteger(totalSats) || totalSats < 0) throw new Error('total inválido');
-  if (!Number.isInteger(n) || n <= 0) throw new Error('N inválido');
+  if (!Number.isInteger(totalSats) || totalSats < 0) throw new Error('invalid total');
+  if (!Number.isInteger(n) || n <= 0) throw new Error('invalid N');
   const porCabeza = Math.floor(totalSats / n);
   return { porCabeza, sobra: totalSats - porCabeza * n };
 }
@@ -26,15 +26,15 @@ export async function resolverCobro(cobro, msats) {
   if (cobro.includes('@')) {
     const [user, dominio] = cobro.split('@');
     const meta = await (await fetch(`https://${dominio}/.well-known/lnurlp/${user}`)).json();
-    if (meta.tag !== 'payRequest') throw new Error('no es LNURL-pay');
-    if (msats < meta.minSendable || msats > meta.maxSendable) throw new Error(`importe fuera de rango (${meta.minSendable}-${meta.maxSendable} msat)`);
+    if (meta.tag !== 'payRequest') throw new Error('not LNURL-pay');
+    if (msats < meta.minSendable || msats > meta.maxSendable) throw new Error(`amount out of range (${meta.minSendable}-${meta.maxSendable} msat)`);
     const sep = meta.callback.includes('?') ? '&' : '?';
     const inv = await (await fetch(`${meta.callback}${sep}amount=${msats}`)).json();
-    if (!inv.pr) throw new Error('el servidor no devolvió factura');
+    if (!inv.pr) throw new Error('the server returned no invoice');
     return { bolt11: inv.pr };
   }
   if (cobro.toLowerCase().startsWith('lno')) return { bolt12: cobro }; // offer: the wallet pays it
-  throw new Error('cobro no soportado en v1 (usa Lightning address o oferta BOLT12)');
+  throw new Error('payout not supported in v1 (use a Lightning address or a BOLT12 offer)');
 }
 
 // Parses an NWC string: nostr+walletconnect://<pubkey>?relay=<wss>&secret=<hex>
@@ -43,7 +43,7 @@ function parseNwc(uri) {
   const walletPub = u.host;
   const relay = u.searchParams.get('relay');
   const secret = u.searchParams.get('secret');
-  if (!walletPub || !relay || !secret) throw new Error('cadena NWC incompleta');
+  if (!walletPub || !relay || !secret) throw new Error('incomplete NWC string');
   return { walletPub, relay, secret };
 }
 
@@ -58,7 +58,7 @@ export async function nwcPagar(nwcUri, { bolt11, bolt12, amountMsats }, { timeou
   const pool = new SimplePool();
   try {
     const res = await new Promise((resolve, reject) => {
-      const t = setTimeout(() => { try { sub.close(); } catch {} reject(new Error('timeout NWC (¿cartera despierta?)')); }, timeoutMs);
+      const t = setTimeout(() => { try { sub.close(); } catch {} reject(new Error('NWC timeout (is the wallet awake?)')); }, timeoutMs);
       const sub = pool.subscribeMany([relay], [{ kinds: [23195], '#e': [req.id], authors: [walletPub] }], {
         onevent: async (e) => {
           clearTimeout(t); try { sub.close(); } catch {}
@@ -77,9 +77,9 @@ if (process.argv.includes('--selftest')) {
   const casos = [[100000, 7, 14285, 5], [100, 4, 25, 0], [10, 3, 3, 1], [0, 5, 0, 0]];
   for (const [tot, n, pc, so] of casos) {
     const r = repartir(tot, n);
-    if (r.porCabeza !== pc || r.sobra !== so) { console.error(`FALLA repartir(${tot},${n}) = ${JSON.stringify(r)}, esperado {${pc},${so}}`); process.exit(1); }
+    if (r.porCabeza !== pc || r.sobra !== so) { console.error(`FAIL repartir(${tot},${n}) = ${JSON.stringify(r)}, expected {${pc},${so}}`); process.exit(1); }
   }
   let err = 0; try { repartir(100, 0); } catch { err++; } try { repartir(-1, 3); } catch { err++; }
-  if (err !== 2) { console.error('FALLA: no rechazó entradas inválidas'); process.exit(1); }
-  console.log('AUTOTEST OK: reparto total÷N correcto y entradas inválidas rechazadas');
+  if (err !== 2) { console.error('FAIL: it did not reject invalid inputs'); process.exit(1); }
+  console.log('SELF-TEST OK: total÷N split correct and invalid inputs rejected');
 }

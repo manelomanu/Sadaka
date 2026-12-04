@@ -5,4 +5,4 @@ const f = process.argv[2];
 const d = OTS.DetachedTimestampFile.fromBytes(new OTS.Ops.OpSHA256(), readFileSync(f));
 await OTS.stamp(d);
 writeFileSync(f + '.ots', Buffer.from(d.serializeToBytes()));
-console.log('Sellado: ' + f + '.ots (pendiente de confirmar en un bloque; en unas horas, "ots upgrade")');
+console.log('Sealed: ' + f + '.ots (pending confirmation in a block; in a few hours, "ots upgrade")');

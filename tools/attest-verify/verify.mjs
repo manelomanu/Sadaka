@@ -27,7 +27,7 @@ const TAG = {
 
 // ---------- minimal DER ----------
 function tlv(buf, off) {
-  if (off >= buf.length) throw new Error('DER: fuera de rango');
+  if (off >= buf.length) throw new Error('DER: out of range');
   const first = buf[off];
   const cls = first >> 6, constructed = !!(first & 0x20);
   let tag = first & 0x1f, p = off + 1;
@@ -35,25 +35,25 @@ function tlv(buf, off) {
     tag = 0;
     let b;
     do {
-      if (p >= buf.length) throw new Error('DER: etiqueta truncada');
+      if (p >= buf.length) throw new Error('DER: truncated tag');
       b = buf[p++];
       tag = tag * 128 + (b & 0x7f);
-      if (tag > 0xffffffff) throw new Error('DER: etiqueta demasiado grande');
+      if (tag > 0xffffffff) throw new Error('DER: tag too large');
     } while (b & 0x80);
   }
-  if (p >= buf.length) throw new Error('DER: longitud truncada');
+  if (p >= buf.length) throw new Error('DER: truncated length');
   let len = buf[p++];
   if (len & 0x80) {
     const n = len & 0x7f;
-    if (n === 0 || n > 4) throw new Error('DER: longitud no soportada');
+    if (n === 0 || n > 4) throw new Error('DER: length form not handled');
     len = 0;
     for (let i = 0; i < n; i++) {
-      if (p >= buf.length) throw new Error('DER: longitud truncada');
+      if (p >= buf.length) throw new Error('DER: truncated length');
       len = len * 256 + buf[p++];
     }
   }
   const start = p, end = p + len;
-  if (end > buf.length) throw new Error('DER: contenido truncado');
+  if (end > buf.length) throw new Error('DER: truncated content');
   return { cls, constructed, tag, start, end, value: buf.subarray(start, end) };
 }
 function children(buf) {
@@ -63,7 +63,7 @@ function children(buf) {
   return out;
 }
 function intOf(t) {
-  if (t.value.length === 0) throw new Error('DER: entero vacío');
+  if (t.value.length === 0) throw new Error('DER: empty integer');
   let v = 0n;
   for (const b of t.value) v = (v << 8n) | BigInt(b);
   if (t.value[0] & 0x80) v -= 1n << BigInt(8 * t.value.length);
@@ -89,8 +89,8 @@ function parseAuthList(seq) {
   const out = {};
   let last = -1;
   for (const f of children(seq.value)) {
-    if (f.cls !== 2) throw new Error('AuthorizationList: campo sin etiqueta de contexto');
-    if (f.tag <= last) throw new Error('AuthorizationList: etiquetas fuera de orden');
+    if (f.cls !== 2) throw new Error('AuthorizationList: field without a context tag');
+    if (f.tag <= last) throw new Error('AuthorizationList: tags out of order');
     last = f.tag;
     const inner = tlv(f.value, 0);
     switch (f.tag) {
@@ -111,9 +111,9 @@ function parseAuthList(seq) {
       case TAG.rootOfTrust: {
         const r = children(inner.value);
         if (r.length < 3) throw new Error('RootOfTrust incompleto');
-        if (r[1].tag !== 1 || r[1].value.length !== 1 || (r[1].value[0] !== 0x00 && r[1].value[0] !== 0xff)) throw new Error('RootOfTrust: deviceLocked mal formado');
+        if (r[1].tag !== 1 || r[1].value.length !== 1 || (r[1].value[0] !== 0x00 && r[1].value[0] !== 0xff)) throw new Error('RootOfTrust: malformed deviceLocked');
         const state = small(r[2]);
-        if (!(state in BOOT_STATE)) throw new Error('RootOfTrust: estado de arranque desconocido');
+        if (!(state in BOOT_STATE)) throw new Error('RootOfTrust: unknown boot state');
         out.rootOfTrust = {
           verifiedBootKey: Buffer.from(r[0].value).toString('base64'),
           deviceLocked: r[1].value[0] !== 0,
@@ -144,7 +144,7 @@ export function parseKeyDescription(der) {
   const seq = tlv(der, 0);
   const f = children(seq.value);
   if (f.length < 8) throw new Error('KeyDescription incompleto');
-  const lvl = (t) => { const v = small(t); if (!(v in SECURITY_LEVEL)) throw new Error('nivel de seguridad desconocido'); return SECURITY_LEVEL[v]; };
+  const lvl = (t) => { const v = small(t); if (!(v in SECURITY_LEVEL)) throw new Error('unknown security level'); return SECURITY_LEVEL[v]; };
   return {
     attestationVersion: small(f[0]),
     attestationSecurityLevel: lvl(f[1]),
@@ -171,33 +171,33 @@ const spki = (c) => c.publicKey.export({ type: 'spki', format: 'der' });
  */
 export function verifyChain(chain, { roots, revoked = null, at = new Date() } = {}) {
   const problems = [];
-  if (chain.length < 2) return { ok: false, problems: ['cadena demasiado corta'] };
+  if (chain.length < 2) return { ok: false, problems: ['chain too short'] };
   const rootKeys = roots.map((p) => spki(new X509Certificate(p)));
 
   for (let i = 0; i < chain.length; i++) {
     const c = chain[i];
     const issuer = i + 1 < chain.length ? chain[i + 1] : c; // the root signs itself
     let sigOk = false;
-    try { sigOk = c.verify(issuer.publicKey); } catch (e) { problems.push(`cert ${i}: algoritmo de firma no soportado (${e.message})`); continue; }
-    if (!sigOk) problems.push(`cert ${i}: firma inválida`);
+    try { sigOk = c.verify(issuer.publicKey); } catch (e) { problems.push(`cert ${i}: unsupported signature algorithm (${e.message})`); continue; }
+    if (!sigOk) problems.push(`cert ${i}: invalid signature`);
     // Note: there are real phones (e.g. Sony) whose intermediate lacks the CA flag, so it is not
     // required. Chain extension is blocked further down: the extension may only be in the leaf.
     if (at) {
-      if (at < new Date(c.validFrom) || at > new Date(c.validTo)) problems.push(`cert ${i}: fuera de vigencia en ${at.toISOString()}`);
+      if (at < new Date(c.validFrom) || at > new Date(c.validTo)) problems.push(`cert ${i}: outside its validity period at ${at.toISOString()}`);
     }
     if (revoked) {
       const serial = c.serialNumber.toLowerCase().replace(/^0+(?=.)/, '');
       const hit = revoked.entries?.[serial];
-      if (hit) problems.push(`cert ${i}: REVOCADO (${hit.status}${hit.reason ? ', ' + hit.reason : ''})`);
+      if (hit) problems.push(`cert ${i}: REVOKED (${hit.status}${hit.reason ? ', ' + hit.reason : ''})`);
     }
   }
   const last = chain[chain.length - 1];
-  if (!rootKeys.some((k) => k.equals(spki(last)))) problems.push('la raíz no es una raíz de atestación de Google');
+  if (!rootKeys.some((k) => k.equals(spki(last)))) problems.push('the root is not a Google attestation root');
 
   // The extension is only trustworthy in the key's certificate (the leaf). If it appears
   // in another certificate of the chain, someone has extended the chain with an attested key.
   for (let i = 1; i < chain.length; i++) {
-    if (findKeyDescription(chain[i].raw)) problems.push(`cert ${i}: lleva extensión de atestación y no es la hoja`);
+    if (findKeyDescription(chain[i].raw)) problems.push(`cert ${i}: carries the attestation extension and is not the leaf`);
   }
   return { ok: problems.length === 0, problems };
 }
@@ -209,31 +209,31 @@ export function checkPolicy(kd, policy) {
   const problems = [];
   const hw = kd.hardwareEnforced, sw = kd.softwareEnforced;
   const strong = (l) => l === 'TRUSTED_ENVIRONMENT' || l === 'STRONG_BOX';
-  if (!strong(kd.attestationSecurityLevel)) problems.push('la atestación no la hizo hardware seguro');
-  if (!strong(kd.keyMintSecurityLevel)) problems.push('la clave no vive en hardware seguro');
+  if (!strong(kd.attestationSecurityLevel)) problems.push('the attestation was not made by secure hardware');
+  if (!strong(kd.keyMintSecurityLevel)) problems.push('the key does not live in secure hardware');
   const rot = hw.rootOfTrust;
-  if (!rot) problems.push('sin datos de arranque firmados por el hardware');
+  if (!rot) problems.push('no boot data signed by the hardware');
   else {
     // VERIFIED = factory system. SELF_SIGNED = alternative system signed with another key
     // (e.g. GrapheneOS): it only counts if that key is on the list of accepted systems.
     const okSelfSigned = rot.verifiedBootState === 'SELF_SIGNED' && (policy.allowedBootKeysB64 || []).includes(rot.verifiedBootKey);
-    if (rot.verifiedBootState !== 'VERIFIED' && !okSelfSigned) problems.push(`arranque no verificado (${rot.verifiedBootState}${rot.verifiedBootState === 'SELF_SIGNED' ? ', clave de arranque no admitida: ' + rot.verifiedBootKey : ''})`);
-    if (!rot.deviceLocked) problems.push('bootloader desbloqueado');
+    if (rot.verifiedBootState !== 'VERIFIED' && !okSelfSigned) problems.push(`boot not verified (${rot.verifiedBootState}${rot.verifiedBootState === 'SELF_SIGNED' ? ', boot key not accepted: ' + rot.verifiedBootKey : ''})`);
+    if (!rot.deviceLocked) problems.push('bootloader unlocked');
   }
-  if (hw.origin !== 0) problems.push('la clave no se generó dentro del hardware');
-  if (policy.challengeB64 && kd.attestationChallenge !== policy.challengeB64) problems.push('el reto (nonce) no coincide');
+  if (hw.origin !== 0) problems.push('the key was not generated inside the hardware');
+  if (policy.challengeB64 && kd.attestationChallenge !== policy.challengeB64) problems.push('the challenge (nonce) does not match');
   const app = sw.attestationApplicationId || hw.attestationApplicationId;
-  if (!app) problems.push('no consta qué app creó la clave');
+  if (!app) problems.push('there is no record of which app created the key');
   else {
-    if (policy.packageName && !(app.packages.length === 1 && app.packages[0].name === policy.packageName)) problems.push(`app inesperada: ${app.packages.map((p) => p.name).join(', ')}`);
-    if (policy.signatureDigestB64 && !(app.signatures.length === 1 && app.signatures[0] === policy.signatureDigestB64)) problems.push('la firma de la app no es la de Sadaka');
+    if (policy.packageName && !(app.packages.length === 1 && app.packages[0].name === policy.packageName)) problems.push(`unexpected app: ${app.packages.map((p) => p.name).join(', ')}`);
+    if (policy.signatureDigestB64 && !(app.signatures.length === 1 && app.signatures[0] === policy.signatureDigestB64)) problems.push('the app signature is not the Sadaka one');
   }
   if (policy.requireBiometric) {
-    if (hw.noAuthRequired) problems.push('la clave se puede usar sin autenticación');
-    else if (!((hw.userAuthType ?? 0) & AUTH_FINGERPRINT)) problems.push('la clave no exige biometría');
-    if (policy.requireAuthPerUse && (hw.authTimeout ?? 0) > 0) problems.push('la clave no exige biometría en cada uso');
+    if (hw.noAuthRequired) problems.push('the key can be used without authentication');
+    else if (!((hw.userAuthType ?? 0) & AUTH_FINGERPRINT)) problems.push('the key does not require biometrics');
+    if (policy.requireAuthPerUse && (hw.authTimeout ?? 0) > 0) problems.push('the key does not require biometrics on every use');
   }
-  if (policy.minOsPatchLevel && (hw.osPatchLevel ?? 0) < policy.minOsPatchLevel) problems.push(`parche de seguridad antiguo (${hw.osPatchLevel})`);
+  if (policy.minOsPatchLevel && (hw.osPatchLevel ?? 0) < policy.minOsPatchLevel) problems.push(`old security patch (${hw.osPatchLevel})`);
   return { ok: problems.length === 0, problems };
 }
 
@@ -244,11 +244,11 @@ export function verifyAttestation(pemText, { roots, revoked, at, policy = {} }) 
   let kd = null, parseError = null, policyRes = { ok: false, problems: [] };
   try {
     const ext = chain.length ? findKeyDescription(chain[0].raw) : null;
-    if (!ext) throw new Error('la hoja no lleva extensión de atestación');
+    if (!ext) throw new Error('the leaf does not carry the attestation extension');
     kd = parseKeyDescription(ext);
     policyRes = checkPolicy(kd, policy);
   } catch (e) { parseError = e.message; }
-  const problems = [...chainRes.problems, ...(parseError ? [`extensión ilegible: ${parseError}`] : policyRes.problems)];
+  const problems = [...chainRes.problems, ...(parseError ? [`unreadable extension: ${parseError}`] : policyRes.problems)];
   return {
     ok: problems.length === 0,
     problems,
@@ -261,7 +261,7 @@ export function verifyAttestation(pemText, { roots, revoked, at, policy = {} }) 
 if (process.argv[1] && import.meta.url === (await import("node:url")).pathToFileURL(process.argv[1]).href) {
   const args = Object.fromEntries(process.argv.slice(2).map((a) => { const [k, ...v] = a.replace(/^--/, '').split('='); return [k, v.join('=') || true]; }));
   if (!args.chain || !args.roots) {
-    console.error('uso: node verify.mjs --chain=cadena.pem --roots=roots.json [--revoked=status.json] [--package=...] [--signature=base64] [--challenge=base64] [--biometric] [--boot-keys=base64,base64] [--no-dates]');
+    console.error('usage: node verify.mjs --chain=chain.pem --roots=roots.json [--revoked=status.json] [--package=...] [--signature=base64] [--challenge=base64] [--biometric] [--boot-keys=base64,base64] [--no-dates]');
     process.exit(2);
   }
   const res = verifyAttestation(readFileSync(args.chain, 'utf8'), {

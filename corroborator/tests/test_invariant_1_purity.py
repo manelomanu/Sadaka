@@ -49,9 +49,9 @@ def test_no_banned_imports_in_core_ast():
         tree = ast.parse(py.read_text(encoding="utf-8"), filename=str(py))
         for node in ast.walk(tree):
             for parts in _module_components(node):
-                assert parts[0] not in BANNED, f"{py.name}: import prohibido {'.'.join(parts)}"
+                assert parts[0] not in BANNED, f"{py.name}: forbidden import {'.'.join(parts)}"
                 # The core does NOT import the network edge (direction edge->core).
-                assert "sources" not in parts, f"{py.name}: el núcleo importa el borde {'.'.join(parts)}"
+                assert "sources" not in parts, f"{py.name}: the core imports the edge {'.'.join(parts)}"
 
 
 @pytest.mark.parametrize("module", ["corroborator.rules", "corroborator.confirmation"])
@@ -68,7 +68,7 @@ def test_importing_core_loads_no_banned_module(module):
     out = subprocess.check_output([sys.executable, "-c", code], env=env, text=True)
     loaded = set(json.loads(out.strip().splitlines()[-1]))
     offenders = loaded & BANNED
-    assert not offenders, f"{module} carga módulos prohibidos (invariante 1): {sorted(offenders)}"
+    assert not offenders, f"{module} loads forbidden modules (invariant 1): {sorted(offenders)}"
 
 
 def test_evaluate_runs_with_network_disabled():
@@ -79,7 +79,7 @@ def test_evaluate_runs_with_network_disabled():
     from tests import fixtures as fx
 
     original = socket.socket
-    socket.socket = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("red prohibida"))
+    socket.socket = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("network forbidden"))
     try:
         props = evaluate([fx.USGS, fx.GEOFON], fx.PRESS, fx.CRITERIA)
     finally:

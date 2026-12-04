@@ -63,8 +63,8 @@ async function loadReal({ response, knownGuardians, threshold = 2, eventOk = tru
 beforeEach(() => { vi.stubEnv('VITE_USE_MOCK_ADJUDICATOR', 'false'); });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
-describe('verifyAuthorization — la puerta de confianza del cliente', () => {
-  it('firma manipulada → rechazado (AuthError)', async () => {
+describe('verifyAuthorization — the client trust gate', () => {
+  it('tampered signature → rejected (AuthError)', async () => {
     const guardians = makeGuardians(3);
     const resp = wire(eventResponse(sign(authContent(), guardians.slice(0, 2))));
     const sig = resp.authorization_events[0].sig;
@@ -74,7 +74,7 @@ describe('verifyAuthorization — la puerta de confianza del cliente', () => {
     await expect(mod.verifyAuthorization(resp)).rejects.toThrow('threshold_not_met');
   });
 
-  it('firmante que NO es guardián → no cuenta → rechazado', async () => {
+  it('signer that is NOT a guardian → does not count → rejected', async () => {
     const guardians = makeGuardians(3);
     const intruso = makeGuardians(1)[0]; // NOT in the known set
     // 1 real guardian + 1 intruder, threshold 2 → only 1 counts → rejected.
@@ -83,21 +83,21 @@ describe('verifyAuthorization — la puerta de confianza del cliente', () => {
     await expect(mod.verifyAuthorization(resp)).rejects.toThrow('threshold_not_met');
   });
 
-  it('solo umbral-1 firmas válidas → rechazado', async () => {
+  it('only threshold-1 valid signatures → rejected', async () => {
     const guardians = makeGuardians(3);
     const resp = wire(eventResponse(sign(authContent(), guardians.slice(0, 1)))); // 1 signature, threshold 2
     const { mod } = await loadReal({ response: resp, knownGuardians: guardians, threshold: 2 });
     await expect(mod.verifyAuthorization(resp)).rejects.toThrow('threshold_not_met');
   });
 
-  it('sin raíz de confianza (0 guardianes conocidos) → falla en cerrado', async () => {
+  it('no root of trust (0 known guardians) → fails closed', async () => {
     const guardians = makeGuardians(3);
     const resp = wire(eventResponse(sign(authContent(), guardians.slice(0, 2))));
     const { mod } = await loadReal({ response: resp, knownGuardians: [], threshold: 2 });
     await expect(mod.verifyAuthorization(resp)).rejects.toThrow('no_guardians_configured');
   });
 
-  it('umbral de firmas válidas → aceptado; adjudicator.http y geofence disponibles', async () => {
+  it('threshold of valid signatures → accepted; adjudicator.http and geofence available', async () => {
     const guardians = makeGuardians(3);
     const resp = wire(eventResponse(sign(authContent('http://adj.example:9999'), guardians.slice(0, 2)))); // 2 of 3
     const { mod } = await loadReal({ response: resp, knownGuardians: guardians, threshold: 2 });
@@ -114,7 +114,7 @@ describe('verifyAuthorization — la puerta de confianza del cliente', () => {
     expect(gated.geofence.polygon.length).toBeGreaterThanOrEqual(4);
   });
 
-  it('firmas válidas pero de OTRO evento → rechazado (binding event_id)', async () => {
+  it('valid signatures but for ANOTHER event → rejected (event_id binding)', async () => {
     // Correct threshold and good signatures, but the content authorizes 'evt_test' and the
     // client asked for 'evt_distinto' → a malicious bootstrap serving a valid
     // authorization for another event must NOT slip through (CENSORSHIP.md §2).
@@ -125,8 +125,8 @@ describe('verifyAuthorization — la puerta de confianza del cliente', () => {
   });
 });
 
-describe('certifyClaim — falla en cerrado, sin bypass a ADJ_URL', () => {
-  it('authorization no verificado → ok:false y NUNCA llama a /challenge', async () => {
+describe('certifyClaim — fails closed, no bypass to ADJ_URL', () => {
+  it('unverified authorization → ok:false and NEVER calls /challenge', async () => {
     const guardians = makeGuardians(3);
     const events = sign(authContent(), guardians.slice(0, 1)); // 1 signature, threshold 2 → does not verify
     const { mod, calls } = await loadReal({ response: eventResponse(events), knownGuardians: guardians, threshold: 2 });
@@ -139,7 +139,7 @@ describe('certifyClaim — falla en cerrado, sin bypass a ADJ_URL', () => {
     expect(calls.some((c) => /\/(challenge|claim)/.test(c.url))).toBe(false);
   });
 
-  it('umbral válido → /challenge y /claim van a la base del authorization verificado', async () => {
+  it('valid threshold → /challenge and /claim go to the base of the verified authorization', async () => {
     const guardians = makeGuardians(3);
     const events = sign(authContent('http://adj.example:9999'), guardians.slice(0, 2));
     const { mod, calls } = await loadReal({ response: eventResponse(events), knownGuardians: guardians, threshold: 2 });

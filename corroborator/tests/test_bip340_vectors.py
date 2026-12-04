@@ -30,7 +30,7 @@ def test_official_bip340_vector(row):
     sk = row["secret key"].strip()
     if sk:
         produced = _bip340.schnorr_sign(msg, bytes.fromhex(sk), bytes.fromhex(row["aux_rand"]))
-        assert produced == sig, f"firma != esperada en vector {row['index']}"
+        assert produced == sig, f"signature != expected in vector {row['index']}"
         assert _bip340.pubkey_gen(bytes.fromhex(sk)) == pub
 
     # VERIFY direction (all rows): no exception on the malformed ones.

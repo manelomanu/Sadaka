@@ -58,8 +58,8 @@ async function load({
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.resetModules(); });
 
-describe('transporte runtime + auto-degradación (§4)', () => {
-  it('toggle de bloqueo activo (auto) → el descubrimiento degrada a relays → verifica', async () => {
+describe('runtime transport + auto-degradation (§4)', () => {
+  it('blocking toggle active (auto) → discovery degrades to relays → verifies', async () => {
     const gs = makeGuardians(3);
     const relayEvents = sign(authContent('http://RELAYS'), gs.slice(0, 2)); // 2 of 2, threshold 2
     const { mod, stores, calls } = await load({ mode: 'auto', blocked: true, relayStore: { 'wss://relayA': relayEvents }, guardians: gs });
@@ -71,7 +71,7 @@ describe('transporte runtime + auto-degradación (§4)', () => {
     expect(get(stores.lastPath)).toBe('relays');
   });
 
-  it("'auto' sin bloqueo → intenta HTTP primero y cae a relays al fallar", async () => {
+  it("'auto' without blocking → tries HTTP first and falls back to relays on failure", async () => {
     const gs = makeGuardians(3);
     const relayEvents = sign(authContent('http://RELAYS'), gs.slice(0, 2));
     const { mod, stores, calls } = await load({ mode: 'auto', blocked: false, httpOk: false, relayStore: { 'wss://relayA': relayEvents }, guardians: gs });
@@ -82,7 +82,7 @@ describe('transporte runtime + auto-degradación (§4)', () => {
     expect(get(stores.degraded)).toBe(true);
   });
 
-  it('SEGURIDAD: tras el toggle, la caché NO sirve el auth del transporte anterior', async () => {
+  it('SECURITY: after the toggle, the cache does NOT serve the auth of the previous transport', async () => {
     const gs = makeGuardians(3);
     const httpResponse = eventResponse(sign(authContent('http://HTTP-WINS'), gs.slice(0, 2)));
     const relayEvents = sign(authContent('http://RELAYS'), gs.slice(0, 2));
@@ -96,7 +96,7 @@ describe('transporte runtime + auto-degradación (§4)', () => {
     expect(a2.adjudicator.http).toBe('http://RELAYS');     // the cached HTTP auth is NOT served → re-discovers over relays
   });
 
-  it('HTTP directo (block-OFF, camino por defecto): certifyClaim → certificado', async () => {
+  it('direct HTTP (block-OFF, default path): certifyClaim → certificate', async () => {
     // The demo's base path: no blocking, challenge+claim over HTTP. It covers the
     // claimViaHttp branch (stage 3 extracted it from certifyClaim) — the rest of the claim
     // tests go over relays, so without this the default path would be left without a net.
@@ -114,7 +114,7 @@ describe('transporte runtime + auto-degradación (§4)', () => {
     expect(get(stores.lastPath)).toBe('http');
   });
 
-  it('fail-closed: relays con firma inválida → no verifica (authorization_unverified)', async () => {
+  it('fail-closed: relays with an invalid signature → does not verify (authorization_unverified)', async () => {
     const gs = makeGuardians(3);
     const evs = sign(authContent('http://RELAYS'), gs.slice(0, 2));
     // Corrupts 1 signature → 1 valid left of 2 required → below the threshold.

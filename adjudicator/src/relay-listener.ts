@@ -121,12 +121,12 @@ export function startRelayListener(opts: {
         pool.publish(relays, out);
         log(`[relay-listener] ${resp.ok ? 'ok' : 'reject:' + resp.reason} → ${rumor.pubkey.slice(0, 10)}… (req ${resp.request_id.slice(0, 8)})`);
       } catch (e) {
-        log(`[relay-listener] fallo publicando respuesta: ${(e as Error)?.message || e}`);
+        log(`[relay-listener] failed to publish reply: ${(e as Error)?.message || e}`);
       }
     },
     oneose() { /* end of the backlog; we stay alive for real-time EVENTs */ },
   });
 
-  log(`[relay-listener] escuchando gift-wraps (kind ${KIND_GIFT_WRAP}, #p=${adjPk.slice(0, 10)}…) en: ${relays.join(', ')}`);
+  log(`[relay-listener] listening for gift-wraps (kind ${KIND_GIFT_WRAP}, #p=${adjPk.slice(0, 10)}…) on: ${relays.join(', ')}`);
   return { close: () => { try { sub.close(); } catch { /* noop */ } } };
 }

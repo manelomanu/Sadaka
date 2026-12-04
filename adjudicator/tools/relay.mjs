@@ -45,7 +45,7 @@ function matchesAny(ev, filters) {
 }
 
 const wss = new WebSocketServer({ port: PORT, host: '127.0.0.1' });
-console.log(`[relay] escuchando en ws://127.0.0.1:${PORT}  (demo, en memoria, NO verifica firmas)`);
+console.log(`[relay] listening on ws://127.0.0.1:${PORT}  (demo, in memory, does NOT verify signatures)`);
 
 wss.on('connection', (ws) => {
   subs.set(ws, new Map());
@@ -78,7 +78,7 @@ wss.on('connection', (ws) => {
         if (matchesAny(ev, filters)) { ws.send(JSON.stringify(['EVENT', subId, ev])); sent++; }
       }
       ws.send(JSON.stringify(['EOSE', subId]));
-      console.log(`[relay] REQ ${subId} → ${sent} eventos + EOSE`);
+      console.log(`[relay] REQ ${subId} → ${sent} events + EOSE`);
       return;
     }
 

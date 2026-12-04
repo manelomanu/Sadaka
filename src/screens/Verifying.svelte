@@ -53,8 +53,8 @@
     {/each}
   </div>
   <div class="mock" style="margin-top:18px">
-    Adjudicador: {USE_MOCK_ADJUDICATOR ? 'SIMULADO (mock)' : 'REAL (backend conectado)'}.
-    Pago NWC: {PAYMENTS_LIVE ? 'REAL (Lightning)' : 'SIMULADO (sin VITE_NWC_URL)'}.
-    El pago marca el nullifier solo con preimage.
+    Adjudicator: {USE_MOCK_ADJUDICATOR ? 'SIMULATED (mock)' : 'REAL (backend connected)'}.
+    NWC payment: {PAYMENTS_LIVE ? 'REAL (Lightning)' : 'SIMULATED (no VITE_NWC_URL)'}.
+    The payment marks the nullifier only with a preimage.
   </div>
 </div>

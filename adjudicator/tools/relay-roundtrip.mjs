@@ -55,9 +55,9 @@ const withTimeout = (p, ms) =>
 const isLocal = (r) => r.startsWith('ws://127.0.0.1') || r.startsWith('ws://localhost');
 
 const pool = new SimplePool();
-console.log('round-trip de descubrimiento por relays');
+console.log('discovery round-trip over relays');
 console.log('  event_id:', EVENT_ID);
-console.log('  guardianes (raíz):', GUARDIAN_PUBKEYS.map((p) => p.slice(0, 10) + '…').join(', '));
+console.log('  guardians (root):', GUARDIAN_PUBKEYS.map((p) => p.slice(0, 10) + '…').join(', '));
 console.log('  umbral:', GUARDIAN_THRESHOLD);
 console.log('  relays:', discoveryRelays.join(', '));
 console.log('');
@@ -68,9 +68,9 @@ for (const relay of discoveryRelays) {
   try { evs = await withTimeout(pool.querySync([relay], filter), 5000); } catch { evs = []; }
   const uniq = [...new Map(evs.map((e) => [e.id, e])).values()];
   const v = verify(uniq);
-  const tag = isLocal(relay) ? 'LOCAL ' : 'público';
-  const verdict = uniq.length === 0 ? 'sin eventos (rechazó/no tiene/timeout)'
-    : `${uniq.length} eventos · verifica=${v.ok ? 'SÍ' : 'NO'} (${v.signers}/${GUARDIAN_THRESHOLD})`;
+  const tag = isLocal(relay) ? 'LOCAL ' : 'public';
+  const verdict = uniq.length === 0 ? 'no events (rejected/does not have them/timeout)'
+    : `${uniq.length} events · verifies=${v.ok ? 'YES' : 'NO'} (${v.signers}/${GUARDIAN_THRESHOLD})`;
   console.log(`  [${tag}] ${relay}  →  ${verdict}`);
   if (isLocal(relay) && uniq.length >= 3 && v.ok) localPass = true;
 }
@@ -78,6 +78,6 @@ for (const relay of discoveryRelays) {
 pool.close(discoveryRelays);
 console.log('');
 console.log(localPass
-  ? '✅ CRITERIO B.1: el relay LOCAL devolvió los 3 eventos y verifican contra la raíz.'
-  : '❌ CRITERIO B.1 NO cumplido: revisa que el relay local esté arrancado y hayas sembrado.');
+  ? '✅ B.1 CRITERION: the LOCAL relay returned the 3 events and they verify against the root.'
+  : '❌ B.1 CRITERION NOT met: check that the local relay is running and that you have seeded.');
 process.exit(localPass ? 0 : 1);

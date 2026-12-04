@@ -80,13 +80,13 @@ function manejarConexion(socket, upstream, timeoutMs, log) {
     try {
       while (!cerrado && buf.length >= CAB) {
         if (!buf.subarray(0, MAGIC.length).equals(MAGIC)) {
-          log("marco inválido (magic), cierro conexión");
+          log("invalid frame (magic), closing connection");
           socket.destroy();
           return;
         }
         const len = buf.readUInt32LE(MAGIC.length);
         if (len > MAX_PAYLOAD) {
-          log(`longitud ${len} > máx ${MAX_PAYLOAD}, cierro`);
+          log(`longitud ${len} > max ${MAX_PAYLOAD}, cierro`);
           socket.destroy();
           return;
         }
@@ -100,7 +100,7 @@ function manejarConexion(socket, upstream, timeoutMs, log) {
         } catch (e) {
           // No response from the upstream: we do not answer this frame. The app will
           // treat it as a server that is down (another relay/server will cover the k-of-n).
-          log(`sin respuesta de ${upstream}: ${e.message}`);
+          log(`no response from ${upstream}: ${e.message}`);
         }
       }
     } finally {
@@ -121,20 +121,20 @@ export function montarServidor(puerto, upstream, { bind = "127.0.0.1", timeoutMs
 }
 
 function ayuda() {
-  console.error(`Relé Roughtime TCP→UDP
+  console.error(`Roughtime TCP→UDP relay
 
-Uso:
-  node rele.mjs --map PUERTO=HOST:UDPPORT [--map ...] [--bind DIR] [--timeout MS]
+Usage:
+  node rele.mjs --map PORT=HOST:UDPPORT [--map ...] [--bind ADDR] [--timeout MS]
 
-Ejemplo (los 4 servidores, cada uno en un puerto TCP local):
+Example (the 4 servers, each on a local TCP port):
   node rele.mjs \\
     --map 2102=roughtime.cloudflare.com:2002 \\
     --map 2103=roughtime.int08h.com:2002 \\
     --map 2104=roughtime.se:2002 \\
     --map 2105=time.txryan.com:2002
 
-Por defecto escucha en 127.0.0.1 (solo Tor local lo alcanza). Luego Tor mapea
-cada puerto onion a estos puertos locales (ver README).`);
+By default it listens on 127.0.0.1 (only local Tor reaches it). Tor then maps
+each onion port to these local ports (see README).`);
 }
 
 function runCli() {
@@ -148,18 +148,18 @@ function runCli() {
     else if (a === "--bind") bind = args[++i];
     else if (a === "--timeout") timeoutMs = Number(args[++i]);
     else if (a === "--help" || a === "-h") { ayuda(); process.exit(0); }
-    else { console.error("arg desconocido:", a); ayuda(); process.exit(2); }
+    else { console.error("unknown arg:", a); ayuda(); process.exit(2); }
   }
   if (mapas.length === 0) { ayuda(); process.exit(2); }
   for (const m of mapas) {
     const eq = m.indexOf("=");
-    if (eq < 0) { console.error("mapa inválido:", m); process.exit(2); }
+    if (eq < 0) { console.error("invalid map:", m); process.exit(2); }
     const puerto = Number(m.slice(0, eq));
     const upstream = m.slice(eq + 1);
     const log = (msg) => console.error(`[${new Date().toISOString()}] :${puerto}→${upstream} ${msg}`);
     const servidor = montarServidor(puerto, upstream, { bind, timeoutMs, log });
-    servidor.on("error", (e) => { console.error(`error al escuchar :${puerto}: ${e.message}`); process.exit(1); });
-    servidor.on("listening", () => console.error(`[relé] TCP ${bind}:${puerto}  →  UDP ${upstream}`));
+    servidor.on("error", (e) => { console.error(`error listening on :${puerto}: ${e.message}`); process.exit(1); });
+    servidor.on("listening", () => console.error(`[relay] TCP ${bind}:${puerto}  →  UDP ${upstream}`));
   }
 }
 

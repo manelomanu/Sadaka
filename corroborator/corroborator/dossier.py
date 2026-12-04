@@ -30,7 +30,7 @@ def _plain(obj: Any) -> Any:
     if isinstance(obj, int):
         return obj
     if isinstance(obj, float):
-        raise TypeError("flotante prohibido en el expediente (invariante 2)")
+        raise TypeError("float forbidden in the dossier (invariant 2)")
     if isinstance(obj, str):
         return obj
     if obj is None:
@@ -39,7 +39,7 @@ def _plain(obj: Any) -> Any:
         out = {}
         for f in fields(obj):
             if not f.name.isascii():
-                raise TypeError(f"clave no-ASCII prohibida: {f.name!r}")
+                raise TypeError(f"non-ASCII key forbidden: {f.name!r}")
             out[f.name] = _plain(getattr(obj, f.name))
         return out
     if isinstance(obj, (list, tuple)):
@@ -48,10 +48,10 @@ def _plain(obj: Any) -> Any:
         out = {}
         for k, v in obj.items():
             if not isinstance(k, str) or not k.isascii():
-                raise TypeError(f"clave de dict inválida (debe ser str ASCII): {k!r}")
+                raise TypeError(f"invalid dict key (must be ASCII str): {k!r}")
             out[k] = _plain(v)
         return out
-    raise TypeError(f"tipo no serializable en el expediente: {type(obj).__name__}")
+    raise TypeError(f"type not serializable in the dossier: {type(obj).__name__}")
 
 
 def canonical_bytes(obj: Canonical) -> bytes:

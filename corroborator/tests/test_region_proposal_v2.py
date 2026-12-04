@@ -69,7 +69,7 @@ def test_unknown_schema_version_still_rejected():
     d["schema_version"] = 3
     try:
         parse_incoming_proposal(json.dumps(d).encode())
-        assert False, "debería rechazar schema_version desconocido"
+        assert False, "should reject unknown schema_version"
     except ProposalParseError:
         pass
 
@@ -85,7 +85,7 @@ def test_conflict_id_is_required_missing_or_empty_rejected():
         mutate(d)
         try:
             parse_incoming_proposal(json.dumps(d).encode())
-            assert False, "debería rechazar conflict_id/subregion ausente o vacío"
+            assert False, "should reject missing or empty conflict_id/subregion"
         except ProposalParseError:
             pass
 

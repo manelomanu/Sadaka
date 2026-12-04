@@ -24,7 +24,7 @@ async function main() {
     body: JSON.stringify({ event_id: EVENT_ID, recipient_pubkey: pk }),
   });
   const ch = await chRes.json();
-  if (!chRes.ok) { console.error('challenge falló:', ch); process.exit(1); }
+  if (!chRes.ok) { console.error('challenge failed:', ch); process.exit(1); }
   console.log('\n== 1) CHALLENGE ==');
   console.log(`# curl -s -X POST ${BASE}/challenge -H 'content-type: application/json' \\`);
   console.log(`#   -d '{"event_id":"${EVENT_ID}","recipient_pubkey":"${pk}"}' | jq`);
@@ -47,7 +47,7 @@ async function main() {
     sk
   );
 
-  console.log('\n== 2) CLAIM firmado (curl listo para pegar) ==');
+  console.log('\n== 2) Signed CLAIM (ready-to-paste curl) ==');
   console.log(`curl -s -X POST ${BASE}/claim -H 'content-type: application/json' \\`);
   console.log(`  -d '${JSON.stringify(claim)}' | jq`);
 
@@ -56,17 +56,17 @@ async function main() {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(claim),
   });
   const cert = await clRes.json();
-  console.log('\n== 3) Respuesta del adjudicador ==');
+  console.log('\n== 3) Adjudicator response ==');
   console.log(JSON.stringify(cert, null, 2));
   if (!clRes.ok) process.exit(1);
 
   // 4) Settlement commands (simulates the Lightning payment leg).
   const fakePreimage = 'ff'.repeat(32);
-  console.log('\n== 4) Liquidación (simula el preimage del pago) ==');
-  console.log('# ÉXITO → nullifier GASTADO, estado "pagado":');
+  console.log('\n== 4) Settlement (simulates the payment preimage) ==');
+  console.log('# SUCCESS → nullifier SPENT, state "pagado":');
   console.log(`curl -s -X POST ${BASE}/settlement -H 'content-type: application/json' \\`);
   console.log(`  -d '{"claim_id":"${cert.claim_id}","result":"success","preimage":"${fakePreimage}","sats":16000}' | jq`);
-  console.log('\n# FALLO → libera el nullifier, reclamo reintentable:');
+  console.log('\n# FAILURE → releases the nullifier, retriable claim:');
   console.log(`curl -s -X POST ${BASE}/settlement -H 'content-type: application/json' \\`);
   console.log(`  -d '{"claim_id":"${cert.claim_id}","result":"failure"}' | jq`);
   console.log('\n# Dashboard:');

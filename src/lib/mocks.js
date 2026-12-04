@@ -11,7 +11,7 @@
 import { LN, USD } from '@getalby/sdk';
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
-function warn(what) { console.warn(`[MOCK] ${what} — simulado, NO es real.`); }
+function warn(what) { console.warn(`[MOCK] ${what} — simulated, NOT real.`); }
 
 // Fiat-anchored amount per claim. Configurable by environment so that
 // REAL payments can be tested spending only cents. Default $0.10.
@@ -55,7 +55,7 @@ export async function detectLiveness(video, { onPrompt, onProgress, signal } = {
 // --- Nullifier (in real: hash(device anchor, event_id); set on the adjudicator) ---
 const spent = new Set();
 export async function mockNullifierCheck(recipientPubkey) {
-  warn('Nullifier / doble solicitud');
+  warn('Nullifier / double request');
   await delay(500);
   const nullifier = `nf_${MOCK_EVENT.id}_${recipientPubkey}`;
   if (spent.has(nullifier)) return { ok: false, reason: 'already_claimed' };
@@ -65,7 +65,7 @@ export function markSpent(nullifier) { spent.add(nullifier); } // marked ONLY af
 
 // --- Recipient identity (in real: ephemeral Nostr keypair per event) ---
 export function mockGenerateRecipientKey() {
-  warn('Keypair Nostr del receptor');
+  warn('Recipient Nostr keypair');
   return 'npub_demo_' + Math.random().toString(36).slice(2, 10);
 }
 
@@ -107,7 +107,7 @@ export async function payViaNWC(recipientInvoiceOrAddress, fiatUsd) {
 
   // --- SIMULATED path (only if no NWC wallet is configured) ---
   if (!NWC_URL) {
-    warn('Pago Lightning por NWC — SIN VITE_NWC_URL → pago SIMULADO (preimage falso)');
+    warn('Lightning payment over NWC — NO VITE_NWC_URL → SIMULATED payment (fake preimage)');
     await delay(1500);
     const btcUsd = 95000;
     const sats = Math.round((fiatUsd / btcUsd) * 1e8);
@@ -118,8 +118,8 @@ export async function payViaNWC(recipientInvoiceOrAddress, fiatUsd) {
 
   // --- REAL path ---
   if (!destination) {
-    console.error('[PAGO] Hay VITE_NWC_URL pero no hay destino pagable ' +
-      '(ni lightning address/factura en el receptor, ni VITE_DEMO_RECIPIENT_LN_ADDRESS).');
+    console.error('[PAYMENT] VITE_NWC_URL is set but there is no payable destination ' +
+      '(neither a lightning address/invoice on the recipient, nor VITE_DEMO_RECIPIENT_LN_ADDRESS).');
     return { ok: false, error: 'no_destination' };
   }
 
@@ -132,7 +132,7 @@ export async function payViaNWC(recipientInvoiceOrAddress, fiatUsd) {
     // carries a preimage; without this guard an unsettled payment could slip through as a
     // success (false "Aid sent" screen). Treat it as a retriable failure.
     if (!res?.preimage) {
-      console.error('[PAGO] Pago NWC sin preimage — se trata como fallo:', res);
+      console.error('[PAYMENT] NWC payment without preimage — treated as a failure:', res);
       return { ok: false, error: 'no_preimage' };
     }
     return {
@@ -144,7 +144,7 @@ export async function payViaNWC(recipientInvoiceOrAddress, fiatUsd) {
       destination,
     };
   } catch (err) {
-    console.error('[PAGO] Falló el pago NWC:', err);
+    console.error('[PAYMENT] NWC payment failed:', err);
     // We return ok:false → the flow does NOT mark the nullifier spent (retriable).
     return { ok: false, error: String(err?.message || err) };
   } finally {

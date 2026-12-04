@@ -186,4 +186,4 @@ def spec_for(crisis_type: str) -> CrisisSpec:
     try:
         return REGISTRY[crisis_type]
     except KeyError:
-        raise ValueError(f"sin especificación para el tipo de crisis: {crisis_type!r}")
+        raise ValueError(f"no specification for the crisis type: {crisis_type!r}")
