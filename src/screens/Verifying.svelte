@@ -5,32 +5,32 @@
   import { MOCK_EVENT, payViaNWC, PAYMENTS_LIVE } from '../lib/mocks.js';
   import { certifyClaim, settleClaim, USE_MOCK_ADJUDICATOR } from '../lib/adjudicator.js';
 
-  // Subpasos mostrados al usuario (feedback claro, decisión #26).
+  // Sub-steps shown to the user (clear feedback).
   const stages = ['step_liveness', 'step_location', 'step_nullifier', 'step_payment'];
-  let doneUpTo = 1; // liveness y location ya hechos en pantallas previas
+  let doneUpTo = 1; // liveness and location already done on previous screens
 
   onMount(run);
 
   async function run() {
-    // 1-2 ya verificados (liveness on-device + ubicación). Mostrados como hechos.
+    // 1-2 already verified (on-device liveness + location). Shown as done.
     doneUpTo = 2;
 
-    // 3) Certificación por el adjudicador: unicidad (nullifier) + caps +
-    //    anti-replay. En modo real: challenge → firma del reclamo → /claim.
+    // 3) Certification by the adjudicator: uniqueness (nullifier) + caps +
+    //    anti-replay. In real mode: challenge → claim signature → /claim.
     const cert = await certifyClaim({ recipient: $flow.recipient, location: $flow.location });
     if (!cert.ok) { flow.go(STEP.FAILED, { failReason: cert.reason }); return; }
     doneUpTo = 3;
     flow.patch({ claimId: cert.claimId, nullifier: cert.nullifier });
 
-    // 4) Pago por NWC (cliente, real si hay VITE_NWC_URL; ver mocks.js).
+    // 4) Payment over NWC (client, real if VITE_NWC_URL is set; see mocks.js).
     const pay = await payViaNWC(cert.destination, MOCK_EVENT.capFiatUsd);
     if (!pay.ok) {
-      // Pago fallido → se libera el nullifier (reclamo reintentable). PROTOCOL.md §6.
+      // Payment failed → the nullifier is released (retriable claim). PROTOCOL.md §6.
       await settleClaim({ claimId: cert.claimId, nullifier: cert.nullifier }, { success: false });
       flow.go(STEP.FAILED, { failReason: 'payment' });
       return;
     }
-    // Preimage recibido → marca el nullifier GASTADO y alimenta el dashboard.
+    // Preimage received → marks the nullifier SPENT and feeds the dashboard.
     await settleClaim(
       { claimId: cert.claimId, nullifier: cert.nullifier },
       { success: true, preimage: pay.preimage, sats: pay.sats }

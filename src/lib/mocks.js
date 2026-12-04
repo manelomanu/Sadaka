@@ -1,11 +1,11 @@
 // ============================================================================
-//  MOCKS — componentes sensibles SIMULADOS para el demo.
-//  Cada función aquí sustituye una pieza real del protocolo (ver PROTOCOL.md).
-//  Están AISLADAS a propósito: para producción se reemplaza este archivo,
-//  no el resto de la app. Cada mock avisa por consola.
+//  MOCKS — SIMULATED sensitive components for the demo.
+//  Each function here replaces a real piece of the protocol (see PROTOCOL.md).
+//  They are ISOLATED on purpose: for production this file is replaced,
+//  not the rest of the app. Each mock warns on the console.
 //
-//  NOTA: el PAGO Lightning por NWC ya NO es un mock — ver payViaNWC() abajo.
-//  Usa @getalby/sdk contra una wallet real vía Nostr Wallet Connect.
+//  NOTE: the Lightning PAYMENT over NWC is NO longer a mock — see payViaNWC() below.
+//  It uses @getalby/sdk against a real wallet via Nostr Wallet Connect.
 // ============================================================================
 
 import { LN, USD } from '@getalby/sdk';
@@ -13,46 +13,46 @@ import { LN, USD } from '@getalby/sdk';
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 function warn(what) { console.warn(`[MOCK] ${what} — simulado, NO es real.`); }
 
-// Monto por reclamo anclado a fiat (decisión #15). Configurable por entorno para
-// poder probar pagos REALES gastando solo céntimos. Por defecto $0.10.
-// Number('')→0 y Number(undefined)→NaN, ambos caen al defecto con `|| 0.10`.
+// Fiat-anchored amount per claim. Configurable by environment so that
+// REAL payments can be tested spending only cents. Default $0.10.
+// Number('')→0 and Number(undefined)→NaN, both fall to the default with `|| 0.10`.
 const CAP_USD = Number(import.meta.env?.VITE_CAP_USD) || 0.10;
 
-// --- Evento de desastre (en real: event_authorization firmado m-de-n por guardianes) ---
+// --- Disaster event (in real: event_authorization signed m-of-n by guardians) ---
 export const MOCK_EVENT = {
   id: 'evt_demo_venezuela_2026',
   name: { es: 'Terremoto de Venezuela (demo)', en: 'Venezuela earthquake (demo)' },
-  // Geocerca: en real sería un polígono GeoJSON del daño satelital.
+  // Geofence: in real it would be a GeoJSON polygon of the satellite damage.
   geofence: { kind: 'demo-polygon', label: 'La Guaira / Caracas' },
   window: { opensAt: Date.now() - 864e5, closesAt: Date.now() + 6 * 864e5 },
-  capFiatUsd: CAP_USD,     // monto por reclamo anclado a fiat (VITE_CAP_USD, def. $0.10)
+  capFiatUsd: CAP_USD,     // fiat-anchored amount per claim (VITE_CAP_USD, default $0.10)
   budgetFiatUsd: 50000,
   adjudicators: ['npub_demo_adjudicator_1'],
-  // Descriptor del adjudicador NOMBRADO por los guardianes (coherente con el
-  // event_authorization del backend real — ver adjudicator/src/seed.ts). En modo
-  // mock nada de esto se consulta por red; está aquí para que la FORMA del evento
-  // coincida con la del backend. `relays` inerte en PASO A (CENSORSHIP.md §3.1).
+  // Descriptor of the adjudicator NAMED by the guardians (consistent with the
+  // real backend's event_authorization — see adjudicator/src/seed.ts). In mock
+  // mode none of this is queried over the network; it is here so that the SHAPE of the
+  // event matches the backend's. `relays` inert in STEP A (CENSORSHIP.md §3.1).
   adjudicator: {
-    pubkey: 'npub_demo_adjudicator_1',           // DEMO: no es una pubkey real
+    pubkey: 'npub_demo_adjudicator_1',           // DEMO: not a real pubkey
     http: 'http://localhost:8787',
     relays: ['wss://relay.damus.io', 'wss://nos.lol'],
   },
 };
 
-// --- Liveness on-device — REAL (ya NO es un mock) ---
-// Challenge-response con MediaPipe FaceLandmarker, 100% en el dispositivo.
-// NADA de vídeo/imágenes/landmarks/biometría sale; devuelve SOLO un booleano.
-// El motor (MediaPipe) se importa de forma PEREZOSA → no infla las demás
-// pantallas en gama baja. La UI (cámara + reto) vive en Liveness.svelte.
+// --- On-device liveness — REAL (NO longer a mock) ---
+// Challenge-response with MediaPipe FaceLandmarker, 100% on the device.
+// NO video/images/landmarks/biometrics leave; it returns ONLY a boolean.
+// The engine (MediaPipe) is imported LAZILY → it does not bloat the other
+// screens on low-end devices. The UI (camera + challenge) lives in Liveness.svelte.
 export async function detectLiveness(video, { onPrompt, onProgress, signal } = {}) {
   const { runLiveness } = await import('./liveness.js');
   return runLiveness({ video, onPrompt, onProgress, signal });
 }
 
-// --- Proof of location: YA NO es un mock. Movido a src/lib/location.js (PASO 5):
-//     Tier-A on-device (Geolocation API + punto-en-polígono + celda gruesa).
+// --- Proof of location: NO longer a mock. Moved to src/lib/location.js (STEP 5):
+//     Tier-A on-device (Geolocation API + point-in-polygon + coarse cell).
 
-// --- Nullifier (en real: hash(ancla de dispositivo, event_id); set en el adjudicador) ---
+// --- Nullifier (in real: hash(device anchor, event_id); set on the adjudicator) ---
 const spent = new Set();
 export async function mockNullifierCheck(recipientPubkey) {
   warn('Nullifier / doble solicitud');
@@ -61,43 +61,43 @@ export async function mockNullifierCheck(recipientPubkey) {
   if (spent.has(nullifier)) return { ok: false, reason: 'already_claimed' };
   return { ok: true, nullifier };
 }
-export function markSpent(nullifier) { spent.add(nullifier); } // se marca SOLO tras preimage
+export function markSpent(nullifier) { spent.add(nullifier); } // marked ONLY after the preimage
 
-// --- Identidad del receptor (en real: keypair Nostr efímero por evento) ---
+// --- Recipient identity (in real: ephemeral Nostr keypair per event) ---
 export function mockGenerateRecipientKey() {
   warn('Keypair Nostr del receptor');
   return 'npub_demo_' + Math.random().toString(36).slice(2, 10);
 }
 
 // ============================================================================
-//  PAGO Lightning vía NWC — REAL (no es un mock).
-//  La plataforma ordena un pago desde la wallet del DONANTE (conectada por NWC)
-//  hacia el destino del receptor. No-custodial: nosotros nunca tocamos fondos.
-//  Monto anclado a fiat (~$15) → convertido a sats EN VIVO por el SDK al pagar.
-//  Devuelve el preimage = prueba criptográfica de que el pago se liquidó.
+//  Lightning PAYMENT via NWC — REAL (not a mock).
+//  The platform orders a payment from the DONOR's wallet (connected via NWC)
+//  to the recipient's destination. Non-custodial: we never touch funds.
+//  Fiat-anchored amount (~$15) → converted to sats LIVE by the SDK when paying.
+//  Returns the preimage = cryptographic proof that the payment settled.
 //
-//  Config por variable de entorno (Vite, prefijo VITE_ para exponer al cliente):
-//    VITE_NWC_URL                    cadena NWC de la wallet pagadora (secreto)
-//    VITE_DEMO_RECIPIENT_LN_ADDRESS  destino de prueba (lightning address) para el demo,
-//                                    ya que el receptor del demo es un npub no pagable
+//  Config by environment variable (Vite, VITE_ prefix to expose to the client):
+//    VITE_NWC_URL                    NWC string of the paying wallet (secret)
+//    VITE_DEMO_RECIPIENT_LN_ADDRESS  test destination (lightning address) for the demo,
+//                                    since the demo recipient is a non-payable npub
 //
-//  Si VITE_NWC_URL NO está configurada, cae a un pago SIMULADO (preimage falso)
-//  para que el esqueleto siga arrancando con `npm run dev` sin wallet. Avisa fuerte.
+//  If VITE_NWC_URL is NOT configured, it falls back to a SIMULATED payment (fake preimage)
+//  so that the skeleton keeps starting with `npm run dev` without a wallet. It warns loudly.
 // ============================================================================
 const NWC_URL = import.meta.env?.VITE_NWC_URL;
 const DEMO_LN_ADDRESS = import.meta.env?.VITE_DEMO_RECIPIENT_LN_ADDRESS;
 
-// true = pago Lightning REAL (hay wallet NWC); false = pago simulado (sin wallet).
-// La UI usa esto para marcar honestamente "real" vs "simulado" (ver CLAUDE.md).
+// true = REAL Lightning payment (there is an NWC wallet); false = simulated payment (no wallet).
+// The UI uses this to honestly label "real" vs "simulated".
 export const PAYMENTS_LIVE = Boolean(NWC_URL);
 
-// ¿El identificador recibido es algo que Lightning puede pagar?
-// (lightning address "user@dominio" o factura BOLT11 "lnbc...").  El npub del
-// receptor-demo no lo es → usamos el destino de prueba de la variable de entorno.
+// Is the identifier received something Lightning can pay?
+// (lightning address "user@domain" or BOLT11 invoice "lnbc...").  The demo
+// recipient's npub is not → we use the test destination from the environment variable.
 function resolvePayableDestination(recipient) {
   if (typeof recipient === 'string') {
     if (recipient.includes('@')) return recipient;                 // lightning address
-    if (/^ln(bc|tb|bcrt)/i.test(recipient.trim())) return recipient; // factura BOLT11
+    if (/^ln(bc|tb|bcrt)/i.test(recipient.trim())) return recipient; // BOLT11 invoice
   }
   return DEMO_LN_ADDRESS || null;
 }
@@ -105,7 +105,7 @@ function resolvePayableDestination(recipient) {
 export async function payViaNWC(recipientInvoiceOrAddress, fiatUsd) {
   const destination = resolvePayableDestination(recipientInvoiceOrAddress);
 
-  // --- Camino SIMULADO (solo si no hay wallet NWC configurada) ---
+  // --- SIMULATED path (only if no NWC wallet is configured) ---
   if (!NWC_URL) {
     warn('Pago Lightning por NWC — SIN VITE_NWC_URL → pago SIMULADO (preimage falso)');
     await delay(1500);
@@ -116,43 +116,43 @@ export async function payViaNWC(recipientInvoiceOrAddress, fiatUsd) {
     return { ok: true, sats, fiatUsd, preimage, simulated: true };
   }
 
-  // --- Camino REAL ---
+  // --- REAL path ---
   if (!destination) {
     console.error('[PAGO] Hay VITE_NWC_URL pero no hay destino pagable ' +
       '(ni lightning address/factura en el receptor, ni VITE_DEMO_RECIPIENT_LN_ADDRESS).');
     return { ok: false, error: 'no_destination' };
   }
 
-  const ln = new LN(NWC_URL); // conecta a la wallet pagadora vía NWC
+  const ln = new LN(NWC_URL); // connects to the paying wallet via NWC
   try {
-    // USD(fiatUsd): el SDK obtiene el precio BTC/USD en vivo y calcula los sats.
+    // USD(fiatUsd): the SDK fetches the live BTC/USD price and computes the sats.
     const res = await ln.pay(destination, USD(fiatUsd));
-    // SIN preimage no hay prueba de liquidación → NO es un éxito. El validador
-    // de pay_invoice del SDK solo exige que la respuesta sea "truthy", no que
-    // traiga preimage; sin esta guarda un pago no liquidado podría colarse como
-    // éxito (pantalla "Ayuda enviada" falsa). Tratarlo como fallo reintentable.
+    // WITHOUT a preimage there is no proof of settlement → it is NOT a success. The SDK's
+    // pay_invoice validator only requires the response to be "truthy", not that it
+    // carries a preimage; without this guard an unsettled payment could slip through as a
+    // success (false "Aid sent" screen). Treat it as a retriable failure.
     if (!res?.preimage) {
       console.error('[PAGO] Pago NWC sin preimage — se trata como fallo:', res);
       return { ok: false, error: 'no_preimage' };
     }
     return {
       ok: true,
-      sats: res.invoice.satoshi,     // sats realmente liquidados
+      sats: res.invoice.satoshi,     // sats actually settled
       fiatUsd,
-      preimage: res.preimage,        // prueba de pago
+      preimage: res.preimage,        // proof of payment
       feesPaidMsat: res.fees_paid,
       destination,
     };
   } catch (err) {
     console.error('[PAGO] Falló el pago NWC:', err);
-    // Devolvemos ok:false → el flujo NO marca el nullifier gastado (reintentable).
+    // We return ok:false → the flow does NOT mark the nullifier spent (retriable).
     return { ok: false, error: String(err?.message || err) };
   } finally {
     ln.close();
   }
 }
 
-// --- Estado de transparencia del evento (en real: derivado de los payment_proof publicados) ---
+// --- Event transparency state (in real: derived from the published payment_proofs) ---
 let paidClaims = 0;
 let paidSats = 0;
 export function recordPayment(sats) { paidClaims += 1; paidSats += sats; }

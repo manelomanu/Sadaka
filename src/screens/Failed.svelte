@@ -8,7 +8,7 @@
     already_claimed:  { es: 'Ya se registró una solicitud desde este dispositivo para este evento.', en: 'A request was already made from this device for this event.' },
     already_pending:  { es: 'Ya hay una solicitud en curso desde este dispositivo. Espera a que termine antes de reintentar.', en: 'A request from this device is already in progress. Wait for it to finish before retrying.' },
     payment:          { es: 'El pago no se completó. Puedes reintentar.',  en: 'The payment did not complete. You can retry.' },
-    // Rechazos del adjudicador (modo real).
+    // Adjudicator rejections (real mode).
     budget_exhausted: { es: 'El presupuesto de este evento se ha agotado por ahora.', en: "This event's budget is exhausted for now." },
     cell_cap_reached: { es: 'Se alcanzó el límite de solicitudes para tu zona.', en: 'The request limit for your zone has been reached.' },
     nonce_replayed:   { es: 'La solicitud caducó o ya se usó. Inténtalo de nuevo.', en: 'The request expired or was already used. Please try again.' },
@@ -17,13 +17,13 @@
     window_closed:    { es: 'El periodo para solicitar ayuda de este evento está cerrado.', en: 'The claim window for this event is closed.' },
     event_revoked:    { es: 'Este evento ha sido pausado.', en: 'This event has been paused.' },
     adjudicator_unreachable: { es: 'No pudimos contactar con el servidor. Revisa tu conexión e inténtalo de nuevo.', en: 'We could not reach the server. Check your connection and try again.' },
-    // Verificación de guardianes fallida (firma mala / firmante no-guardián / < umbral).
-    // Falla en cerrado: no es reintentable, es una autorización en la que no confiamos.
+    // Guardian verification failed (bad signature / non-guardian signer / < threshold).
+    // Fails closed: it is not retriable, it is an authorization we do not trust.
     authorization_unverified: { es: 'No pudimos validar la autorización del evento (firmas de los responsables). Por seguridad, no continuamos.', en: 'We could not validate the event authorization (guardian signatures). For safety, we did not continue.' },
   };
   $: reason = REASONS[$flow.failReason] || { es: 'Error desconocido.', en: 'Unknown error.' };
-  // Reintento inútil para límites de evento/zona, reclamo ya pagado, o uno ya en
-  // curso (reintentar al instante solo re-choca con la reserva hasta que caduque).
+  // Retrying is pointless for event/zone limits, an already paid claim, or one already in
+  // progress (retrying at once only re-collides with the reservation until it expires).
   const NON_RETRIABLE = new Set(['already_claimed', 'already_pending', 'budget_exhausted', 'cell_cap_reached', 'window_closed', 'event_revoked', 'authorization_unverified']);
   $: canRetry = !NON_RETRIABLE.has($flow.failReason);
 </script>

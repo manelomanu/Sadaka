@@ -11,8 +11,8 @@
     const res = await proveLocation();
 
     if (!res.ok) {
-      // Permiso denegado / sin señal / sin soporte → mensaje claro + reintentar
-      // (nos quedamos en la pantalla, patrón de Liveness).
+      // Permission denied / no signal / no support → clear message + retry
+      // (we stay on the screen, the Liveness pattern).
       phase = 'error';
       errorKey = {
         permission_denied:   'locPermDenied',
@@ -25,11 +25,11 @@
       return;
     }
 
-    // La comprobación corrió. Guarda SOLO booleano + celda gruesa (nunca coords).
+    // The check ran. Store ONLY boolean + coarse cell (never coords).
     if (res.insideGeofence) {
       flow.go(STEP.VERIFYING, { location: { insideGeofence: true, coarseCell: res.coarseCell } });
     } else {
-      flow.go(STEP.FAILED, { failReason: 'location' }); // fuera de la zona → reintentable
+      flow.go(STEP.FAILED, { failReason: 'location' }); // outside the zone → retriable
     }
   }
 </script>
@@ -45,7 +45,7 @@
     <p class="hint-note">📍 {$t('locationMinimizeNote')}</p>
   {/if}
 
-  <!-- Honestidad: qué es best-effort en PWA vs lo que exige Android nativo. -->
+  <!-- Honesty: what is best-effort in a PWA vs what native Android requires. -->
   <div class="mock">{$t('locationTierNote')}</div>
 </div>
 

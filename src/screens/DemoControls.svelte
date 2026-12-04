@@ -1,8 +1,8 @@
 <script>
-  // Control de DEMO (PASO C, etapa 2) — el "plano del vídeo" de HRF.
-  // Solo visible en modo REAL (USE_MOCK_ADJUDICATOR=false): la degradación de
-  // transporte solo tiene sentido contra el backend real + relays. El toggle no
-  // cambia de modo a mano: FUERZA el fallo de HTTP y la app degrada sola (§4).
+  // DEMO control (STEP C, stage 2) — the demo's key shot.
+  // Only visible in REAL mode (USE_MOCK_ADJUDICATOR=false): transport
+  // degradation only makes sense against the real backend + relays. The toggle does not
+  // switch mode by hand: it FORCES the HTTP failure and the app degrades by itself (§4).
   import { onMount } from 'svelte';
   import { t } from '../lib/i18n.js';
   import { httpBlocked, degraded, lastPath } from '../lib/transport.js';
@@ -13,12 +13,12 @@
   async function onToggle(e) {
     httpBlocked.set(e.target.checked);
     busy = true;
-    await probeTransport(); // ejercita el descubrimiento ahora → el rótulo se ve al instante
+    await probeTransport(); // exercises discovery now → the label shows instantly
     busy = false;
   }
 
-  // Estado "antes" del vídeo: un probe al montar fija el chip ("HTTP directo") sin
-  // esperar a la pantalla de ubicación. Solo en modo real.
+  // "Before" state of the demo: a probe on mount sets the chip ("direct HTTP") without
+  // waiting for the location screen. Real mode only.
   onMount(() => { if (!USE_MOCK_ADJUDICATOR) probeTransport(); });
 </script>
 

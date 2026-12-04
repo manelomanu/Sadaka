@@ -61,7 +61,7 @@
   <h2>{$t('livenessTitle')}</h2>
   <p>{$t('livenessHint')}</p>
 
-  <!-- Visor circular con anillo de progreso. Espejo selfie. -->
+  <!-- Circular viewfinder with progress ring. Selfie mirror. -->
   <div class="live-stage">
     <div class="cam-ring" class:live={phase === 'running' || phase === 'starting'}>
       <svg class="ring" viewBox="0 0 120 120" aria-hidden="true">

@@ -1,22 +1,22 @@
 // ============================================================================
-//  Test de regresión — un pago Lightning (NWC) FALLIDO nunca es un éxito falso.
+//  Regression test — a FAILED Lightning (NWC) payment is never a false success.
 //
-//  Bug que cubre: cuando el pago real por NWC fallaba (p. ej. "Failed to connect
-//  to wss://relay.coinos.io") la app podía mostrar "Ayuda enviada" con preimage.
-//  Reglas verificadas aquí (ver CLAUDE.md / PROTOCOL.md §6):
-//    1. Pago REAL que lanza excepción  → { ok:false }, SIN simulated, SIN preimage.
-//    2. Pago REAL que resuelve SIN preimage → { ok:false } (no hay prueba → no éxito).
-//    3. Pago REAL que resuelve CON preimage → { ok:true } (control positivo).
-//    4. El fallback SIMULADO solo se activa cuando NO hay VITE_NWC_URL;
-//       jamás para tapar un pago real fallido.
+//  Bug it covers: when the real NWC payment failed (e.g. "Failed to connect
+//  to wss://relay.coinos.io") the app could show "Aid sent" with a preimage.
+//  Rules verified here (see PROTOCOL.md §6):
+//    1. REAL payment that throws        → { ok:false }, NO simulated, NO preimage.
+//    2. REAL payment that resolves WITHOUT a preimage → { ok:false } (no proof → no success).
+//    3. REAL payment that resolves WITH a preimage → { ok:true } (positive control).
+//    4. The SIMULATED fallback only kicks in when there is NO VITE_NWC_URL;
+//       never to cover up a failed real payment.
 //
-//  La wallet NWC (@getalby/sdk) se sustituye por una falsa controlable por test.
+//  The NWC wallet (@getalby/sdk) is replaced by a fake one controllable per test.
 // ============================================================================
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-// vi.hoisted: la fábrica de vi.mock se eleva por encima de los imports, así que
-// solo puede tocar variables también elevadas. `wallet.payImpl` define, por test,
-// cómo se comporta el ln.pay() falso.
+// vi.hoisted: the vi.mock factory is hoisted above the imports, so it
+// can only touch variables that are also hoisted. `wallet.payImpl` defines, per test,
+// how the fake ln.pay() behaves.
 const { wallet } = vi.hoisted(() => ({ wallet: { payImpl: null } }));
 
 vi.mock('@getalby/sdk', () => {
@@ -29,8 +29,8 @@ vi.mock('@getalby/sdk', () => {
   return { LN, USD };
 });
 
-// NWC_URL se captura al CARGAR el módulo → hay que fijar el entorno ANTES de
-// importar mocks.js, y recargar el módulo entre variantes de entorno.
+// NWC_URL is captured when the module LOADS → the environment must be set BEFORE
+// importing mocks.js, and the module reloaded between environment variants.
 async function loadMocks() {
   vi.resetModules();
   return import('./mocks.js');
@@ -48,19 +48,19 @@ describe('payViaNWC — un pago real fallido nunca es éxito', () => {
     wallet.payImpl = () => { throw new Error('Failed to connect to wss://relay.coinos.io'); };
 
     const { payViaNWC, PAYMENTS_LIVE } = await loadMocks();
-    expect(PAYMENTS_LIVE).toBe(true); // hay wallet → modo real
+    expect(PAYMENTS_LIVE).toBe(true); // there is a wallet → real mode
 
     const res = await payViaNWC('npub_demo_receptor', 0.1);
     expect(res.ok).toBe(false);
-    expect(res.simulated).toBeUndefined();  // NO se disfraza de pago simulado
-    expect(res.preimage).toBeUndefined();   // NO hay prueba de pago
+    expect(res.simulated).toBeUndefined();  // it does NOT disguise itself as a simulated payment
+    expect(res.preimage).toBeUndefined();   // there is NO proof of payment
     expect(res.error).toMatch(/Failed to connect/);
   });
 
   it('pago REAL que resuelve SIN preimage → ok:false (guarda)', async () => {
     vi.stubEnv('VITE_NWC_URL', NWC);
     vi.stubEnv('VITE_DEMO_RECIPIENT_LN_ADDRESS', 'demo@example.com');
-    // El validador del SDK solo exige respuesta "truthy"; una sin preimage no liquidó.
+    // The SDK validator only requires a "truthy" response; one without a preimage did not settle.
     wallet.payImpl = async () => ({ invoice: { satoshi: 100 }, preimage: '', fees_paid: 0 });
 
     const { payViaNWC } = await loadMocks();
@@ -85,10 +85,10 @@ describe('payViaNWC — un pago real fallido nunca es éxito', () => {
   });
 
   it('SIN VITE_NWC_URL → fallback simulado, y nunca llama a la wallet real', async () => {
-    // Vaciar explícitamente: el dev tiene VITE_NWC_URL en .env.local; el test
-    // debe ejercer el caso "sin wallet" con independencia de ese entorno.
+    // Empty it explicitly: the dev has VITE_NWC_URL in .env.local; the test
+    // must exercise the "no wallet" case regardless of that environment.
     vi.stubEnv('VITE_NWC_URL', '');
-    // Si algo llamara a la wallet real, fallaría el test.
+    // If anything called the real wallet, the test would fail.
     wallet.payImpl = vi.fn(() => { throw new Error('la wallet real no debe invocarse'); });
 
     const { payViaNWC, PAYMENTS_LIVE } = await loadMocks();

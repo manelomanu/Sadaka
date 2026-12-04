@@ -1,18 +1,18 @@
 // ============================================================================
-//  PASO B.2 — Descubrimiento del evento por relays Nostr (cliente).
+//  STEP B.2 — Event discovery over Nostr relays (client).
 //
-//  El transporte de relays entrega los MISMOS authorization_events firmados a la
-//  MISMA puerta (verifyAuthorization + binding + raíz). Aquí se prueba la FUSIÓN
-//  entre relays (la unión, no un relay concreto), la degradación honesta y que el
-//  binding sigue aplicando. Pool FALSO inyectado con vi.doMock('nostr-tools/pool').
+//  The relay transport delivers the SAME signed authorization_events to the
+//  SAME gate (verifyAuthorization + binding + root). Here we test the MERGE
+//  across relays (the union, not a particular relay), honest degradation and that the
+//  binding still applies. FAKE pool injected with vi.doMock('nostr-tools/pool').
 // ============================================================================
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { makeGuardians, authContent, sign, wire } from './authfixtures.js';
 
-// Carga adjudicator.js en modo REAL con transporte=relays, una raíz de confianza
-// (env, porque el fichero generado se mockea vacío) y un SimplePool FALSO que
-// devuelve, por querySync, la UNIÓN de lo que tenga cada relay (ignora el filtro a
-// propósito: así modela también a un relay que devuelve ruido fuera de filtro).
+// Loads adjudicator.js in REAL mode with transport=relays, a root of trust
+// (env, because the generated file is mocked empty) and a FAKE SimplePool that
+// returns, via querySync, the UNION of whatever each relay has (it ignores the filter on
+// purpose: that way it also models a relay returning out-of-filter noise).
 async function loadRelays({ storeByRelay, guardians, threshold = 2, relays = ['wss://relayA', 'wss://relayB'], timeoutMs, hang = false }) {
   vi.resetModules();
   vi.stubEnv('VITE_USE_MOCK_ADJUDICATOR', 'false');
@@ -23,15 +23,15 @@ async function loadRelays({ storeByRelay, guardians, threshold = 2, relays = ['w
   vi.stubEnv('VITE_DISCOVERY_RELAYS', relays.join(','));
   if (timeoutMs) vi.stubEnv('VITE_RELAY_TIMEOUT_MS', String(timeoutMs));
 
-  // Raíz desde env (generado vacío) — igual que discovery.test.js.
+  // Root from env (generated empty) — same as discovery.test.js.
   vi.doMock('./guardians.generated.js', () => ({ GUARDIAN_PUBKEYS: [], GUARDIAN_THRESHOLD: 2, discoveryRelays: [] }));
 
-  // SimplePool falso. querySync devuelve la unión (wire = por el cable, sin el
-  // símbolo "verified" → verifyEvent hace cripto real). `hang` simula relay colgado.
+  // Fake SimplePool. querySync returns the union (wire = over the wire, without the
+  // "verified" symbol → verifyEvent does real crypto). `hang` simulates a hung relay.
   vi.doMock('nostr-tools/pool', () => ({
     SimplePool: class {
       async querySync(rs) {
-        if (hang) return new Promise(() => {}); // nunca resuelve → dispara el timeout
+        if (hang) return new Promise(() => {}); // never resolves → triggers the timeout
         const out = [];
         for (const r of rs) for (const e of (storeByRelay[r] || [])) out.push(wire(e));
         return out;
@@ -47,10 +47,10 @@ afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
 
 describe('fetchEventFromRelays — fusión entre relays', () => {
   it('REDUNDANCIA: relayA tiene g1+g2, relayB tiene g3 → fusión=3 → verifica (umbral 3)', async () => {
-    // Umbral 3 con 3 guardianes: NINGÚN relay por separado alcanza el umbral;
-    // solo la UNIÓN lo hace. Este test prueba que el merge es lo que salva.
+    // Threshold 3 with 3 guardians: NO relay on its own reaches the threshold;
+    // only the UNION does. This test proves the merge is what saves it.
     const gs = makeGuardians(3);
-    const [g1, g2, g3] = sign(authContent('http://adj:1'), gs); // 3 firmas del MISMO contenido
+    const [g1, g2, g3] = sign(authContent('http://adj:1'), gs); // 3 signatures of the SAME content
     const mod = await loadRelays({
       storeByRelay: { 'wss://relayA': [g1, g2], 'wss://relayB': [g3] },
       guardians: gs, threshold: 3,
@@ -70,7 +70,7 @@ describe('fetchEventFromRelays — fusión entre relays', () => {
 
   it('tras la fusión < umbral → AuthError (threshold_not_met)', async () => {
     const gs = makeGuardians(3);
-    const [g1] = sign(authContent(), gs); // 1 sola firma, umbral 2
+    const [g1] = sign(authContent(), gs); // just 1 signature, threshold 2
     const mod = await loadRelays({ storeByRelay: { 'wss://relayA': [g1] }, guardians: gs, threshold: 2 });
     await expect(mod.getVerifiedAuthorization()).rejects.toMatchObject({ code: 'threshold_not_met' });
   });
@@ -94,25 +94,25 @@ describe('fetchEventFromRelays — binding y versiones', () => {
   it('evento de OTRO event_id mezclado → se descarta; el de ESTE evento verifica', async () => {
     const gs = makeGuardians(3);
     const good = sign(authContent('http://adj:ok'), gs);                 // d = evt_test
-    const other = sign(authContent('http://adj:evil', 'evt_other'), gs); // d = evt_other (firmas válidas)
+    const other = sign(authContent('http://adj:evil', 'evt_other'), gs); // d = evt_other (valid signatures)
     const mod = await loadRelays({
-      storeByRelay: { 'wss://relayA': [...good, ...other] }, // relay malicioso cuela ruido
+      storeByRelay: { 'wss://relayA': [...good, ...other] }, // malicious relay slips in noise
       guardians: gs, threshold: 2,
     });
     const auth = await mod.getVerifiedAuthorization();
     expect(auth.event_id).toBe('evt_test');
-    expect(auth.adjudicator.http).toBe('http://adj:ok'); // nunca el del evento ajeno
+    expect(auth.adjudicator.http).toBe('http://adj:ok'); // never the one from the foreign event
   });
 
   it('versión vieja + nueva del mismo guardián → se queda con la NUEVA (created_at)', async () => {
     const gs = makeGuardians(3);
-    const old = sign(authContent('http://adj:OLD'), gs, 1000); // created_at viejo
-    const neu = sign(authContent('http://adj:NEW'), gs, 2000); // created_at nuevo
+    const old = sign(authContent('http://adj:OLD'), gs, 1000); // old created_at
+    const neu = sign(authContent('http://adj:NEW'), gs, 2000); // new created_at
     const mod = await loadRelays({
       storeByRelay: { 'wss://relayA': [old[0], neu[0]], 'wss://relayB': [old[1], neu[1]] },
       guardians: gs, threshold: 2,
     });
     const auth = await mod.getVerifiedAuthorization();
-    expect(auth.adjudicator.http).toBe('http://adj:NEW'); // la fusión eligió la versión nueva
+    expect(auth.adjudicator.http).toBe('http://adj:NEW'); // the merge picked the new version
   });
 });

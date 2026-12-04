@@ -1,14 +1,14 @@
 // ============================================================================
-//  PASO C, etapa 2 — Store de transporte runtime + auto-degradación (§4).
+//  STEP C, stage 2 — Runtime transport store + auto-degradation (§4).
 //
-//  Prueba la POLÍTICA (tryHttpThenRelays) a través del descubrimiento:
-//   - toggle de bloqueo (auto + httpBlocked) → degrada a relays → verifica;
-//   - 'auto' → intenta HTTP primero y cae a relays al fallar;
-//   - SEGURIDAD: tras el toggle, la caché NO sirve un auth del transporte anterior;
-//   - fail-closed: relays con firma inválida → no verifica (authorization_unverified).
+//  Tests the POLICY (tryHttpThenRelays) through discovery:
+//   - blocking toggle (auto + httpBlocked) → degrades to relays → verifies;
+//   - 'auto' → tries HTTP first and falls back to relays on failure;
+//   - SECURITY: after the toggle, the cache does NOT serve an auth from the previous transport;
+//   - fail-closed: relays with an invalid signature → does not verify (authorization_unverified).
 //
-//  Determinista con y sin VITE_EVENT_SOURCE en .env.local: NO hereda el ambiente,
-//  fija los stores (transport/httpBlocked) tras importar. Pool y fetch falsos.
+//  Deterministic with and without VITE_EVENT_SOURCE in .env.local: it does NOT inherit the
+//  environment, it sets the stores (transport/httpBlocked) after importing. Fake pool and fetch.
 // ============================================================================
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { get } from 'svelte/store';
@@ -18,8 +18,8 @@ function eventResponse(authorization_events, authorization = authContent()) {
   return { event_id: 'evt_test', revoked: false, authorization, authorization_events, adjudicator_pubkey: 'srv' };
 }
 
-// Carga adjudicator.js en modo REAL con fetch (HTTP) y SimplePool (relays) falsos,
-// y DEVUELVE los stores de transporte para fijarlos a mano (no heredar el ambiente).
+// Loads adjudicator.js in REAL mode with fake fetch (HTTP) and SimplePool (relays),
+// and RETURNS the transport stores to set them by hand (not inheriting the environment).
 async function load({
   mode = 'auto', blocked = false, httpResponse = null, httpOk = true,
   relayStore = {}, guardians, threshold = 2, relays = ['wss://relayA', 'wss://relayB'],
@@ -30,7 +30,7 @@ async function load({
   vi.stubEnv('VITE_GUARDIAN_PUBKEYS', guardians.map((g) => g.pubkey).join(','));
   vi.stubEnv('VITE_GUARDIAN_THRESHOLD', String(threshold));
   vi.stubEnv('VITE_DISCOVERY_RELAYS', relays.join(','));
-  // A propósito NO fijamos VITE_EVENT_SOURCE → el test controla el store.
+  // On purpose we do NOT set VITE_EVENT_SOURCE → the test controls the store.
 
   vi.doMock('./guardians.generated.js', () => ({ GUARDIAN_PUBKEYS: [], GUARDIAN_THRESHOLD: 2, discoveryRelays: [] }));
   vi.doMock('nostr-tools/pool', () => ({
@@ -50,7 +50,7 @@ async function load({
   }));
 
   const mod = await import('./adjudicator.js');
-  const stores = await import('./transport.js'); // MISMA instancia que importa adjudicator.js
+  const stores = await import('./transport.js'); // SAME instance adjudicator.js imports
   stores.transport.set(mode);
   stores.httpBlocked.set(blocked);
   return { mod, stores, calls };
@@ -61,13 +61,13 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.resetModules(); 
 describe('transporte runtime + auto-degradación (§4)', () => {
   it('toggle de bloqueo activo (auto) → el descubrimiento degrada a relays → verifica', async () => {
     const gs = makeGuardians(3);
-    const relayEvents = sign(authContent('http://RELAYS'), gs.slice(0, 2)); // 2 de 2, umbral 2
+    const relayEvents = sign(authContent('http://RELAYS'), gs.slice(0, 2)); // 2 of 2, threshold 2
     const { mod, stores, calls } = await load({ mode: 'auto', blocked: true, relayStore: { 'wss://relayA': relayEvents }, guardians: gs });
 
     const auth = await mod.getVerifiedAuthorization();
-    expect(auth.adjudicator.http).toBe('http://RELAYS');          // vino por relays
-    expect(calls.some((u) => u.includes('/event/'))).toBe(false); // HTTP saltado ANTES de intentar (bloqueo determinista)
-    expect(get(stores.degraded)).toBe(true);                      // rótulo encendido
+    expect(auth.adjudicator.http).toBe('http://RELAYS');          // came over relays
+    expect(calls.some((u) => u.includes('/event/'))).toBe(false); // HTTP skipped BEFORE trying (deterministic blocking)
+    expect(get(stores.degraded)).toBe(true);                      // label on
     expect(get(stores.lastPath)).toBe('relays');
   });
 
@@ -77,8 +77,8 @@ describe('transporte runtime + auto-degradación (§4)', () => {
     const { mod, stores, calls } = await load({ mode: 'auto', blocked: false, httpOk: false, relayStore: { 'wss://relayA': relayEvents }, guardians: gs });
 
     const auth = await mod.getVerifiedAuthorization();
-    expect(calls.some((u) => u.includes('/event/'))).toBe(true);  // HTTP SÍ se intentó primero
-    expect(auth.adjudicator.http).toBe('http://RELAYS');          // y cayó a relays al fallar HTTP
+    expect(calls.some((u) => u.includes('/event/'))).toBe(true);  // HTTP WAS tried first
+    expect(auth.adjudicator.http).toBe('http://RELAYS');          // and fell back to relays when HTTP failed
     expect(get(stores.degraded)).toBe(true);
   });
 
@@ -89,17 +89,17 @@ describe('transporte runtime + auto-degradación (§4)', () => {
     const { mod, stores } = await load({ mode: 'auto', blocked: false, httpResponse, relayStore: { 'wss://relayA': relayEvents }, guardians: gs });
 
     const a1 = await mod.getVerifiedAuthorization();
-    expect(a1.adjudicator.http).toBe('http://HTTP-WINS');  // HTTP ganó primero (cacheado bajo auto:false)
+    expect(a1.adjudicator.http).toBe('http://HTTP-WINS');  // HTTP won first (cached under auto:false)
 
-    stores.httpBlocked.set(true);                          // toggle "simular bloqueo"
+    stores.httpBlocked.set(true);                          // "simulate blocking" toggle
     const a2 = await mod.getVerifiedAuthorization();
-    expect(a2.adjudicator.http).toBe('http://RELAYS');     // NO se sirve el auth HTTP cacheado → re-descubre por relays
+    expect(a2.adjudicator.http).toBe('http://RELAYS');     // the cached HTTP auth is NOT served → re-discovers over relays
   });
 
   it('HTTP directo (block-OFF, camino por defecto): certifyClaim → certificado', async () => {
-    // Camino base del demo: sin bloqueo, challenge+claim por HTTP. Cubre la rama
-    // claimViaHttp (etapa 3 la extrajo de certifyClaim) — el resto de los tests de
-    // reclamo van por relays, así que sin esto el camino por defecto quedaría sin red.
+    // The demo's base path: no blocking, challenge+claim over HTTP. It covers the
+    // claimViaHttp branch (stage 3 extracted it from certifyClaim) — the rest of the claim
+    // tests go over relays, so without this the default path would be left without a net.
     const gs = makeGuardians(3);
     const httpResponse = eventResponse(sign(authContent('http://HTTP-ADJ'), gs.slice(0, 2)));
     const { mod, stores, calls } = await load({ mode: 'http', blocked: false, httpResponse, guardians: gs });
@@ -107,9 +107,9 @@ describe('transporte runtime + auto-degradación (§4)', () => {
     const recipient = await mod.newRecipient();
     const out = await mod.certifyClaim({ recipient, location: { insideGeofence: true, coarseCell: 'cell_1_1' } });
     expect(out.ok).toBe(true);
-    expect(out.claimId).toBe('c1');          // del mock de /claim
+    expect(out.claimId).toBe('c1');          // from the /claim mock
     expect(out.nullifier).toBe('nf1');
-    expect(calls.some((u) => u.includes('/challenge'))).toBe(true); // fue por HTTP
+    expect(calls.some((u) => u.includes('/challenge'))).toBe(true); // went over HTTP
     expect(calls.some((u) => u.includes('/claim'))).toBe(true);
     expect(get(stores.lastPath)).toBe('http');
   });
@@ -117,12 +117,12 @@ describe('transporte runtime + auto-degradación (§4)', () => {
   it('fail-closed: relays con firma inválida → no verifica (authorization_unverified)', async () => {
     const gs = makeGuardians(3);
     const evs = sign(authContent('http://RELAYS'), gs.slice(0, 2));
-    // Corrompe 1 firma → queda 1 válida de 2 requeridas → por debajo del umbral.
+    // Corrupts 1 signature → 1 valid left of 2 required → below the threshold.
     evs[0].sig = evs[0].sig.replace(/^./, (ch) => (ch === 'a' ? 'b' : 'a'));
     const { mod } = await load({ mode: 'relays', relayStore: { 'wss://relayA': evs }, guardians: gs });
 
     await expect(mod.getVerifiedAuthorization()).rejects.toMatchObject({ code: 'threshold_not_met' });
-    // Y el reclamo falla EN CERRADO (sin bypass a ADJ_URL).
+    // And the claim fails CLOSED (no bypass to ADJ_URL).
     const recipient = await mod.newRecipient();
     const out = await mod.certifyClaim({ recipient, location: { insideGeofence: true, coarseCell: 'cell_1_1' } });
     expect(out.ok).toBe(false);

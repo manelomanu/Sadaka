@@ -1,31 +1,31 @@
 /* ============================================================================
-   Sadaka — sistema visual "Primera luz".
-   Cálido, humano, digno. Para personas en crisis, no un panel cripto frío.
-   Paleta de tierra/arcilla + verde vivo (confianza) + miel (luz del alba).
-   Tipografía humanista sin descargas externas (gama baja + resistencia a censura).
+   Sadaka — "First light" visual system.
+   Warm, human, dignified. For people in crisis, not a cold crypto dashboard.
+   Earth/clay palette + living green (trust) + honey (dawn light).
+   Humanist typography with no external downloads (low-end devices + censorship resistance).
    ============================================================================ */
 
 :root {
-  /* Superficies cálidas (papel de arcilla, no crema gris genérica) */
-  --bg:         #F4E9DB;  /* arena cálida */
-  --surface:    #FCF6EC;  /* tarjeta elevada */
-  --surface-in: #EFE2D2;  /* huecos / insets */
+  /* Warm surfaces (clay paper, not generic grey cream) */
+  --bg:         #F4E9DB;  /* warm sand */
+  --surface:    #FCF6EC;  /* raised card */
+  --surface-in: #EFE2D2;  /* wells / insets */
 
-  /* Tinta cálida — nunca negro puro ni azul marino frío */
+  /* Warm ink — never pure black nor cold navy */
   --ink:    #2B211A;      /* espresso */
-  --muted:  #6E5D4E;      /* topo cálido */
+  --muted:  #6E5D4E;      /* warm taupe */
 
-  /* Verde vivo = confianza, recuperación, lo que crece sobre la tierra */
+  /* Living green = trust, recovery, what grows on the earth */
   --brand:      #2F6B4F;
   --brand-deep: #255A42;
   --brand-tint: #E3EADE;
 
-  /* Miel = luz del alba. Solo atmósfera y remate emocional, nunca texto. */
+  /* Honey = dawn light. Atmosphere and emotional accent only, never text. */
   --accent:     #E8973C;
   --accent-soft: rgba(232,151,60,.16);
 
-  /* Avisos */
-  --warn:    #9A4420;     /* arcilla/ladrillo — los recuadros MOCK */
+  /* Warnings */
+  --warn:    #9A4420;     /* clay/brick — the MOCK boxes */
   --warn-bg: #F3DFD0;
   --danger:  #BE472E;
 
@@ -52,7 +52,7 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* Luz del alba: resplandor cálido y tenue que cae desde arriba. Firma del sistema. */
+/* Dawn light: a warm, faint glow falling from above. The system's signature. */
 body::before {
   content: "";
   position: fixed;
@@ -65,7 +65,7 @@ body::before {
 
 #app { min-height: 100%; display: flex; flex-direction: column; align-items: center; }
 
-/* Mobile-first: columna estrecha, gutter, sin scroll horizontal */
+/* Mobile-first: narrow column, gutter, no horizontal scroll */
 .screen {
   position: relative;
   z-index: 1;
@@ -80,7 +80,7 @@ body::before {
 .grow { flex: 1; display: flex; flex-direction: column; gap: 14px; }
 .center { align-items: center; text-align: center; justify-content: center; }
 
-/* ---- Tipografía humanista ---- */
+/* ---- Humanist typography ---- */
 h1 {
   font: 700 2.1rem/1.12 var(--serif);
   letter-spacing: -.015em;
@@ -94,7 +94,7 @@ h2 {
 p { margin: 0; color: var(--muted); }
 .lead { color: var(--ink); font-size: 1.06rem; line-height: 1.5; }
 
-/* Antetítulo: estructura real (secuencia de pasos), no decoración */
+/* Eyebrow: real structure (step sequence), not decoration */
 .eyebrow {
   font: 600 .72rem/1 var(--sans);
   letter-spacing: .14em;
@@ -105,7 +105,7 @@ p { margin: 0; color: var(--muted); }
   gap: 8px;
 }
 
-/* ---- Barra superior ---- */
+/* ---- Top bar ---- */
 .topbar { display: flex; justify-content: space-between; align-items: center; }
 .brand-row { display: flex; align-items: center; gap: 10px; }
 .brand-row strong { font: 600 1.02rem/1 var(--serif); letter-spacing: .01em; }
@@ -124,14 +124,14 @@ p { margin: 0; color: var(--muted); }
 }
 .lang button.active { color: var(--brand); border-color: var(--brand); background: var(--brand-tint); }
 
-/* ---- Botones ---- */
+/* ---- Buttons ---- */
 button {
   font: 600 1rem/1 var(--sans);
   letter-spacing: .01em;
   border: 0; border-radius: 14px; padding: 17px 18px;
   background: var(--brand); color: #fff;
   cursor: pointer; width: 100%;
-  min-height: 54px; /* táctil cómodo */
+  min-height: 54px; /* comfortable touch target */
   box-shadow: var(--shadow);
   transition: transform .15s ease, box-shadow .2s ease, background-color .2s ease;
 }
@@ -148,7 +148,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
 
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 10px; }
 
-/* ---- Chip de evento activo ---- */
+/* ---- Active event chip ---- */
 .event-chip {
   display: inline-flex; align-items: center; gap: 9px;
   background: var(--brand-tint); color: var(--brand-deep);
@@ -159,7 +159,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
 .center .event-chip { align-self: center; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 0 rgba(47,107,79,.5); }
 
-/* ---- Hero (Bienvenida / Éxito) ---- */
+/* ---- Hero (Welcome / Success) ---- */
 .hero { position: relative; }
 .hero .aura {
   position: absolute; left: 50%; top: 42%;
@@ -168,7 +168,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
   background: radial-gradient(circle, var(--accent-soft), rgba(232,151,60,0) 68%);
 }
 
-/* ---- Tarjeta ---- */
+/* ---- Card ---- */
 .card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -186,7 +186,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
   background: var(--surface-in); padding: 11px 12px; border-radius: 10px;
 }
 
-/* ---- Insignias de resultado (en vez de emoji del SO) ---- */
+/* ---- Result badges (instead of OS emoji) ---- */
 .badge {
   width: 92px; height: 92px; border-radius: 50%;
   display: grid; place-items: center;
@@ -202,7 +202,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
 .badge.fail    { background: var(--surface); color: var(--danger); border: 1.5px solid var(--danger); box-shadow: var(--shadow); }
 .badge.fail::after { background: none; }
 
-/* ---- Pasos de verificación ---- */
+/* ---- Verification steps ---- */
 .steps { display: flex; flex-direction: column; gap: 16px; }
 .step { display: flex; align-items: center; gap: 13px; color: var(--muted); font-size: 1rem; }
 .step .spin {
@@ -217,7 +217,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
 }
 .step.done { color: var(--ink); }
 
-/* ---- Comprobación de liveness (cámara on-device) ---- */
+/* ---- Liveness check (on-device camera) ---- */
 .cam-frame {
   position: relative;
   display: none;
@@ -233,7 +233,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
 .cam {
   width: 100%; height: 100%;
   object-fit: cover;
-  transform: scaleX(-1); /* espejo tipo selfie */
+  transform: scaleX(-1); /* selfie-style mirror */
   background: #2b211a;
 }
 .cam-overlay {
@@ -264,7 +264,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
 .notice { padding: 10px 12px; border-radius: 10px; font-size: .9rem; line-height: 1.45; }
 .notice.danger { background: color-mix(in srgb, var(--danger) 12%, transparent); color: #8f2e1c; border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); }
 
-/* ---- Panel de transparencia ---- */
+/* ---- Transparency panel ---- */
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .stat {
   background: var(--surface);
@@ -276,7 +276,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
 .stat .n { font: 700 1.7rem/1.1 var(--serif); font-variant-numeric: tabular-nums; }
 .stat .l { color: var(--muted); font-size: .82rem; margin-top: 3px; }
 
-/* ---- Línea de confianza ---- */
+/* ---- Trust line ---- */
 .trust {
   text-align: center; font-size: .84rem; color: var(--muted);
   display: inline-flex; gap: 8px; align-items: center; justify-content: center;
@@ -284,7 +284,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
 }
 .trust .dot { width: 5px; height: 5px; background: var(--accent); box-shadow: none; }
 
-/* ---- Recuadros MOCK — deben seguir visibles (obligatorio) ---- */
+/* ---- MOCK boxes — they must stay visible (mandatory) ---- */
 .mock {
   border: 1px dashed var(--warn); color: var(--warn);
   background: color-mix(in srgb, var(--warn-bg) 55%, transparent);
@@ -298,7 +298,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
   border-bottom: 1px solid rgba(154,68,32,.25);
 }
 
-/* ---- Barra de control de DEMO (censura-resistencia; plano del vídeo HRF) ---- */
+/* ---- DEMO control bar (censorship resistance; the demo shot) ---- */
 .demo-bar {
   position: sticky; top: 0; z-index: 6; width: 100%;
   background: var(--surface);
@@ -310,7 +310,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
 .demo-bar.is-degraded { background: var(--warn-bg); border-bottom-color: rgba(154,68,32,.3); }
 .demo-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 
-/* Interruptor accesible (checkbox real oculto, pista + pulgar dibujados) */
+/* Accessible switch (real hidden checkbox, drawn track + thumb) */
 .switch { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; }
 .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
 .switch .track {
@@ -329,7 +329,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
 .switch input:focus-visible + .track { outline: 3px solid var(--accent); outline-offset: 2px; }
 .switch-text { font: 600 .84rem/1.2 var(--sans); color: var(--ink); }
 
-/* Chip del transporte activo */
+/* Active transport chip */
 .transport-chip {
   display: inline-flex; align-items: center; gap: 6px;
   font: 600 .74rem/1 var(--sans); letter-spacing: .01em;
@@ -338,7 +338,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
 }
 .transport-chip.relays { color: #7E3418; background: color-mix(in srgb, var(--warn-bg) 70%, transparent); }
 
-/* Rótulo PROMINENTE de degradación — lo que se lee en el vídeo */
+/* PROMINENT degradation label — what is read on screen */
 .degraded-banner {
   display: flex; align-items: center; gap: 9px;
   background: var(--danger); color: #fff;
@@ -348,7 +348,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
 }
 .degraded-banner svg { flex: none; }
 
-/* ---- Movimiento suave (respeta reduce-motion) ---- */
+/* ---- Gentle motion (respects reduce-motion) ---- */
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(47,107,79,.45); } 50% { box-shadow: 0 0 0 6px rgba(47,107,79,0); } }
@@ -362,7 +362,7 @@ button:disabled { opacity: .55; cursor: default; transform: none; }
   .hero .aura { animation: breathe 6s ease-in-out infinite; }
 }
 
-/* ---- Liveness v2: visor circular con anillo de progreso (reemplaza al marco plano) ---- */
+/* ---- Liveness v2: circular viewfinder with progress ring (replaces the flat frame) ---- */
 .live-stage { display: flex; flex-direction: column; align-items: center; gap: 18px; margin: 12px 0 2px; }
 .cam-ring { position: relative; width: min(260px, 72vw); aspect-ratio: 1; display: none; }
 .cam-ring.live { display: block; animation: rise .4s ease both; }

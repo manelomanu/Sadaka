@@ -1,6 +1,6 @@
 import { writable, derived } from 'svelte/store';
 
-// i18n desde el día 1 (decisión de producto). ES/EN ahora; añadir idiomas por geografía.
+// i18n from day 1 (product decision). ES/EN now; add languages by geography.
 const DICT = {
   es: {
     appName: 'Sadaka',

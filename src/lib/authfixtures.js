@@ -1,13 +1,13 @@
 // ============================================================================
-//  Fixtures compartidos de tests: guardianes y event_authorization FIRMADO.
-//  Usados por discovery.test.js (transporte HTTP) y relays.test.js (transporte
-//  Nostr). No es un .test.js → no lo ejecuta vitest como suite.
+//  Shared test fixtures: guardians and a SIGNED event_authorization.
+//  Used by discovery.test.js (HTTP transport) and relays.test.js (Nostr
+//  transport). Not a .test.js → vitest does not run it as a suite.
 // ============================================================================
 import { generateSecretKey, getPublicKey, finalizeEvent } from 'nostr-tools/pure';
 
 export const KIND_EVENT_AUTHORIZATION = 31111; // = adjudicator/src/protocol.ts KIND
 
-// Genera n guardianes efímeros { sk, pubkey }.
+// Generates n ephemeral guardians { sk, pubkey }.
 export function makeGuardians(n = 3) {
   return Array.from({ length: n }, () => {
     const sk = generateSecretKey();
@@ -15,8 +15,8 @@ export function makeGuardians(n = 3) {
   });
 }
 
-// Contenido del authorization (lo que firman los guardianes). event_id parametrizable
-// para poder fabricar un evento de OTRO evento (test de binding).
+// Authorization content (what the guardians sign). event_id is parameterizable
+// so an authorization for ANOTHER event can be fabricated (binding test).
 export function authContent(http = 'http://adj.example:9999', eventId = 'evt_test') {
   return {
     event_id: eventId,
@@ -31,9 +31,9 @@ export function authContent(http = 'http://adj.example:9999', eventId = 'evt_tes
   };
 }
 
-// Firma el MISMO contenido con cada guardián (byte-idéntico, como el seed). El
-// tag d = content.event_id lo hace direccionable como reemplazable-parametrizado.
-// createdAt opcional para probar la fusión "la versión más nueva gana".
+// Signs the SAME content with each guardian (byte-identical, like the seed). The
+// tag d = content.event_id makes it addressable as parameterized-replaceable.
+// createdAt optional to test the "newest version wins" merge.
 export function sign(content, guardians, createdAt = Math.floor(Date.now() / 1000)) {
   const body = JSON.stringify(content);
   return guardians.map((g) => finalizeEvent(
@@ -42,8 +42,8 @@ export function sign(content, guardians, createdAt = Math.floor(Date.now() / 100
   ));
 }
 
-// Simula el paso por el cable (JSON): ELIMINA el símbolo "verified" que nostr-tools
-// pone en los eventos de finalizeEvent. Sin esto, verifyEvent confiaría en ese flag
-// cacheado en vez de comprobar la firma de verdad. Todo evento que entre a la puerta
-// DEBE venir "por el cable".
+// Simulates going over the wire (JSON): it REMOVES the "verified" symbol nostr-tools
+// puts on finalizeEvent events. Without this, verifyEvent would trust that cached
+// flag instead of really checking the signature. Every event entering the gate
+// MUST come "over the wire".
 export const wire = (x) => JSON.parse(JSON.stringify(x));

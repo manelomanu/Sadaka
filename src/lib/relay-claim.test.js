@@ -1,17 +1,17 @@
 // ============================================================================
-//  PASO C, etapa 3 — RECLAMO por relays Nostr (CENSORSHIP.md §3.1).
+//  STEP C, stage 3 — CLAIM over Nostr relays (CENSORSHIP.md §3.1).
 //
-//  Prueba el CLIENTE (challenge+claim por NIP-17 gift-wrap, plegado en la política
-//  de auto-degradación §4) contra un POOL FALSO + un LISTENER FALSO que comparten un
-//  bus en memoria. La CRIPTO es REAL (nostr-tools/nip17 + /pure): el claim firmado
-//  (kind 1111) viaja envuelto y vuelve correlado por request_id.
+//  Tests the CLIENT (challenge+claim over NIP-17 gift-wrap, folded into the §4
+//  auto-degradation policy) against a FAKE POOL + a FAKE LISTENER that share an
+//  in-memory bus. The CRYPTO is REAL (nostr-tools/nip17 + /pure): the signed claim
+//  (kind 1111) travels wrapped and comes back correlated by request_id.
 //
-//  ALCANCE honesto: aquí el SERVIDOR está FALSEADO (su seen-set / idempotencia los
-//  implementa el harness). El listener REAL (adjudicator/src/relay-listener.ts) +
-//  núcleo real (nonce quemado, nullifier reservado en SQLite) se ejercitan en el
-//  script de integración `adjudicator/tools/relay-claim-roundtrip.mjs` (relay local).
-//  Estos tests cubren el PLEGADO en el transporte, la correlación, la autenticación
-//  del respondedor y el fail-closed — todo del lado cliente.
+//  Honest SCOPE: here the SERVER is FAKED (its seen-set / idempotence are
+//  implemented by the harness). The REAL listener (adjudicator/src/relay-listener.ts) +
+//  real core (nonce burned, nullifier reserved in SQLite) are exercised in the
+//  integration script `adjudicator/tools/relay-claim-roundtrip.mjs` (local relay).
+//  These tests cover the FOLDING into the transport, the correlation, the responder
+//  authentication and fail-closed — all on the client side.
 // ============================================================================
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { get } from 'svelte/store';
@@ -21,9 +21,9 @@ import { makeGuardians, authContent, sign, wire } from './authfixtures.js';
 
 const KIND_GIFT_WRAP = 1059;
 
-// --- Bus en memoria compartido por TODOS los SimplePool falsos (cliente + server).
-// hoisted → disponible dentro del factory de vi.doMock. matches(): subconjunto de
-// filtros NIP-01 que usamos (kinds, ids, #<tag>).
+// --- In-memory bus shared by ALL the fake SimplePools (client + server).
+// hoisted → available inside the vi.doMock factory. matches(): subset of
+// NIP-01 filters we use (kinds, ids, #<tag>).
 const H = vi.hoisted(() => {
   const bus = { subs: [], store: [], discoveryEvents: [] };
   const matches = (ev, f) => {
@@ -38,7 +38,7 @@ const H = vi.hoisted(() => {
   };
   class FakePool {
     async querySync(_relays, filter) {
-      if (filter.kinds?.includes(31111)) return bus.discoveryEvents; // descubrimiento del evento
+      if (filter.kinds?.includes(31111)) return bus.discoveryEvents; // event discovery
       return bus.store.filter((e) => matches(e, filter));
     }
     subscribeMany(_relays, filter, { onevent }) {
@@ -59,20 +59,20 @@ const H = vi.hoisted(() => {
 
 function resetBus() { H.bus.subs = []; H.bus.store = []; H.bus.discoveryEvents = []; }
 
-// --- Listener FALSO (el "adjudicador" del test): unwrap con adjSk → dispatch con
-// estado de idempotencia (nonce quemado + nullifier por device_anchor) + seen-set →
-// wrap de la respuesta a la efímera del cliente. Mismo CONTRATO que el real.
+// --- FAKE listener (the test's "adjudicator"): unwrap with adjSk → dispatch with
+// idempotence state (nonce burned + nullifier per device_anchor) + seen-set →
+// wrap the reply to the client's ephemeral key. Same CONTRACT as the real one.
 function startFakeAdjudicator({ adjSk, adjPk }, { evilResponder = false } = {}) {
   const pool = new H.FakePool();
   const challenges = new Map();   // nonce -> { used }
   const nullifiers = new Map();   // `${anchor}|${event}` -> 'reserved' | 'spent'
-  const responses = [];           // para aserciones (seen-set, tipos)
-  const seen = new Set();         // ids de gift-wrap ya procesados
-  const respSk = evilResponder ? generateSecretKey() : adjSk; // impostor firma con OTRA clave
+  const responses = [];           // for assertions (seen-set, types)
+  const seen = new Set();         // gift-wrap ids already processed
+  const respSk = evilResponder ? generateSecretKey() : adjSk; // impostor signs with ANOTHER key
 
   const sub = pool.subscribeMany([], { kinds: [KIND_GIFT_WRAP], '#p': [adjPk] }, {
     onevent(wrap) {
-      if (seen.has(wrap.id)) return; // mismo sobre → no reprocesar
+      if (seen.has(wrap.id)) return; // same envelope → do not reprocess
       seen.add(wrap.id);
       let rumor;
       try { rumor = unwrapEvent(wrap, adjSk); } catch { return; }
@@ -104,8 +104,8 @@ function startFakeAdjudicator({ adjSk, adjPk }, { evilResponder = false } = {}) 
   return { sub, responses, nullifiers, challenges, seen };
 }
 
-// Carga adjudicator.js en modo REAL con el pool falso + el evento descubrible por
-// relays. Devuelve el módulo, los stores de transporte y los calls de fetch.
+// Loads adjudicator.js in REAL mode with the fake pool + the event discoverable over
+// relays. Returns the module, the transport stores and the fetch calls.
 async function load({ mode = 'relays', blocked = false, guardians, adjPk, relayUrl = 'wss://relayA' }) {
   vi.resetModules();
   resetBus();
@@ -114,7 +114,7 @@ async function load({ mode = 'relays', blocked = false, guardians, adjPk, relayU
   vi.stubEnv('VITE_GUARDIAN_PUBKEYS', guardians.map((g) => g.pubkey).join(','));
   vi.stubEnv('VITE_GUARDIAN_THRESHOLD', '2');
   vi.stubEnv('VITE_DISCOVERY_RELAYS', relayUrl);
-  vi.stubEnv('VITE_RELAY_TIMEOUT_MS', '300'); // tests rápidos (el fail-closed espera este timeout)
+  vi.stubEnv('VITE_RELAY_TIMEOUT_MS', '300'); // fast tests (fail-closed waits for this timeout)
 
   vi.doMock('./guardians.generated.js', () => ({ GUARDIAN_PUBKEYS: [], GUARDIAN_THRESHOLD: 2, discoveryRelays: [] }));
   vi.doMock('nostr-tools/pool', () => ({ SimplePool: H.FakePool }));
@@ -125,7 +125,7 @@ async function load({ mode = 'relays', blocked = false, guardians, adjPk, relayU
     return { ok: false, status: 503, json: async () => ({ error: 'should_not_be_called' }) };
   }));
 
-  // Evento firmado descubrible por relays: adjudicador NOMBRADO = (adjPk, relayUrl).
+  // Signed event discoverable over relays: NAMED adjudicator = (adjPk, relayUrl).
   const content = authContentFor(adjPk, relayUrl);
   H.bus.discoveryEvents = sign(content, guardians.slice(0, 2)).map(wire);
 
@@ -136,8 +136,8 @@ async function load({ mode = 'relays', blocked = false, guardians, adjPk, relayU
   return { mod, stores, calls };
 }
 
-// authContent con el adjudicador del test (pubkey REAL + relays). Reusa la base de
-// authfixtures y sobreescribe el descriptor.
+// authContent with the test's adjudicator (REAL pubkey + relays). Reuses the
+// authfixtures base and overrides the descriptor.
 function authContentFor(adjPk, relayUrl) {
   return { ...authContent('http://adj.example', 'evt_test'), adjudicator: { pubkey: adjPk, http: 'http://adj.example', relays: [relayUrl] } };
 }
@@ -175,7 +175,7 @@ describe('reclamo por relays Nostr (PASO C, etapa 3)', () => {
     expect(out.claimId).toBeTruthy();
     expect(out.certificate).toBeTruthy();
     expect(out.destination).toBeTruthy();
-    expect(calls.some((u) => u.includes('/claim'))).toBe(false); // NUNCA tocó HTTP
+    expect(calls.some((u) => u.includes('/claim'))).toBe(false); // NEVER touched HTTP
   });
 
   it('reintento idempotente → already_pending, sin doble gasto', async () => {
@@ -188,12 +188,12 @@ describe('reclamo por relays Nostr (PASO C, etapa 3)', () => {
     const first = await mod.certifyClaim({ recipient, location: LOC });
     expect(first.ok).toBe(true);
 
-    // Reintento del MISMO dispositivo (device_anchor estable) → el nullifier ya está
-    // reservado → el adjudicador rechaza con already_pending (o nonce_replayed).
+    // Retry from the SAME device (stable device_anchor) → the nullifier is already
+    // reserved → the adjudicator rejects with already_pending (or nonce_replayed).
     const retry = await mod.certifyClaim({ recipient, location: LOC });
     expect(retry.ok).toBe(false);
     expect(['already_pending', 'nonce_replayed']).toContain(retry.reason);
-    // Sin doble gasto: un único nullifier reservado (no dos).
+    // No double spend: a single reserved nullifier (not two).
     expect(srv.nullifiers.size).toBe(1);
   });
 
@@ -203,16 +203,16 @@ describe('reclamo por relays Nostr (PASO C, etapa 3)', () => {
     await load({ mode: 'relays', guardians: gs, adjPk });
     const srv = startFakeAdjudicator({ adjSk, adjPk });
 
-    // Un cliente efímero publica el MISMO sobre (mismo id) dos veces.
+    // An ephemeral client publishes the SAME envelope (same id) twice.
     const cliSk = generateSecretKey(); const cliPk = getPublicKey(cliSk);
     const req = { request_id: 'req_dup', type: 'challenge', event_id: 'evt_test' };
     const wrap = wrapEvent(cliSk, { publicKey: adjPk }, JSON.stringify(req));
     const pool = new H.FakePool();
     pool.publish([], wrap);
-    pool.publish([], wrap); // duplicado (misma id)
+    pool.publish([], wrap); // duplicate (same id)
 
     const forReq = srv.responses.filter((r) => r.request_id === 'req_dup');
-    expect(forReq.length).toBe(1); // procesado UNA vez pese al duplicado
+    expect(forReq.length).toBe(1); // processed ONCE despite the duplicate
     expect(srv.seen.has(wrap.id)).toBe(true);
   });
 
@@ -220,15 +220,15 @@ describe('reclamo por relays Nostr (PASO C, etapa 3)', () => {
     const gs = makeGuardians(3);
     const adjSk = generateSecretKey(); const adjPk = getPublicKey(adjSk);
     const { mod } = await load({ mode: 'relays', guardians: gs, adjPk });
-    // El "adjudicador" responde firmando con OTRA clave (no adjSk) → rumor.pubkey
-    // no casa con el adjudicador nombrado → el cliente lo descarta y cae en timeout.
+    // The "adjudicator" replies signing with ANOTHER key (not adjSk) → rumor.pubkey
+    // does not match the named adjudicator → the client discards it and times out.
     startFakeAdjudicator({ adjSk, adjPk }, { evilResponder: true });
 
     const recipient = await mod.newRecipient();
     const out = await mod.certifyClaim({ recipient, location: LOC });
 
     expect(out.ok).toBe(false);
-    expect(out.reason).toBe('adjudicator_unreachable'); // NO aceptó un certificado falso
+    expect(out.reason).toBe('adjudicator_unreachable'); // did NOT accept a fake certificate
   });
 
   it('bloqueo ON (auto): challenge+claim van por relays y completan', async () => {
@@ -240,9 +240,9 @@ describe('reclamo por relays Nostr (PASO C, etapa 3)', () => {
     const recipient = await mod.newRecipient();
     const out = await mod.certifyClaim({ recipient, location: LOC });
 
-    expect(out.ok).toBe(true);                                   // flujo ENTERO por relays
+    expect(out.ok).toBe(true);                                   // WHOLE flow over relays
     expect(out.certificate).toBeTruthy();
-    expect(calls.some((u) => u.includes('/challenge') || u.includes('/claim'))).toBe(false); // HTTP saltado
+    expect(calls.some((u) => u.includes('/challenge') || u.includes('/claim'))).toBe(false); // HTTP skipped
     expect(get(stores.lastPath)).toBe('relays');
     expect(get(stores.degraded)).toBe(true);
   });
@@ -251,12 +251,12 @@ describe('reclamo por relays Nostr (PASO C, etapa 3)', () => {
     const gs = makeGuardians(3);
     const adjSk = generateSecretKey(); const adjPk = getPublicKey(adjSk);
     const { mod } = await load({ mode: 'auto', blocked: true, guardians: gs, adjPk });
-    // NO arrancamos adjudicador → nadie responde los gift-wraps.
+    // We do NOT start an adjudicator → nobody answers the gift-wraps.
 
     const recipient = await mod.newRecipient();
     const out = await mod.certifyClaim({ recipient, location: LOC });
 
     expect(out.ok).toBe(false);
-    expect(out.reason).toBe('adjudicator_unreachable'); // sin respuesta → fail-closed (no éxito falso)
+    expect(out.reason).toBe('adjudicator_unreachable'); // no reply → fail-closed (no false success)
   });
 });

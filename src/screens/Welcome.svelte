@@ -9,7 +9,7 @@
     if (starting) return;
     starting = true;
     try {
-      // Genera la clave Nostr efímera del receptor (real) o un id simulado (mock).
+      // Generates the recipient's ephemeral Nostr key (real) or a simulated id (mock).
       const recipient = await newRecipient();
       flow.go(STEP.LIVENESS, { recipient });
     } finally {

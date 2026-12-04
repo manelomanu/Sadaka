@@ -1,41 +1,41 @@
 // ============================================================================
-//  LIVENESS REAL — on-device, anti-bot. NO es un mock.
+//  REAL LIVENESS — on-device, anti-bot. NOT a mock.
 //
-//  GARANTÍA (CLAUDE.md, no negociable): todo el procesamiento ocurre en el
-//  dispositivo. MediaPipe FaceLandmarker corre en WASM DENTRO de la página.
-//  Nunca sale del dispositivo ningún vídeo, imagen, landmark, embedding ni
-//  plantilla biométrica. Esta función devuelve SOLO un booleano.
+//  GUARANTEE (non-negotiable): all processing happens on the
+//  device. MediaPipe FaceLandmarker runs in WASM INSIDE the page.
+//  No video, image, landmark, embedding or biometric template ever
+//  leaves the device. This function returns ONLY a boolean.
 //
-//  Lo único que viaja por la red es la DESCARGA de assets estáticos (WASM +
-//  modelo) desde un CDN — ficheros públicos, no datos del usuario. La garantía
-//  de "nada biométrico se transmite" se mantiene intacta igualmente.
+//  The only thing that travels over the network is the DOWNLOAD of static assets (WASM +
+//  model) from a CDN — public files, not user data. The "nothing biometric is
+//  transmitted" guarantee remains intact all the same.
 //
-//  Doctrina (CLAUDE.md): liveness = anti-bot, no anti-deepfake. Un reto simple
-//  (parpadeo o giro) basta; una cámara virtual puede vencerlo y es aceptable.
+//  Doctrine: liveness = anti-bot, not anti-deepfake. A simple challenge
+//  (blink or turn) is enough; a virtual camera can beat it and that is acceptable.
 //
-//  Este módulo se carga de forma PEREZOSA (dynamic import desde mocks.js) para
-//  no inflar el resto de pantallas en gama baja: MediaPipe va en su propio chunk.
+//  This module is loaded LAZILY (dynamic import from mocks.js) so as not
+//  to bloat the other screens on low-end devices: MediaPipe goes in its own chunk.
 // ============================================================================
 
-// Demo: assets por CDN (rápido de desplegar). Producción/offline/censura
-// (principio 6, escenario Venezuela): sírvelos tú mismo via estas variables.
+// Demo: assets via CDN (quick to deploy). Production/offline/censorship
+// (Venezuela scenario): serve them yourself via these variables.
 const WASM_BASE = import.meta.env?.VITE_MEDIAPIPE_WASM_BASE
   || 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.2/wasm';
 const MODEL_URL = import.meta.env?.VITE_MEDIAPIPE_MODEL_URL
   || 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 
-// Índices de FaceMesh (MediaPipe) para el giro de cabeza.
+// FaceMesh (MediaPipe) indices for the head turn.
 const NOSE_TIP = 1, FACE_RIGHT = 234, FACE_LEFT = 454;
 
-// Umbrales (anti-bot, holgados para gama baja y poca luz).
-const BLINK_CLOSED = 0.55;   // ojo cerrado (blendshape eyeBlink*)
-const BLINK_OPEN   = 0.20;   // ojo abierto confirmado
-const TURN_RATIO   = 0.16;   // desplazamiento del giro, sin importar el lado
-const DETECT_EVERY = 66;     // ms entre inferencias (~15 fps) — ahorra CPU
+// Thresholds (anti-bot, generous for low-end devices and low light).
+const BLINK_CLOSED = 0.55;   // eye closed (eyeBlink* blendshape)
+const BLINK_OPEN   = 0.20;   // eye open confirmed
+const TURN_RATIO   = 0.16;   // turn displacement, regardless of side
+const DETECT_EVERY = 66;     // ms between inferences (~15 fps) — saves CPU
 
 let _landmarkerPromise = null;
 
-// Carga perezosa y cacheada del FaceLandmarker. GPU con fallback a CPU.
+// Lazy, cached loading of the FaceLandmarker. GPU with CPU fallback.
 async function getLandmarker() {
   if (_landmarkerPromise) return _landmarkerPromise;
   _landmarkerPromise = (async () => {
@@ -62,9 +62,9 @@ function blendScore(blendshapes, name) {
   return cat ? cat.score : 0;
 }
 
-// Giro de cabeza relativo a la propia cara (inmune a dónde esté en el encuadre).
-// Devolvemos magnitud sin signo: aceptamos giro a cualquier lado (evita el bug
-// de espejo y es más fácil para la persona).
+// Head turn relative to the face itself (immune to where it sits in the frame).
+// We return an unsigned magnitude: we accept a turn to either side (avoids the mirror
+// bug and is easier for the person).
 function headTurnRatio(landmarks) {
   const nose = landmarks[NOSE_TIP];
   const r = landmarks[FACE_RIGHT];
@@ -79,8 +79,8 @@ function pickChallenge() {
 }
 
 /**
- * Ejecuta un reto de liveness sobre un <video> ya reproduciéndose.
- * @returns {Promise<{ok: boolean, reason?: string}>}  SOLO un booleano (+motivo).
+ * Runs a liveness challenge on a <video> that is already playing.
+ * @returns {Promise<{ok: boolean, reason?: string}>}  ONLY a boolean (+reason).
  *   reason: 'no_face' | 'timeout' | 'aborted'
  */
 export async function runLiveness({ video, onPrompt, onProgress, signal, timeoutMs = 12000 } = {}) {
@@ -107,13 +107,13 @@ export async function runLiveness({ video, onPrompt, onProgress, signal, timeout
       const now = performance.now();
       if (now > deadline) return finish({ ok: false, reason: sawFace ? 'timeout' : 'no_face' });
 
-      // Throttle de inferencia + vídeo con dimensiones listas.
+      // Inference throttle + video with dimensions ready.
       if (now - lastDetect < DETECT_EVERY || !video.videoWidth) {
         raf = requestAnimationFrame(tick); return;
       }
       lastDetect = now;
 
-      // VIDEO mode exige timestamps estrictamente crecientes.
+      // VIDEO mode requires strictly increasing timestamps.
       let ts = now; if (ts <= lastTs) ts = lastTs + 1; lastTs = ts;
 
       let res;
@@ -127,9 +127,9 @@ export async function runLiveness({ video, onPrompt, onProgress, signal, timeout
       if (challenge === 'blink') {
         const bs = res.faceBlendshapes?.[0];
         const blink = Math.max(blendScore(bs, 'eyeBlinkLeft'), blendScore(bs, 'eyeBlinkRight'));
-        if (blink < BLINK_OPEN) eyesOpenSeen = true;          // confirma ojos abiertos primero
+        if (blink < BLINK_OPEN) eyesOpenSeen = true;          // confirm eyes open first
         onProgress?.(eyesOpenSeen ? 0.6 : 0.25);
-        if (eyesOpenSeen && blink > BLINK_CLOSED) return finish({ ok: true }); // abierto→cerrado = parpadeo
+        if (eyesOpenSeen && blink > BLINK_CLOSED) return finish({ ok: true }); // open→closed = blink
       } else {
         const ratio = headTurnRatio(face);
         onProgress?.(Math.min(1, ratio / TURN_RATIO));

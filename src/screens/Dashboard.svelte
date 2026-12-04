@@ -4,10 +4,10 @@
   import { flow, STEP } from '../lib/flow.js';
   import { fetchDashboard, USE_MOCK_ADJUDICATOR } from '../lib/adjudicator.js';
 
-  // Refresco (casi) en tiempo real: sondea /dashboard/:id en intervalo mientras
-  // la pantalla está montada. 4s es suficiente para "verlo moverse" sin castigar
-  // la batería/el ancho de banda de gama baja (CLAUDE.md). Se pausa con la pestaña
-  // oculta (visibilitychange) para no sondear en segundo plano.
+  // (Near) real-time refresh: polls /dashboard/:id on an interval while
+  // the screen is mounted. 4s is enough to "see it move" without punishing
+  // low-end battery/bandwidth. It pauses with the tab
+  // hidden (visibilitychange) so as not to poll in the background.
   const POLL_MS = 4000;
 
   let d = null;
@@ -15,9 +15,9 @@
   let timer = null;
 
   async function load() {
-    const r = await fetchDashboard(); // mock: contador en memoria · real: /dashboard/:id
+    const r = await fetchDashboard(); // mock: in-memory counter · real: /dashboard/:id
     if (r) { d = r; failed = false; }
-    else if (!d) { failed = true; } // solo falla si NUNCA hubo datos; si ya hay, se conserva lo último bueno
+    else if (!d) { failed = true; } // only fails if there was NEVER data; if there is, the last good one is kept
   }
 
   function start() { if (!timer) { load(); timer = setInterval(load, POLL_MS); } }

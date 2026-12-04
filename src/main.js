@@ -3,7 +3,7 @@ import App from './App.svelte';
 
 const app = new App({ target: document.getElementById('app') });
 
-// PWA: registro del service worker (solo en producción/preview servido).
+// PWA: service worker registration (only in production/served preview).
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {});

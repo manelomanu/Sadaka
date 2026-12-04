@@ -1,6 +1,6 @@
 import { writable } from 'svelte/store';
 
-// Máquina de estados del flujo del receptor (3-4 pantallas, decisión #24).
+// State machine of the recipient flow (3-4 screens).
 // welcome → liveness → location → verifying → success | failed ; + dashboard
 export const STEP = {
   WELCOME: 'welcome',
@@ -14,13 +14,13 @@ export const STEP = {
 
 const EMPTY = {
   step: STEP.WELCOME,
-  recipient: null,   // { pubkey, sk? } identidad efímera del receptor (sk solo en modo real)
-  location: null,    // { insideGeofence, coarseCell } resultado de la prueba de ubicación
-  claimId: null,     // id del reclamo certificado por el adjudicador
+  recipient: null,   // { pubkey, sk? } recipient's ephemeral identity (sk only in real mode)
+  location: null,    // { insideGeofence, coarseCell } result of the location proof
+  claimId: null,     // id of the claim certified by the adjudicator
   nullifier: null,
   payment: null,     // { sats, fiatUsd, preimage }
   failReason: null,
-  verifyStage: null, // clave i18n del subpaso en curso
+  verifyStage: null, // i18n key of the sub-step in progress
 };
 
 function createFlow() {
