@@ -1,11 +1,11 @@
 // ============================================================================
-//  API HTTP del adjudicador. Fallback HTTP directo del cliente (PROTOCOL.md §1.1:
-//  "Nostr mínimo, HTTP al adjudicador"). Rutas mínimas a propósito.
+//  Adjudicator HTTP API. The client's direct HTTP fallback (PROTOCOL.md §1.1:
+//  "minimal Nostr, HTTP to the adjudicator"). Minimal routes on purpose.
 //
-//  La PWA se conecta a este servicio cuando VITE_USE_MOCK_ADJUDICATOR=false
-//  (ver src/lib/adjudicator.js: handshake /challenge → firma → /claim →
-//  /settlement). Por defecto la PWA sigue con el mock para que el demo arranque
-//  sin backend.
+//  The PWA connects to this service when VITE_USE_MOCK_ADJUDICATOR=false
+//  (see src/lib/adjudicator.js: handshake /challenge → signature → /claim →
+//  /settlement). By default the PWA stays on the mock so the demo starts
+//  without a backend.
 // ============================================================================
 import express, { type Request, type Response } from 'express';
 import { SimplePool } from 'nostr-tools/pool';
@@ -15,12 +15,12 @@ import {
   ingestRevocation, dashboard, HttpError, RejectedError,
 } from './adjudicator';
 import { startRelayListener, type ListenerHandle } from './relay-listener';
-import './db'; // inicializa el esquema
+import './db'; // initializes the schema
 
 const app = express();
 
-// CORS: la PWA (otro origen: localhost:5173 en dev, host estático en prod) llama
-// por HTTP. Permisivo por defecto (sin credenciales); acota con CORS_ORIGIN.
+// CORS: the PWA (another origin: localhost:5173 in dev, static host in prod) calls
+// over HTTP. Permissive by default (no credentials); narrow it with CORS_ORIGIN.
 const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
 app.use((req, res, next) => {
   res.header('Access-Control-Allow-Origin', CORS_ORIGIN);
@@ -42,7 +42,7 @@ const route = (fn: (req: Request, res: Response) => void) => (req: Request, res:
   try { fn(req, res); } catch (e) { handle(e, res); }
 };
 
-// Salud / identidad del adjudicador.
+// Health / adjudicator identity.
 app.get('/health', (_req, res) => {
   res.json({
     ok: true, service: 'sadaka-adjudicator', adjudicator_pubkey: ADJ_PK,
@@ -50,26 +50,26 @@ app.get('/health', (_req, res) => {
   });
 });
 
-// Consultar la autorización de un evento (lectura, curl directo).
+// Query an event's authorization (read, direct curl).
 app.get('/event/:id', route((req, res) => {
   const f = getAuth(req.params.id);
   if (!f) { res.status(404).json({ error: 'unknown_event' }); return; }
-  // authorization_events: los eventos de guardianes FIRMADOS (verbatim). El cliente
-  // verifica con ellos las firmas m-de-n antes de confiar en nada del authorization
-  // (PASO A.1, CENSORSHIP.md §2). `authorization` (parseado) se mantiene por
-  // compatibilidad, pero el cliente deriva su verdad de las firmas, no de ese campo.
+  // authorization_events: the SIGNED guardian events (verbatim). The client
+  // uses them to verify the m-of-n signatures before trusting anything in the authorization
+  // (STEP A.1, CENSORSHIP.md §2). `authorization` (parsed) is kept for
+  // compatibility, but the client derives its truth from the signatures, not from that field.
   res.json({
     event_id: req.params.id, revoked: f.revoked, authorization: f.auth,
     authorization_events: f.authEvents, adjudicator_pubkey: ADJ_PK,
   });
 }));
 
-// Ingerir una autorización firmada m-de-n (lo usa el seed; expuesto por utilidad).
+// Ingest a signed m-of-n authorization (used by the seed; exposed for convenience).
 app.post('/authorization', route((req, res) => {
   res.json({ ok: true, ...ingestAuthorization(req.body?.events) });
 }));
 
-// 1) Pedir challenge. Cuerpo sin firma: el receptor aún no tiene relación previa.
+// 1) Request a challenge. Unsigned body: the recipient has no prior relationship yet.
 app.post('/challenge', route((req, res) => {
   const { event_id, recipient_pubkey } = req.body ?? {};
   const ch = issueChallenge(event_id, recipient_pubkey);
@@ -77,23 +77,23 @@ app.post('/challenge', route((req, res) => {
   res.json({ challenge: ch, nonce: content.nonce, expiresAt: content.expiresAt });
 }));
 
-// 2) Presentar el reclamo firmado → certificado o rechazo (422).
+// 2) Present the signed claim → certificate or rejection (422).
 app.post('/claim', route((req, res) => {
   res.json({ ok: true, ...certifyClaim(req.body) });
 }));
 
-// 3) Liquidar: éxito (preimage → nullifier GASTADO) o fallo (libera, reintentable).
+// 3) Settle: success (preimage → nullifier SPENT) or failure (releases, retriable).
 app.post('/settlement', route((req, res) => {
   const { claim_id, result, preimage, sats } = req.body ?? {};
   res.json({ ok: true, ...settle(claim_id, result, preimage, sats) });
 }));
 
-// Revocar un evento (guardianes m-de-n) → el adjudicador deja de certificar.
+// Revoke an event (guardians m-of-n) → the adjudicator stops certifying.
 app.post('/revocation', route((req, res) => {
   res.json({ ok: true, ...ingestRevocation(req.body?.events) });
 }));
 
-// Transparencia.
+// Transparency.
 app.get('/dashboard/:id', route((req, res) => {
   res.json(dashboard(req.params.id));
 }));
@@ -105,9 +105,9 @@ const server = app.listen(PORT, () => {
   if (guardianSet().length === 0) console.log('[adjudicator] ⚠️  sin guardianes — corre `npm run seed` primero');
 });
 
-// --- Listener del reclamo por relays (PASO C, etapa 3) -----------------------
-// Arranca DESPUÉS de app.listen y en try/catch: si los relays fallan, el servidor
-// HTTP sigue en pie (no debe tumbarlo). Default ON; ADJ_RELAY_LISTENER=off lo apaga.
+// --- Claim listener over relays (STEP C, stage 3) ----------------------------
+// It starts AFTER app.listen and inside try/catch: if the relays fail, the HTTP
+// server stays up (it must not take it down). Default ON; ADJ_RELAY_LISTENER=off turns it off.
 let pool: SimplePool | null = null;
 let listener: ListenerHandle | null = null;
 if (RELAY_LISTENER_ENABLED) {
@@ -124,8 +124,8 @@ if (RELAY_LISTENER_ENABLED) {
   console.log('[adjudicator] listener de relays DESACTIVADO (ADJ_RELAY_LISTENER=off) — solo HTTP');
 }
 
-// Cierre limpio: tsx-watch reinicia en cada cambio → sin esto, se acumularían
-// suscripciones colgadas en el relay local. Cierra listener + pool + servidor HTTP.
+// Clean shutdown: tsx-watch restarts on every change → without this, dangling
+// subscriptions would pile up on the local relay. Closes listener + pool + HTTP server.
 let shuttingDown = false;
 function shutdown(sig: string): void {
   if (shuttingDown) return;
@@ -134,7 +134,7 @@ function shutdown(sig: string): void {
   try { listener?.close(); } catch { /* noop */ }
   try { if (pool) pool.close(LISTEN_RELAYS); } catch { /* noop */ }
   server.close(() => process.exit(0));
-  setTimeout(() => process.exit(0), 1000).unref(); // por si server.close cuelga
+  setTimeout(() => process.exit(0), 1000).unref(); // in case server.close hangs
 }
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));

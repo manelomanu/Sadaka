@@ -1,10 +1,10 @@
 // ============================================================================
-//  Receptor de demo. Hace el handshake completo contra el adjudicador y, además
-//  de ejecutarlo, IMPRIME los comandos curl listos para pegar (el claim firmado
-//  no se puede componer a mano en curl; esta herramienta te lo da hecho).
+//  Demo recipient. It performs the full handshake against the adjudicator and, besides
+//  running it, PRINTS ready-to-paste curl commands (the signed claim
+//  cannot be composed by hand in curl; this tool hands it to you done).
 //
-//  Uso:  npm run demo:claim [event_id] [device_anchor] [destination]
-//  Env:  ADJ_URL (def. http://localhost:8787), DEMO_DESTINATION
+//  Usage: npm run demo:claim [event_id] [device_anchor] [destination]
+//  Env:   ADJ_URL (default http://localhost:8787), DEMO_DESTINATION
 // ============================================================================
 import { generateSecretKey, getPublicKey, finalizeEvent } from 'nostr-tools/pure';
 import { KIND } from '../src/protocol';
@@ -15,10 +15,10 @@ const DEVICE_ANCHOR = process.argv[3] || 'demo-device-001';
 const DESTINATION = process.argv[4] || process.env.DEMO_DESTINATION || 'demo-recipient@example.com';
 
 const sk = generateSecretKey();
-const pk = getPublicKey(sk); // pubkey efímera del receptor (PROTOCOL.md §7: por evento)
+const pk = getPublicKey(sk); // recipient's ephemeral pubkey (PROTOCOL.md §7: per event)
 
 async function main() {
-  // 1) Pedir challenge (sin firma: el receptor no tiene relación previa).
+  // 1) Request a challenge (unsigned: the recipient has no prior relationship).
   const chRes = await fetch(`${BASE}/challenge`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ event_id: EVENT_ID, recipient_pubkey: pk }),
@@ -30,8 +30,8 @@ async function main() {
   console.log(`#   -d '{"event_id":"${EVENT_ID}","recipient_pubkey":"${pk}"}' | jq`);
   console.log('nonce:', ch.nonce, '| expira:', new Date(ch.expiresAt).toISOString());
 
-  // 2) Construir y firmar el claim. TODO lo que el adjudicador verifica va DENTRO
-  //    del contenido firmado (nonce, liveness, ubicación, ancla, destino, pubkey).
+  // 2) Build and sign the claim. EVERYTHING the adjudicator verifies goes INSIDE
+  //    the signed content (nonce, liveness, location, anchor, destination, pubkey).
   const claimContent = {
     type: 'claim',
     event_id: EVENT_ID,
@@ -51,7 +51,7 @@ async function main() {
   console.log(`curl -s -X POST ${BASE}/claim -H 'content-type: application/json' \\`);
   console.log(`  -d '${JSON.stringify(claim)}' | jq`);
 
-  // 3) Enviarlo y mostrar la respuesta.
+  // 3) Send it and show the response.
   const clRes = await fetch(`${BASE}/claim`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(claim),
   });
@@ -60,7 +60,7 @@ async function main() {
   console.log(JSON.stringify(cert, null, 2));
   if (!clRes.ok) process.exit(1);
 
-  // 4) Comandos de liquidación (simula la pata de pago Lightning).
+  // 4) Settlement commands (simulates the Lightning payment leg).
   const fakePreimage = 'ff'.repeat(32);
   console.log('\n== 4) Liquidación (simula el preimage del pago) ==');
   console.log('# ÉXITO → nullifier GASTADO, estado "pagado":');

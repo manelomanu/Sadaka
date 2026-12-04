@@ -1,4 +1,4 @@
-// Utilidad de prueba: revoca un evento firmándolo m-de-n con los guardianes.
+// Test utility: revokes an event by signing it m-of-n with the guardians.
 //   tsx tools/mk-revoke.ts <event_id> [nGuardians]
 import fs from 'node:fs';
 import path from 'node:path';

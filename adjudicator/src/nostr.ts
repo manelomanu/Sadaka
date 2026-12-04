@@ -1,7 +1,7 @@
 // ============================================================================
-//  Helpers Nostr: firmar como adjudicador y verificar firmas entrantes.
-//  Todo evento (challenge, certificado, payment_proof) se firma con la clave
-//  del adjudicador; claims y autorizaciones se verifican por su firma schnorr.
+//  Nostr helpers: sign as the adjudicator and verify incoming signatures.
+//  Every event (challenge, certificate, payment_proof) is signed with the
+//  adjudicator's key; claims and authorizations are verified by their schnorr signature.
 // ============================================================================
 import { finalizeEvent, verifyEvent, type Event, type EventTemplate } from 'nostr-tools/pure';
 import { ADJ_SK } from './config';

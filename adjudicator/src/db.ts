@@ -1,11 +1,11 @@
 // ============================================================================
-//  Persistencia (SQLite). Guarda autorizaciones de evento validadas, challenges
-//  emitidos (anti-replay), reclamos y nullifiers. Timestamps en ms epoch.
+//  Persistence (SQLite). Stores validated event authorizations, issued
+//  challenges (anti-replay), claims and nullifiers. Timestamps in epoch ms.
 //
-//  El nullifier y el reclamo son tablas separadas a propósito (PROTOCOL.md §6):
-//   - nullifiers.state: 'reserved' (reclamo en curso) | 'spent' (pago liquidado)
+//  The nullifier and the claim are separate tables on purpose (PROTOCOL.md §6):
+//   - nullifiers.state: 'reserved' (claim in progress) | 'spent' (payment settled)
 //   - claims.state:     'pendiente' | 'pagado' | 'fallido'
-//  El nullifier se marca 'spent' SOLO al recibir el preimage.
+//  The nullifier is marked 'spent' ONLY on receiving the preimage.
 // ============================================================================
 import Database from 'better-sqlite3';
 import { DB_PATH } from './config';
@@ -59,10 +59,10 @@ CREATE INDEX IF NOT EXISTS idx_claims_event ON claims(event_id, state);
 CREATE INDEX IF NOT EXISTS idx_claims_cell  ON claims(event_id, coarse_cell, state);
 `);
 
-// Migración idempotente: columna con los eventos de guardianes FIRMADOS (verbatim).
-// El cliente los necesita para verificar las firmas m-de-n por sí mismo (PASO A.1,
-// CENSORSHIP.md §2). Las versiones anteriores solo guardaban el contenido canónico
-// y descartaban las firmas → el cliente no podía verificar nada.
+// Idempotent migration: column with the SIGNED guardian events (verbatim).
+// The client needs them to verify the m-of-n signatures by itself (STEP A.1,
+// CENSORSHIP.md §2). Earlier versions only stored the canonical content
+// and discarded the signatures → the client could not verify anything.
 const _eventCols = db.prepare('PRAGMA table_info(events)').all() as { name: string }[];
 if (!_eventCols.some((c) => c.name === 'auth_events')) {
   db.exec('ALTER TABLE events ADD COLUMN auth_events TEXT');

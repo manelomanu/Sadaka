@@ -1,31 +1,31 @@
 // ============================================================================
-//  Núcleo del adjudicador. Implementa PROTOCOL.md §5 (challenge-response
-//  anti-replay) y §6 (máquina de estados del reclamo + nullifiers).
+//  Adjudicator core. Implements PROTOCOL.md §5 (challenge-response
+//  anti-replay) and §6 (claim state machine + nullifiers).
 //
-//  INVARIANTES CLAVE (no romper):
-//   1. Todo lo que el adjudicador confía viaja DENTRO del claim FIRMADO: nonce,
-//      device_anchor, destino, liveness, ubicación, event_id, pubkey efímera.
-//      Nada de eso llega como campo suelto sin firma (si no, es forjable).
-//   2. El nullifier se calcula AQUÍ desde el device_anchor firmado. Se RESERVA
-//      al certificar (bloquea doble-reclamo en paralelo) y se marca GASTADO solo
-//      al recibir el preimage. Si el pago falla o el certificado caduca sin
-//      liquidarse, la reserva se libera → el reclamo es reintentable.
-//   3. Los caps (presupuesto, celda) cuentan reclamos 'pendiente' + 'pagado'.
-//      La caducidad de la reserva (TTL) es lo que mantiene esa cuenta honesta.
+//  KEY INVARIANTS (do not break):
+//   1. Everything the adjudicator trusts travels INSIDE the SIGNED claim: nonce,
+//      device_anchor, destination, liveness, location, event_id, ephemeral pubkey.
+//      None of it arrives as a loose unsigned field (otherwise it is forgeable).
+//   2. The nullifier is computed HERE from the signed device_anchor. It is RESERVED
+//      on certification (blocks parallel double-claiming) and marked SPENT only
+//      on receiving the preimage. If the payment fails or the certificate expires
+//      unsettled, the reservation is released → the claim is retriable.
+//   3. The caps (budget, cell) count 'pendiente' + 'pagado' claims.
+//      The reservation expiry (TTL) is what keeps that count honest.
 //
-//  Este servicio construye la CERTIFICACIÓN; NO paga. En el modelo no-custodial
-//  (v1) el pago Lightning ocurre en el CLIENTE vía NWC (PWA: payViaNWC) y la PWA
-//  reporta el preimage a /settlement para marcar el nullifier GASTADO. El
-//  "adjudicador-que-paga" (PROTOCOL.md §4) queda parado a propósito. En el demo
-//  sin NWC, /settlement acepta un preimage simulado para ejercitar la máquina de
-//  estados de punta a punta.
+//  This service builds the CERTIFICATION; it does NOT pay. In the non-custodial
+//  model (v1) the Lightning payment happens on the CLIENT via NWC (PWA: payViaNWC) and
+//  the PWA reports the preimage to /settlement to mark the nullifier SPENT. The
+//  "paying-adjudicator" (PROTOCOL.md §4) is parked on purpose. In the demo
+//  without NWC, /settlement accepts a simulated preimage to exercise the state
+//  machine end to end.
 // ============================================================================
 import { db } from './db';
 import { KIND, stableStringify, nullifierOf, newNonce, type ClaimState } from './protocol';
 import { signAsAdjudicator, verify, nowSec, type Event } from './nostr';
 import { guardianSet, GUARDIAN_THRESHOLD, CHALLENGE_TTL_MS, CERT_TTL_MS } from './config';
 
-// --- Errores tipados ---------------------------------------------------------
+// --- Typed errors ------------------------------------------------------------
 export class HttpError extends Error {
   constructor(public status: number, public code: string) { super(code); }
 }
@@ -44,15 +44,15 @@ export interface AuthContent {
   maxClaimsPerCell: number;
   budgetFiatUsd: number;
   adjudicators: string[];
-  // Descriptor del adjudicador nombrado por los guardianes (CENSORSHIP.md §3.3).
-  // Opcional: un evento sembrado por una versión anterior puede no traerlo → el
-  // cliente degrada a su URL de arranque (no se rompe nada). `relays` inerte en PASO A.
+  // Descriptor of the adjudicator named by the guardians (CENSORSHIP.md §3.3).
+  // Optional: an event seeded by an earlier version may not carry it → the
+  // client falls back to its boot URL (nothing breaks). `relays` inert in STEP A.
   adjudicator?: { pubkey: string; http: string; relays: string[] };
 }
 
-// --- Autorización de evento (m-de-n de guardianes) ---------------------------
-// Verifica que m guardianes del conjunto configurado firmaron EXACTAMENTE el
-// mismo contenido, y lo almacena canónicamente.
+// --- Event authorization (guardians' m-of-n) ---------------------------------
+// Verifies that m guardians of the configured set signed EXACTLY the
+// same content, and stores it canonically.
 export function ingestAuthorization(events: Event[]): { event_id: string } {
   if (!Array.isArray(events) || events.length === 0) throw httpErr(400, 'no_events');
   const guardians = new Set(guardianSet());
@@ -68,14 +68,14 @@ export function ingestAuthorization(events: Event[]): { event_id: string } {
     try { parsed = JSON.parse(ev.content); } catch { throw httpErr(400, 'bad_content'); }
     const c = stableStringify(parsed);
     if (canonical === null) canonical = c;
-    else if (c !== canonical) throw httpErr(400, 'content_mismatch'); // firmaron cosas distintas
+    else if (c !== canonical) throw httpErr(400, 'content_mismatch'); // they signed different things
     signers.add(ev.pubkey);
   }
   if (signers.size < GUARDIAN_THRESHOLD) throw httpErr(400, 'threshold_not_met');
 
   const auth = JSON.parse(canonical!) as AuthContent;
-  // Persistimos TAMBIÉN los eventos de guardianes firmados (verbatim) para que el
-  // cliente pueda verificar las firmas m-de-n por sí mismo (no solo nosotros aquí).
+  // We ALSO persist the signed guardian events (verbatim) so that the
+  // client can verify the m-of-n signatures by itself (not just us here).
   db.prepare(
     `INSERT INTO events(event_id, auth_json, auth_events, revoked, created_at) VALUES(?,?,?,0,?)
      ON CONFLICT(event_id) DO UPDATE SET auth_json=excluded.auth_json, auth_events=excluded.auth_events`
@@ -92,14 +92,14 @@ export function getAuth(
   if (!row) return null;
   return {
     auth: JSON.parse(row.auth_json) as AuthContent,
-    // Eventos firmados de guardianes (vacío si el evento se sembró con una versión
-    // anterior a la migración → el cliente lo tratará como no verificable).
+    // Signed guardian events (empty if the event was seeded with a version
+    // before the migration → the client will treat it as unverifiable).
     authEvents: row.auth_events ? (JSON.parse(row.auth_events) as Event[]) : [],
     revoked: !!row.revoked,
   };
 }
 
-// --- Revocación de evento (m-de-n) -------------------------------------------
+// --- Event revocation (m-of-n) -----------------------------------------------
 export function ingestRevocation(events: Event[]): { event_id: string; revoked: true } {
   if (!Array.isArray(events) || events.length === 0) throw httpErr(400, 'no_events');
   const guardians = new Set(guardianSet());
@@ -149,8 +149,8 @@ export function issueChallenge(eventId: string, recipientPubkey: string): Event 
   });
 }
 
-// Libera reservas de nullifier cuyo certificado caducó sin liquidarse → el
-// reclamo pasa a 'fallido' (reintentable) y el nullifier queda libre.
+// Releases nullifier reservations whose certificate expired unsettled → the
+// claim becomes 'fallido' (retriable) and the nullifier is freed.
 function releaseExpired(): void {
   const now = Date.now();
   const rows = db.prepare(
@@ -165,7 +165,7 @@ function releaseExpired(): void {
   })();
 }
 
-// --- Certificación del reclamo (PROTOCOL.md §5 + §6) -------------------------
+// --- Claim certification (PROTOCOL.md §5 + §6) -------------------------------
 export function certifyClaim(claimEv: Event): {
   certificate: Event; claim_id: string; nullifier: string; state: ClaimState;
 } {
@@ -175,7 +175,7 @@ export function certifyClaim(claimEv: Event): {
 
   let c: any;
   try { c = JSON.parse(claimEv.content); } catch { throw reject('bad_content'); }
-  // La clave que firma el evento ES la pubkey efímera del receptor.
+  // The key that signs the event IS the recipient's ephemeral pubkey.
   if (c.recipient_pubkey !== claimEv.pubkey) throw reject('pubkey_mismatch');
 
   const found = getAuth(c.event_id);
@@ -187,8 +187,8 @@ export function certifyClaim(claimEv: Event): {
 
   releaseExpired();
 
-  // Todo lo siguiente en una transacción: el nonce se quema (anti-replay) solo si
-  // el reclamo certifica; si algo falla, el rollback deja el nonce reutilizable.
+  // Everything below in one transaction: the nonce is burned (anti-replay) only if
+  // the claim certifies; if anything fails, the rollback leaves the nonce reusable.
   return db.transaction(() => {
     const ch = db.prepare('SELECT * FROM challenges WHERE nonce=?').get(c.nonce) as any;
     if (!ch) throw reject('unknown_nonce');
@@ -203,14 +203,14 @@ export function certifyClaim(claimEv: Event): {
     if (typeof c.destination !== 'string' || !c.destination) throw reject('no_destination');
     if (typeof c.device_anchor !== 'string' || !c.device_anchor) throw reject('no_device_anchor');
 
-    // Nullifier calculado AQUÍ desde el ancla firmada (nunca enviado por cliente).
+    // Nullifier computed HERE from the signed anchor (never sent by the client).
     const nullifier = nullifierOf(c.device_anchor, c.event_id);
     const nf = db.prepare('SELECT state FROM nullifiers WHERE nullifier=?').get(nullifier) as
       | { state: string } | undefined;
     if (nf?.state === 'spent') throw reject('already_claimed');
     if (nf?.state === 'reserved') throw reject('already_pending');
 
-    // Caps: por reclamo (plano) acotado por presupuesto total y por celda.
+    // Caps: per claim (flat) bounded by total budget and by cell.
     const used = (db.prepare(
       "SELECT COALESCE(SUM(amount_fiat_usd),0) s FROM claims WHERE event_id=? AND state IN ('pendiente','pagado')"
     ).get(c.event_id) as { s: number }).s;
@@ -221,7 +221,7 @@ export function certifyClaim(claimEv: Event): {
     ).get(c.event_id, loc.coarseCell) as { n: number }).n;
     if (cellCount + 1 > auth.maxClaimsPerCell) throw reject('cell_cap_reached');
 
-    // Quemar el nonce (anti-replay) y reservar el nullifier (NO gastado todavía).
+    // Burn the nonce (anti-replay) and reserve the nullifier (NOT spent yet).
     db.prepare('UPDATE challenges SET used=1 WHERE nonce=?').run(c.nonce);
     const claimId = claimEv.id;
     const certExpires = now + CERT_TTL_MS;
@@ -247,7 +247,7 @@ export function certifyClaim(claimEv: Event): {
   })();
 }
 
-// --- Liquidación (confirma o libera el pago; PROTOCOL.md §6) ------------------
+// --- Settlement (confirms or releases the payment; PROTOCOL.md §6) ------------
 export function settle(
   claimId: string, result: 'success' | 'failure', preimage?: string, sats?: number
 ): { state: ClaimState; payment_proof?: Event } {
@@ -262,7 +262,7 @@ export function settle(
     db.transaction(() => {
       db.prepare("UPDATE claims SET state='pagado', preimage=?, sats=?, settled_at=? WHERE claim_id=?")
         .run(preimage, sats ?? null, now, claimId);
-      // Ahora SÍ: nullifier gastado (pago Lightning confirmado).
+      // NOW it is: nullifier spent (Lightning payment confirmed).
       db.prepare("UPDATE nullifiers SET state='spent', spent_at=? WHERE nullifier=?").run(now, claim.nullifier);
     })();
     const payment_proof = signAsAdjudicator({
@@ -277,7 +277,7 @@ export function settle(
     return { state: 'pagado', payment_proof };
   }
 
-  // Fallo: liberar el nullifier → reclamo reintentable (no quemar a la víctima).
+  // Failure: release the nullifier → retriable claim (do not burn the victim).
   db.transaction(() => {
     db.prepare("UPDATE claims SET state='fallido' WHERE claim_id=?").run(claimId);
     db.prepare('DELETE FROM nullifiers WHERE nullifier=?').run(claim.nullifier);
@@ -285,7 +285,7 @@ export function settle(
   return { state: 'fallido' };
 }
 
-// --- Dashboard de transparencia (derivado de reclamos pagados) ---------------
+// --- Transparency dashboard (derived from paid claims) -----------------------
 export function dashboard(eventId: string) {
   const found = getAuth(eventId);
   if (!found) throw httpErr(404, 'unknown_event');

@@ -1,15 +1,15 @@
 // ============================================================================
-//  Round-trip de descubrimiento por relays (PASO B.1) — NO toca el cliente/UI.
-//  Descubre los eventos de guardián en los relays de descubrimiento y confirma
-//  que VERIFICAN contra la raíz (guardians.generated.js), reutilizando la MISMA
-//  lógica que la puerta del cliente (verifyEvent + pertenencia + contenido canónico
-//  + umbral). Reporta por-relay cuál devolvió los eventos.
+//  Discovery round-trip over relays (STEP B.1) — does NOT touch the client/UI.
+//  It discovers the guardian events on the discovery relays and confirms
+//  that they VERIFY against the root (guardians.generated.js), reusing the SAME
+//  logic as the client gate (verifyEvent + membership + canonical content
+//  + threshold). It reports per relay which one returned the events.
 //
-//  Uso (desde adjudicator/):   npm run relay:roundtrip
-//  Requiere: relay local arrancado (npm run relay) y haber sembrado (npm run seed).
+//  Usage (from adjudicator/):   npm run relay:roundtrip
+//  Requires: local relay running (npm run relay) and having seeded (npm run seed).
 //
-//  Criterio B.1: el relay LOCAL devuelve los 3 eventos Y verifican contra la raíz.
-//  Los relays públicos se reportan aparte (best-effort); no bloquean.
+//  B.1 criterion: the LOCAL relay returns the 3 events AND they verify against the root.
+//  Public relays are reported separately (best-effort); they do not block.
 // ============================================================================
 import { SimplePool } from 'nostr-tools/pool';
 import { verifyEvent } from 'nostr-tools/pure';
@@ -22,13 +22,13 @@ const KIND = 31111;
 const filter = { kinds: [KIND], '#d': [EVENT_ID], authors: GUARDIAN_PUBKEYS };
 const TRUST = new Set(GUARDIAN_PUBKEYS.map((s) => s.toLowerCase()));
 
-// Serialización canónica — espejo de adjudicator/src/protocol.ts y del cliente.
+// Canonical serialization — mirror of adjudicator/src/protocol.ts and of the client.
 const stable = (v) =>
   v === null || typeof v !== 'object' ? JSON.stringify(v)
     : Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'
       : '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}';
 
-// Verificación m-de-n (misma doctrina que la puerta del cliente).
+// m-of-n verification (same doctrine as the client gate).
 function verify(events) {
   const byContent = new Map();
   for (const e of events) {

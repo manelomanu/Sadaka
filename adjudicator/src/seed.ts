@@ -1,8 +1,8 @@
 // ============================================================================
-//  Seed del demo: genera 3 guardianes (persistidos en .data/guardians.json),
-//  construye la autorización del evento Venezuela-2026, la firma con los 3
-//  (umbral 2-de-3 satisfecho) y la almacena. Idempotente: reutiliza guardianes
-//  y clave de adjudicador existentes.
+//  Demo seed: generates 3 guardians (persisted in .data/guardians.json),
+//  builds the authorization of the Venezuela-2026 event, signs it with all 3
+//  (2-of-3 threshold satisfied) and stores it. Idempotent: it reuses existing
+//  guardians and adjudicator key.
 // ============================================================================
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,11 +30,11 @@ if (fs.existsSync(gpath)) {
   console.log('[seed] 3 guardianes generados y guardados en .data/guardians.json');
 }
 
-// Escribe la RAÍZ DE CONFIANZA DEL CLIENTE (CENSORSHIP.md §2.1). El PWA la lee de
-// aquí (src/lib/guardians.js), así re-sembrar nunca desincroniza: sin editar
-// VITE_GUARDIAN_PUBKEYS a mano. DEMO: simula distribuir la raíz CON la app
-// (IPFS/APK, §5); en producción las pubkeys se empaquetan en el build. Ruta vía
-// fileURLToPath (NO .pathname: el espacio en "SADAKA APP" se codificaría como %20).
+// Writes the CLIENT'S ROOT OF TRUST (CENSORSHIP.md §2.1). The PWA reads it from
+// here (src/lib/guardians.js), so re-seeding never desyncs: no editing
+// VITE_GUARDIAN_PUBKEYS by hand. DEMO: it simulates distributing the root WITH the app
+// (IPFS/APK, §5); in production the pubkeys are packaged in the build. Path via
+// fileURLToPath (NOT .pathname: the space in "SADAKA APP" would be encoded as %20).
 const generatedPath = fileURLToPath(new URL('../../src/lib/guardians.generated.js', import.meta.url));
 const generated =
   `// AUTOGENERADO por \`npm run seed\` (adjudicator/src/seed.ts). NO EDITAR A MANO.\n` +
@@ -55,9 +55,9 @@ const now = Date.now();
 const auth = {
   event_id: 'evt_demo_venezuela_2026',
   name: { es: 'Terremoto de Venezuela (demo)', en: 'Venezuela earthquake (demo)' },
-  // Geocerca con polígono real (el cliente lo comprueba ON-DEVICE vía /event).
-  // Anillo estilo GeoJSON: pares [lng, lat], cerrado. DEBE coincidir con
-  // DEMO_GEOFENCE en src/lib/location.js. Caja demo sobre La Guaira + Caracas.
+  // Geofence with a real polygon (the client checks it ON-DEVICE via /event).
+  // GeoJSON-style ring: [lng, lat] pairs, closed. It MUST match
+  // DEMO_GEOFENCE in src/lib/location.js. Demo box over La Guaira + Caracas.
   geofence: {
     kind: 'polygon',
     label: 'La Guaira / Caracas',
@@ -69,28 +69,28 @@ const auth = {
       [-67.10, 10.40],
     ],
   },
-  window: { opensAt: now - 864e5, closesAt: now + 6 * 864e5 }, // abierta: -1d .. +6d
-  // Monto por reclamo (decisión #15). Debe coincidir con el VITE_CAP_USD de la
-  // PWA para que el importe del recibo y el del dashboard cuadren. Def. $0.10
-  // (prueba pagos Lightning reales por céntimos).
+  window: { opensAt: now - 864e5, closesAt: now + 6 * 864e5 }, // open: -1d .. +6d
+  // Amount per claim. It must match the PWA's VITE_CAP_USD so that the
+  // receipt amount and the dashboard amount agree. Default $0.10
+  // (tests real Lightning payments for cents).
   capFiatUsd: Number(process.env.ADJ_CAP_USD) || 0.1,
-  maxClaimsPerCell: 100,     // cap por celda de zona (PROTOCOL.md §6)
+  maxClaimsPerCell: 100,     // cap per zone cell (PROTOCOL.md §6)
   budgetFiatUsd: 50000,
   adjudicators: [ADJ_PK],
-  // Descriptor del adjudicador NOMBRADO por los guardianes. Va DENTRO del
-  // contenido firmado m-de-n → son los guardianes quienes dicen "este
-  // adjudicador es el autorizado", y el cliente lo descubre de aquí en vez de
-  // una URL hardcodeada (CENSORSHIP.md §2, §3.3). Rotar adjudicador = re-firmar
-  // esto con otra pubkey/http. `relays`: dónde el cliente ENVÍA el reclamo por
-  // Nostr (PASO C etapa 3, §3.1). = DISCOVERY_RELAYS (relay LOCAL + públicos) →
-  // incluye la espina local determinista donde el listener escucha por defecto.
+  // Descriptor of the adjudicator NAMED by the guardians. It goes INSIDE the
+  // m-of-n signed content → it is the guardians who say "this
+  // adjudicator is the authorized one", and the client discovers it from here instead of
+  // a hardcoded URL (CENSORSHIP.md §2, §3.3). Rotating the adjudicator = re-signing
+  // this with another pubkey/http. `relays`: where the client SENDS the claim over
+  // Nostr (STEP C stage 3, §3.1). = DISCOVERY_RELAYS (LOCAL relay + public ones) →
+  // includes the deterministic local spine where the listener listens by default.
   adjudicator: {
     pubkey: ADJ_PK,
     http: ADJ_HTTP,
     relays: DISCOVERY_RELAYS,
   },
 };
-const content = JSON.stringify(auth); // string idéntico firmado por los 3 guardianes
+const content = JSON.stringify(auth); // identical string signed by the 3 guardians
 
 const events = guardians.map((g) =>
   finalizeEvent(
@@ -105,16 +105,16 @@ console.log('[seed] ✅ evento autorizado y almacenado:', out.event_id);
 console.log('[seed] adjudicador pubkey:', ADJ_PK);
 console.log('[seed] guardianes:', guardians.map((g) => g.pubkey).join(', '));
 console.log('');
-// La raíz de confianza del cliente se escribió SOLA en guardians.generated.js
-// (arriba) → el PWA ya la lee de ahí, sin pegar nada a mano (mata el footgun de
-// desincronía). VITE_GUARDIAN_PUBKEYS queda como fallback opcional.
+// The client's root of trust was written BY ITSELF to guardians.generated.js
+// (above) → the PWA already reads it from there, nothing pasted by hand (kills the
+// desync footgun). VITE_GUARDIAN_PUBKEYS remains as an optional fallback.
 console.log('[seed] raíz del cliente lista: reinicia Vite para que recoja guardians.generated.js');
 console.log('');
 
-// --- Publicación en relays (PASO B, CENSORSHIP.md §3.2) ----------------------
-// Publica los 3 eventos de guardián para que el cliente los DESCUBRA por relays.
-// Best-effort en públicos: si un relay rechaza el kind 31111 o limita, se LOGUEA
-// y se sigue (nunca falla el seed). El criterio que importa es el relay LOCAL.
+// --- Publishing to relays (STEP B, CENSORSHIP.md §3.2) -----------------------
+// Publishes the 3 guardian events so that the client DISCOVERS them over relays.
+// Best-effort on public ones: if a relay rejects kind 31111 or rate-limits, it is LOGGED
+// and we carry on (the seed never fails). The criterion that matters is the LOCAL relay.
 const withTimeout = <T>(p: Promise<T>, ms: number) =>
   Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 
@@ -125,7 +125,7 @@ for (const relay of DISCOVERY_RELAYS) {
   const fails: string[] = [];
   for (const ev of events) {
     try {
-      const [p] = pool.publish([relay], ev); // una promesa (un relay)
+      const [p] = pool.publish([relay], ev); // one promise (one relay)
       await withTimeout(p, 4000);
       ok++;
     } catch (e) {

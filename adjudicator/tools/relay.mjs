@@ -1,23 +1,23 @@
 // ============================================================================
-//  Relay Nostr MÍNIMO en memoria (NIP-01) — solo para el DEMO (PASO B).
-//  La espina DETERMINISTA del descubrimiento por relays: los relays públicos
-//  (damus, nos.lol) pueden limitar o rechazar el kind 31111; este local no.
+//  MINIMAL in-memory Nostr relay (NIP-01) — for the DEMO only (STEP B).
+//  The DETERMINISTIC spine of relay discovery: public relays
+//  (damus, nos.lol) may rate-limit or reject kind 31111; this local one does not.
 //
-//  Arranque (UN comando, desde adjudicator/):   npm run relay
-//  Escucha en ws://127.0.0.1:10547 (RELAY_PORT para cambiarlo).
+//  Start (ONE command, from adjudicator/):   npm run relay
+//  Listens on ws://127.0.0.1:10547 (RELAY_PORT to change it).
 //
-//  Alcance a propósito mínimo: guarda eventos en memoria (efímero: el seed los
-//  republica en cada run), soporta REQ/EVENT/CLOSE + EOSE y el subconjunto de
-//  filtros que usamos (ids, kinds, authors, #<tag>, since/until, limit). NO es un
-//  relay de producción; NO verifica firmas (el CLIENTE verifica — esa es la
-//  doctrina de Sadaka). Reemplazables (kind 30000–39999) se indexan por
-//  (pubkey, kind, d) y se queda el más nuevo.
+//  Deliberately minimal scope: it stores events in memory (ephemeral: the seed
+//  republishes them on every run), supports REQ/EVENT/CLOSE + EOSE and the subset of
+//  filters we use (ids, kinds, authors, #<tag>, since/until, limit). It is NOT a
+//  production relay; it does NOT verify signatures (the CLIENT verifies — that is
+//  Sadaka's doctrine). Replaceables (kind 30000–39999) are indexed by
+//  (pubkey, kind, d) and the newest one is kept.
 // ============================================================================
 import { WebSocketServer } from 'ws';
 
 const PORT = Number(process.env.RELAY_PORT) || 10547;
 
-// Almacén en memoria. Clave: reemplazable → `${kind}:${pubkey}:${d}`; resto → id.
+// In-memory store. Key: replaceable → `${kind}:${pubkey}:${d}`; the rest → id.
 const store = new Map();
 const subs = new Map(); // ws → Map(subId → filters[])
 
@@ -32,7 +32,7 @@ function matches(ev, filter) {
   if (filter.since && ev.created_at < filter.since) return false;
   if (filter.until && ev.created_at > filter.until) return false;
   for (const [k, vals] of Object.entries(filter)) {
-    if (k[0] !== '#') continue; // filtro por tag: #e, #p, #d, …
+    if (k[0] !== '#') continue; // tag filter: #e, #p, #d, …
     const tagName = k.slice(1);
     const present = ev.tags.filter((t) => t[0] === tagName).map((t) => t[1]);
     if (!present.some((v) => vals.includes(v))) return false;
@@ -60,7 +60,7 @@ wss.on('connection', (ws) => {
       store.set(keyOf(ev), ev);
       console.log(`[relay] EVENT kind=${ev.kind} pubkey=${ev.pubkey.slice(0, 10)}… d=${dTagOf(ev)} (total ${store.size})`);
       ws.send(JSON.stringify(['OK', ev.id, true, '']));
-      // Difunde a suscripciones abiertas que casen (no imprescindible para querySync).
+      // Broadcasts to open subscriptions that match (not essential for querySync).
       for (const [sock, map] of subs) {
         for (const [subId, filters] of map) {
           if (matchesAny(ev, filters)) sock.send(JSON.stringify(['EVENT', subId, ev]));

@@ -1,5 +1,5 @@
-// Utilidad de prueba: autoriza un evento desechable firmándolo con los guardianes
-// de .data/guardians.json y lo envía a /authorization. Para ejercitar los caps.
+// Test utility: authorizes a throwaway event by signing it with the guardians
+// in .data/guardians.json and sends it to /authorization. To exercise the caps.
 //   npm run -s exec -- tsx tools/mk-event.ts <event_id> <budgetUsd> <maxClaimsPerCell>
 import fs from 'node:fs';
 import path from 'node:path';

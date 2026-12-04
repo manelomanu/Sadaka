@@ -1,29 +1,29 @@
 // ============================================================================
-//  Protocolo Sadaka — constantes y helpers compartidos (ver PROTOCOL.md §2, §5, §6).
-//  Define los tipos de evento Nostr, la serialización canónica (para comparar
-//  firmas m-de-n de forma determinista) y el cálculo del nullifier.
+//  Sadaka protocol — shared constants and helpers (see PROTOCOL.md §2, §5, §6).
+//  Defines the Nostr event types, the canonical serialization (to compare
+//  m-of-n signatures deterministically) and the nullifier computation.
 // ============================================================================
 import { createHash, randomBytes } from 'node:crypto';
 
-// Kinds de evento Nostr. PROVISIONALES: PROTOCOL.md §8 los deja "por asignar".
-// Elegidos en rangos razonables (31xxx = parameterized replaceable con `d`;
-// 21xxx = efímero; 11xx = regular). Documentar como borrador, no como NIP final.
+// Nostr event kinds. PROVISIONAL: PROTOCOL.md §8 leaves them "to be assigned".
+// Chosen in reasonable ranges (31xxx = parameterized replaceable with `d`;
+// 21xxx = ephemeral; 11xx = regular). Document as a draft, not as a final NIP.
 export const KIND = {
-  EVENT_AUTHORIZATION: 31111, // Guardianes (m-de-n), d = event_id
-  CHALLENGE: 21111,           // Adjudicador → receptor (efímero)
-  CLAIM: 1111,                // Receptor (firmado con clave efímera)
-  CLAIM_CERTIFICATE: 31112,   // Adjudicador
-  PAYMENT_PROOF: 1113,        // Adjudicador (preimage → dashboard)
-  CLAIM_REJECTED: 1114,       // Adjudicador (motivo minimizado)
-  EVENT_REVOCATION: 31113,    // Guardianes (m-de-n), pausa/cancela
+  EVENT_AUTHORIZATION: 31111, // Guardians (m-of-n), d = event_id
+  CHALLENGE: 21111,           // Adjudicator → recipient (ephemeral)
+  CLAIM: 1111,                // Recipient (signed with an ephemeral key)
+  CLAIM_CERTIFICATE: 31112,   // Adjudicator
+  PAYMENT_PROOF: 1113,        // Adjudicator (preimage → dashboard)
+  CLAIM_REJECTED: 1114,       // Adjudicator (minimized reason)
+  EVENT_REVOCATION: 31113,    // Guardians (m-of-n), pauses/cancels
 } as const;
 
-// Vocabulario de estado del reclamo (PROTOCOL.md §6). NO confundir con el estado
-// de la fila de nullifier ('reserved' | 'spent'), que es un detalle interno.
+// Claim state vocabulary (PROTOCOL.md §6). Do NOT confuse with the state of
+// the nullifier row ('reserved' | 'spent'), which is an internal detail.
 export type ClaimState = 'pendiente' | 'pagado' | 'fallido';
 
-// Serialización canónica: claves ordenadas recursivamente. Permite comparar que
-// m guardianes firmaron EXACTAMENTE el mismo contenido, no solo "algo".
+// Canonical serialization: keys sorted recursively. It lets us check that
+// m guardians signed EXACTLY the same content, not just "something".
 export function stableStringify(v: unknown): string {
   if (v === null || typeof v !== 'object') return JSON.stringify(v);
   if (Array.isArray(v)) return '[' + v.map(stableStringify).join(',') + ']';
@@ -32,9 +32,9 @@ export function stableStringify(v: unknown): string {
   return '{' + keys.map((k) => JSON.stringify(k) + ':' + stableStringify(obj[k])).join(',') + '}';
 }
 
-// Nullifier = hash(ancla de dispositivo, event_id) (PROTOCOL.md §6). Se calcula
-// SIEMPRE en el adjudicador a partir del ancla FIRMADA; nunca se confía en un
-// nullifier enviado por el cliente (sería forjable).
+// Nullifier = hash(device anchor, event_id) (PROTOCOL.md §6). It is ALWAYS
+// computed on the adjudicator from the SIGNED anchor; a nullifier sent by the
+// client is never trusted (it would be forgeable).
 export function nullifierOf(deviceAnchor: string, eventId: string): string {
   return createHash('sha256').update(deviceAnchor + '|' + eventId).digest('hex');
 }
