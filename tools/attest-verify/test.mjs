@@ -1,0 +1,102 @@
+// Prueba el verificador contra las cadenas reales de prueba del repo android/keyattestation.
+// uso: node test.mjs <ruta al repo keyattestation>
+import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { X509Certificate } from 'node:crypto';
+import { splitPem, verifyChain, verifyAttestation, parseKeyDescription } from './verify.mjs';
+
+const repo = process.argv[2];
+const roots = JSON.parse(readFileSync(join(repo, 'roots.json'), 'utf8'));
+const walk = (d) => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : [p]; });
+const pems = walk(join(repo, 'testdata')).filter((p) => p.endsWith('.pem'));
+
+let pass = 0, fail = 0, skipped = 0;
+const note = (ok, name, msg) => { ok ? pass++ : fail++; if (!ok) console.log(`FALLA  ${name}: ${msg}`); };
+
+for (const pem of pems) {
+  const name = pem.slice(repo.length + 1);
+  const jsonPath = pem.replace(/\.pem$/, '.json');
+  const text = readFileSync(pem, 'utf8');
+  const chain = splitPem(text);
+  if (name.includes('/invalid/') || !existsSync(jsonPath)) {
+    // Casos mal formados a propósito: deben rechazarse (o al menos no dar OK).
+    if (name.includes('/invalid/')) {
+      const r = verifyAttestation(text, { roots, at: null });
+      note(!r.ok, name, 'un certificado inválido ha pasado como bueno');
+    } else skipped++;
+    continue;
+  }
+  const expected = JSON.parse(readFileSync(jsonPath, 'utf8').replace(/^\s*\/\/.*$/gm, ''));
+  // 1) cadena: firmas hasta una raíz de Google (sin fechas: los de prueba pueden haber caducado)
+  const c = verifyChain(chain, { roots, at: null });
+  if (c.problems.some((p) => p.includes('no soportado'))) { skipped++; console.log(`omitido ${name}: ${c.problems[0]}`); continue; }
+  // Cadenas de atestación por SOFTWARE (sin chip): su raíz no es la de hardware y deben rechazarse.
+  const softwareRoot = chain.some((x) => x.subject.includes('Software Attestation'));
+  if (softwareRoot) { note(!c.ok && c.problems.some((p) => p.includes('raíz')), name + ' [raíz de software rechazada]', 'aceptó una atestación sin chip'); continue; }
+  note(c.ok, name + ' [cadena]', c.problems.join('; '));
+  // 2) contenido: lo que leemos coincide con lo que Google dice que contiene
+  const r = verifyAttestation(text, { roots, at: null });
+  const kd = r.keyDescription;
+  if (!kd) { note(false, name + ' [parseo]', r.problems.join('; ')); continue; }
+  const exRot = expected.hardwareEnforced?.rootOfTrust || expected.softwareEnforced?.rootOfTrust;
+  const gotRot = kd.hardwareEnforced.rootOfTrust || kd.softwareEnforced.rootOfTrust;
+  const exApp = expected.softwareEnforced?.attestationApplicationId || expected.hardwareEnforced?.attestationApplicationId;
+  const gotApp = kd.softwareEnforced.attestationApplicationId || kd.hardwareEnforced.attestationApplicationId;
+  const checks = [
+    ['challenge', kd.attestationChallenge, expected.attestationChallenge],
+    ['attestationSecurityLevel', kd.attestationSecurityLevel, expected.attestationSecurityLevel],
+    ['keyMintSecurityLevel', kd.keyMintSecurityLevel, expected.keyMintSecurityLevel],
+    ['deviceLocked', gotRot?.deviceLocked, exRot?.deviceLocked],
+    ['verifiedBootState', gotRot?.verifiedBootState, exRot?.verifiedBootState],
+    ['verifiedBootKey', gotRot?.verifiedBootKey, exRot?.verifiedBootKey],
+    ['package', gotApp?.packages?.[0]?.name, exApp?.packages?.[0]?.name],
+    ['signature', gotApp?.signatures?.[0], exApp?.signatures?.[0]],
+    ['osPatchLevel', String(kd.hardwareEnforced.osPatchLevel ?? kd.softwareEnforced.osPatchLevel ?? ''), String(expected.hardwareEnforced?.osPatchLevel ?? expected.softwareEnforced?.osPatchLevel ?? '')],
+    ['userAuthType', String(kd.hardwareEnforced.userAuthType ?? ''), String(expected.hardwareEnforced?.userAuthType ?? '')],
+    ['noAuthRequired', !!kd.hardwareEnforced.noAuthRequired, !!expected.hardwareEnforced?.noAuthRequired],
+  ];
+  const bad = checks.filter(([, a, b]) => a !== b);
+  note(bad.length === 0, name + ' [contenido]', bad.map(([k, a, b]) => `${k}: leído ${a} ≠ esperado ${b}`).join('; '));
+}
+
+// 3) manipulación: cambiar un byte de la hoja debe romper la firma
+{
+  const text = readFileSync(join(repo, 'testdata/caiman/sdk36/TEE_EC_RKP.pem'), 'utf8');
+  const chain = splitPem(text);
+  const raw = Buffer.from(chain[0].raw);
+  raw[Math.floor(raw.length / 2)] ^= 0x01;
+  let ok;
+  try { ok = verifyChain([new X509Certificate(raw), ...chain.slice(1)], { roots, at: null }).ok; } catch { ok = false; }
+  note(!ok, 'hoja manipulada', 'un certificado alterado ha pasado');
+}
+// 4) raíz ajena: sin las raíces de Google debe fallar
+{
+  const text = readFileSync(join(repo, 'testdata/caiman/sdk36/TEE_EC_RKP.pem'), 'utf8');
+  const chain = splitPem(text);
+  const other = splitPem(readFileSync(join(repo, 'testdata/marlin/sdk29/TEE_EC_NONE.pem'), 'utf8'));
+  const r = verifyChain(chain, { roots: [other[0].toString()], at: null });
+  note(!r.ok && r.problems.some((p) => p.includes('raíz')), 'raíz ajena', 'aceptó una raíz que no es de Google');
+}
+// 5) política sobre un Pixel real bloqueado: debe pasar con su app y su reto, y fallar con otros
+{
+  const base = join(repo, 'testdata/caiman/sdk36/TEE_EC_RKP');
+  const text = readFileSync(base + '.pem', 'utf8');
+  const ex = JSON.parse(readFileSync(base + '.json', 'utf8'));
+  const app = ex.softwareEnforced.attestationApplicationId;
+  const good = { packageName: app.packages[0].name, signatureDigestB64: app.signatures[0], challengeB64: ex.attestationChallenge };
+  note(verifyAttestation(text, { roots, at: null, policy: good }).ok, 'política: Pixel bloqueado + app y reto correctos', 'debería pasar');
+  note(!verifyAttestation(text, { roots, at: null, policy: { ...good, packageName: 'org.sadaka.falsa' } }).ok, 'política: otra app', 'debería fallar');
+  note(!verifyAttestation(text, { roots, at: null, policy: { ...good, challengeB64: 'AAAA' } }).ok, 'política: otro reto', 'debería fallar');
+  note(!verifyAttestation(text, { roots, at: null, policy: { ...good, requireBiometric: true } }).ok, 'política: exige biometría y la clave no la pide', 'debería fallar');
+  const rev = { entries: { [splitPem(text)[1].serialNumber.toLowerCase().replace(/^0+(?=.)/, '')]: { status: 'REVOKED', reason: 'KEY_COMPROMISE' } } };
+  note(!verifyAttestation(text, { roots, at: null, revoked: rev, policy: good }).ok, 'revocación de un intermedio', 'debería fallar');
+}
+// 6) móvil desbloqueado: la política debe rechazarlo aunque la cadena sea auténtica
+{
+  const text = readFileSync(join(repo, 'testdata/akita/sdk34/TEE_RSA_NONE_USERAUTH.pem'), 'utf8');
+  const r = verifyAttestation(text, { roots, at: null });
+  note(!r.ok && r.problems.some((p) => p.includes('bootloader')), 'política: bootloader desbloqueado', 'debería rechazar: ' + r.problems.join('; '));
+}
+
+console.log(`\n${pass} correctas, ${fail} fallos, ${skipped} omitidas (de ${pems.length} cadenas)`);
+process.exit(fail ? 1 : 0);

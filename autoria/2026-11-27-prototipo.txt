@@ -1,0 +1,7 @@
+Sadaka — manifiesto de autoría
+Autor: Manel Ruiz Planas ("Bilal")
+Fecha: 2026-11-27
+Hito: primer prototipo de extremo a extremo (chip, reto sincronizado, ubicación, registro público, verificación del donante)
+Commit: 944dc678a2b9267f5a656a716201bc236d563090
+Árbol: 6106262bdd67734a31bfe6495f63e834a268561a
+SHA-256 del código (git archive --format=tar 944dc678a2b9267f5a656a716201bc236d563090): 710118c7508df802a4451b30d095b9034dc3341bfda7db01f8b0e1617282ab6c

@@ -1,0 +1,379 @@
+/* ============================================================================
+   Sadaka — sistema visual "Primera luz".
+   Cálido, humano, digno. Para personas en crisis, no un panel cripto frío.
+   Paleta de tierra/arcilla + verde vivo (confianza) + miel (luz del alba).
+   Tipografía humanista sin descargas externas (gama baja + resistencia a censura).
+   ============================================================================ */
+
+:root {
+  /* Superficies cálidas (papel de arcilla, no crema gris genérica) */
+  --bg:         #F4E9DB;  /* arena cálida */
+  --surface:    #FCF6EC;  /* tarjeta elevada */
+  --surface-in: #EFE2D2;  /* huecos / insets */
+
+  /* Tinta cálida — nunca negro puro ni azul marino frío */
+  --ink:    #2B211A;      /* espresso */
+  --muted:  #6E5D4E;      /* topo cálido */
+
+  /* Verde vivo = confianza, recuperación, lo que crece sobre la tierra */
+  --brand:      #2F6B4F;
+  --brand-deep: #255A42;
+  --brand-tint: #E3EADE;
+
+  /* Miel = luz del alba. Solo atmósfera y remate emocional, nunca texto. */
+  --accent:     #E8973C;
+  --accent-soft: rgba(232,151,60,.16);
+
+  /* Avisos */
+  --warn:    #9A4420;     /* arcilla/ladrillo — los recuadros MOCK */
+  --warn-bg: #F3DFD0;
+  --danger:  #BE472E;
+
+  --line:     rgba(43,33,26,.12);
+  --shadow:   0 1px 2px rgba(74,48,20,.06), 0 10px 24px -14px rgba(74,48,20,.30);
+  --shadow-lift: 0 2px 4px rgba(74,48,20,.08), 0 18px 40px -20px rgba(74,48,20,.38);
+
+  --radius:    18px;
+  --radius-sm: 12px;
+  --gutter:    18px;
+
+  --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  --sans:  system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --mono:  ui-monospace, SFMono-Regular, Menlo, 'Roboto Mono', monospace;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Luz del alba: resplandor cálido y tenue que cae desde arriba. Firma del sistema. */
+body::before {
+  content: "";
+  position: fixed;
+  left: 0; right: 0; top: 0;
+  height: 56vh;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(118% 72% at 50% -12%, var(--accent-soft), rgba(232,151,60,0) 62%);
+}
+
+#app { min-height: 100%; display: flex; flex-direction: column; align-items: center; }
+
+/* Mobile-first: columna estrecha, gutter, sin scroll horizontal */
+.screen {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 452px;
+  padding: calc(env(safe-area-inset-top) + 14px) var(--gutter) calc(env(safe-area-inset-bottom) + 28px);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-height: 100vh;
+}
+.grow { flex: 1; display: flex; flex-direction: column; gap: 14px; }
+.center { align-items: center; text-align: center; justify-content: center; }
+
+/* ---- Tipografía humanista ---- */
+h1 {
+  font: 700 2.1rem/1.12 var(--serif);
+  letter-spacing: -.015em;
+  margin: 0;
+}
+h2 {
+  font: 600 1.4rem/1.22 var(--serif);
+  letter-spacing: -.01em;
+  margin: 0;
+}
+p { margin: 0; color: var(--muted); }
+.lead { color: var(--ink); font-size: 1.06rem; line-height: 1.5; }
+
+/* Antetítulo: estructura real (secuencia de pasos), no decoración */
+.eyebrow {
+  font: 600 .72rem/1 var(--sans);
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--brand);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---- Barra superior ---- */
+.topbar { display: flex; justify-content: space-between; align-items: center; }
+.brand-row { display: flex; align-items: center; gap: 10px; }
+.brand-row strong { font: 600 1.02rem/1 var(--serif); letter-spacing: .01em; }
+.logo {
+  width: 34px; height: 34px;
+  border-radius: 11px;
+  box-shadow: var(--shadow);
+}
+
+.lang { display: flex; gap: 6px; }
+.lang button {
+  width: auto; min-height: 0; padding: 7px 11px;
+  font-size: .78rem; font-weight: 600; letter-spacing: .03em;
+  background: transparent; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 999px;
+}
+.lang button.active { color: var(--brand); border-color: var(--brand); background: var(--brand-tint); }
+
+/* ---- Botones ---- */
+button {
+  font: 600 1rem/1 var(--sans);
+  letter-spacing: .01em;
+  border: 0; border-radius: 14px; padding: 17px 18px;
+  background: var(--brand); color: #fff;
+  cursor: pointer; width: 100%;
+  min-height: 54px; /* táctil cómodo */
+  box-shadow: var(--shadow);
+  transition: transform .15s ease, box-shadow .2s ease, background-color .2s ease;
+}
+button:hover { background: var(--brand-deep); box-shadow: var(--shadow-lift); }
+button:active { transform: translateY(1px); box-shadow: var(--shadow); }
+button.secondary {
+  background: transparent; color: var(--brand);
+  border: 1px solid var(--line); box-shadow: none;
+}
+button.secondary:hover { background: var(--brand-tint); border-color: var(--brand); }
+button:disabled { opacity: .55; cursor: default; transform: none; }
+
+.link { background: none; color: var(--brand); border: 0; width: auto; padding: 4px; min-height: 0; box-shadow: none; }
+
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 10px; }
+
+/* ---- Chip de evento activo ---- */
+.event-chip {
+  display: inline-flex; align-items: center; gap: 9px;
+  background: var(--brand-tint); color: var(--brand-deep);
+  padding: 8px 14px; border-radius: 999px;
+  font-size: .9rem; font-weight: 600;
+  align-self: flex-start;
+}
+.center .event-chip { align-self: center; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 0 rgba(47,107,79,.5); }
+
+/* ---- Hero (Bienvenida / Éxito) ---- */
+.hero { position: relative; }
+.hero .aura {
+  position: absolute; left: 50%; top: 42%;
+  width: 320px; height: 320px; transform: translate(-50%, -50%);
+  pointer-events: none; z-index: -1;
+  background: radial-gradient(circle, var(--accent-soft), rgba(232,151,60,0) 68%);
+}
+
+/* ---- Tarjeta ---- */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 22px;
+  display: flex; flex-direction: column; gap: 14px;
+  box-shadow: var(--shadow);
+}
+.kv { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.kv .k { color: var(--muted); font-size: .9rem; }
+.kv .v { font-weight: 700; font-size: 1.05rem; }
+.mono {
+  font: .72rem/1.5 var(--mono);
+  word-break: break-all; color: var(--muted);
+  background: var(--surface-in); padding: 11px 12px; border-radius: 10px;
+}
+
+/* ---- Insignias de resultado (en vez de emoji del SO) ---- */
+.badge {
+  width: 92px; height: 92px; border-radius: 50%;
+  display: grid; place-items: center;
+  margin: 4px auto 2px;
+  position: relative;
+}
+.badge svg { width: 42px; height: 42px; }
+.badge::after {
+  content: ""; position: absolute; inset: -14px; border-radius: 50%; z-index: -1;
+  background: radial-gradient(circle, var(--accent-soft), rgba(232,151,60,0) 70%);
+}
+.badge.success { background: var(--brand); color: #fff; box-shadow: var(--shadow-lift); }
+.badge.fail    { background: var(--surface); color: var(--danger); border: 1.5px solid var(--danger); box-shadow: var(--shadow); }
+.badge.fail::after { background: none; }
+
+/* ---- Pasos de verificación ---- */
+.steps { display: flex; flex-direction: column; gap: 16px; }
+.step { display: flex; align-items: center; gap: 13px; color: var(--muted); font-size: 1rem; }
+.step .spin {
+  width: 20px; height: 20px; border-radius: 50%; flex: none;
+  border: 2px solid var(--line); border-top-color: var(--accent);
+  animation: spin 1s linear infinite;
+}
+.step .check {
+  width: 20px; height: 20px; border-radius: 50%; flex: none;
+  display: grid; place-items: center;
+  background: var(--brand); color: #fff; font-size: .72rem; font-weight: 700;
+}
+.step.done { color: var(--ink); }
+
+/* ---- Comprobación de liveness (cámara on-device) ---- */
+.cam-frame {
+  position: relative;
+  display: none;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface-in);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  margin-top: 4px;
+}
+.cam-frame.live { display: block; }
+.cam {
+  width: 100%; height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1); /* espejo tipo selfie */
+  background: #2b211a;
+}
+.cam-overlay {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  color: #fff; background: rgba(43,33,26,.55); font-size: .92rem;
+}
+.cam-overlay .spin { border-color: rgba(255,255,255,.35); border-top-color: #fff; }
+.cam-prompt {
+  position: absolute; left: 12px; right: 12px; top: 12px;
+  text-align: center; color: #fff;
+  background: rgba(43,33,26,.6);
+  padding: 10px 14px; border-radius: 999px;
+  font: 600 1.02rem/1.2 var(--sans);
+  backdrop-filter: blur(2px);
+}
+.progress {
+  position: absolute; left: 12px; right: 12px; bottom: 12px;
+  height: 7px; border-radius: 999px; background: rgba(255,255,255,.3); overflow: hidden;
+}
+.progress-bar { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .18s ease; }
+
+.hint-note {
+  font-size: .84rem; color: var(--muted); line-height: 1.45;
+  background: var(--brand-tint); color: var(--brand-deep);
+  padding: 10px 12px; border-radius: 10px;
+}
+.notice { padding: 10px 12px; border-radius: 10px; font-size: .9rem; line-height: 1.45; }
+.notice.danger { background: color-mix(in srgb, var(--danger) 12%, transparent); color: #8f2e1c; border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); }
+
+/* ---- Panel de transparencia ---- */
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.stat {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  box-shadow: var(--shadow);
+}
+.stat .n { font: 700 1.7rem/1.1 var(--serif); font-variant-numeric: tabular-nums; }
+.stat .l { color: var(--muted); font-size: .82rem; margin-top: 3px; }
+
+/* ---- Línea de confianza ---- */
+.trust {
+  text-align: center; font-size: .84rem; color: var(--muted);
+  display: inline-flex; gap: 8px; align-items: center; justify-content: center;
+  align-self: center;
+}
+.trust .dot { width: 5px; height: 5px; background: var(--accent); box-shadow: none; }
+
+/* ---- Recuadros MOCK — deben seguir visibles (obligatorio) ---- */
+.mock {
+  border: 1px dashed var(--warn); color: var(--warn);
+  background: color-mix(in srgb, var(--warn-bg) 55%, transparent);
+  border-radius: 10px; padding: 9px 12px; font-size: .78rem; line-height: 1.45;
+}
+.mock-banner {
+  position: sticky; top: 0; z-index: 5; width: 100%;
+  background: var(--warn-bg); color: #7E3418;
+  text-align: center; padding: 8px 12px;
+  font-size: .72rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  border-bottom: 1px solid rgba(154,68,32,.25);
+}
+
+/* ---- Barra de control de DEMO (censura-resistencia; plano del vídeo HRF) ---- */
+.demo-bar {
+  position: sticky; top: 0; z-index: 6; width: 100%;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  padding: 9px 14px;
+  display: flex; flex-direction: column; gap: 9px;
+  transition: background-color .25s ease;
+}
+.demo-bar.is-degraded { background: var(--warn-bg); border-bottom-color: rgba(154,68,32,.3); }
+.demo-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+/* Interruptor accesible (checkbox real oculto, pista + pulgar dibujados) */
+.switch { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; }
+.switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.switch .track {
+  width: 42px; height: 24px; border-radius: 999px; flex: none;
+  background: var(--surface-in); border: 1px solid var(--line);
+  position: relative; transition: background-color .2s ease, border-color .2s ease;
+}
+.switch .thumb {
+  position: absolute; top: 2px; left: 2px;
+  width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; box-shadow: var(--shadow);
+  transition: transform .2s ease;
+}
+.switch input:checked + .track { background: var(--danger); border-color: var(--danger); }
+.switch input:checked + .track .thumb { transform: translateX(18px); }
+.switch input:focus-visible + .track { outline: 3px solid var(--accent); outline-offset: 2px; }
+.switch-text { font: 600 .84rem/1.2 var(--sans); color: var(--ink); }
+
+/* Chip del transporte activo */
+.transport-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  font: 600 .74rem/1 var(--sans); letter-spacing: .01em;
+  color: var(--brand-deep); background: var(--brand-tint);
+  padding: 6px 11px; border-radius: 999px;
+}
+.transport-chip.relays { color: #7E3418; background: color-mix(in srgb, var(--warn-bg) 70%, transparent); }
+
+/* Rótulo PROMINENTE de degradación — lo que se lee en el vídeo */
+.degraded-banner {
+  display: flex; align-items: center; gap: 9px;
+  background: var(--danger); color: #fff;
+  padding: 11px 14px; border-radius: 12px;
+  font: 700 .96rem/1.25 var(--sans); letter-spacing: .005em;
+  box-shadow: var(--shadow);
+}
+.degraded-banner svg { flex: none; }
+
+/* ---- Movimiento suave (respeta reduce-motion) ---- */
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(47,107,79,.45); } 50% { box-shadow: 0 0 0 6px rgba(47,107,79,0); } }
+@keyframes breathe { 0%,100% { opacity: .85; transform: translate(-50%,-50%) scale(1); } 50% { opacity: 1; transform: translate(-50%,-50%) scale(1.06); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .grow { animation: rise .5s ease both; }
+  .card, .grid2 { animation: rise .5s ease both .06s; }
+  .screen > button { animation: rise .5s ease both .12s; }
+  .dot { animation: pulse 2.4s ease-in-out infinite; }
+  .hero .aura { animation: breathe 6s ease-in-out infinite; }
+}
+
+/* ---- Liveness v2: visor circular con anillo de progreso (reemplaza al marco plano) ---- */
+.live-stage { display: flex; flex-direction: column; align-items: center; gap: 18px; margin: 12px 0 2px; }
+.cam-ring { position: relative; width: min(260px, 72vw); aspect-ratio: 1; display: none; }
+.cam-ring.live { display: block; animation: rise .4s ease both; }
+.cam-ring .ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.cam-ring .ring-track { fill: none; stroke: var(--surface-in); stroke-width: 5; }
+.cam-ring .ring-fill { fill: none; stroke: var(--accent); stroke-width: 5; stroke-linecap: round; stroke-dasharray: 352; transition: stroke-dashoffset .3s ease; }
+.cam-disc { position: absolute; inset: 13px; border-radius: 50%; overflow: hidden; background: #2b211a; box-shadow: inset 0 0 0 1px var(--line), var(--shadow); }
+.cam { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); background: #2b211a; }
+.cam-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(43,33,26,.5); }
+.cam-overlay .spin { width: 32px; height: 32px; border: 3px solid rgba(255,255,255,.3); border-top-color: #fff; border-radius: 50%; animation: spin 1s linear infinite; }
+.cam-prompt { position: static; left: auto; right: auto; top: auto; text-align: center; color: var(--ink); background: var(--surface); padding: 13px 22px; border-radius: 999px; font: 600 1.12rem/1.25 var(--sans); box-shadow: var(--shadow); border: 1px solid var(--line); backdrop-filter: none; }
+.cam-prompt.subtle { color: var(--muted); font-weight: 500; background: transparent; box-shadow: none; border: none; }
+.hint-note { display: flex; align-items: center; gap: 9px; }
+.lock-ic { width: 17px; height: 17px; flex: none; color: var(--brand-deep); }

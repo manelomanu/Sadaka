@@ -1,0 +1,5 @@
+#EventID|Time|Latitude|Longitude|Depth/km|Author|Catalog|Contributor|ContributorID|MagType|Magnitude|MagAuthor|EventLocationName
+us6000ue3p|2026-11-28T13:15:07.475|53.7048|157.9928|191|us|us|us|us6000ue3p|mww|6.7|us|62 km NNW of Yelizovo, Russia
+us6000ucvm|2026-11-23T02:40:58.052|-13.5846|172.2672|598|us|us|us|us6000ucvm|mww|6.5|us|Vanuatu region
+us6000ucij|2026-11-21T09:42:09.120|-7.7324|127.5407|132.055|us|us|us|us6000ucij|mww|6.8|us|105 km NE of Lospalos, Timor Leste
+us6000ucfm|2026-11-21T00:09:21.810|-10.8889|-75.966|125|us|us|us|us6000ucfm|mww|6.7|us|7 km ENE of Carhuamayo, Peru

@@ -1,0 +1,9 @@
+id,conflict_new_id,conflict_name,adm_1,adm_2,country,region,latitude,longitude,where_prec,date_prec,date_start,date_end,best
+646380,309,Sudan: Government,West Kordofan state,El Nahud district,Sudan,Africa,13.101790,29.226030,1,4,2026-10-01 00:00:00.000,2026-10-22 00:00:00.000,42
+646189,309,Sudan: Government,West Kordofan state,Abyei - Muglad district,Sudan,Africa,11.333330,27.800000,1,2,2026-10-05 00:00:00.000,2026-10-07 00:00:00.000,4
+645706,309,Sudan: Government,West Kordofan state,Ghubaysh district,Sudan,Africa,12.150000,27.350000,1,2,2026-10-08 00:00:00.000,2026-10-09 00:00:00.000,5
+645704,309,Sudan: Government,West Kordofan state,El Nahud district,Sudan,Africa,12.666666,28.555555,5,1,2026-10-09 00:00:00.000,2026-10-09 00:00:00.000,12
+646160,309,Sudan: Government,West Kordofan state,Ghubaysh district,Sudan,Africa,12.150000,27.350000,1,1,2026-10-09 00:00:00.000,2026-10-09 00:00:00.000,4
+646159,309,Sudan: Government,Wadi Fira province,Kobé department,Chad,Africa,15.280212,22.983697,1,1,2026-10-20 00:00:00.000,2026-10-20 00:00:00.000,5
+648368,309,Sudan: Government,Blue Nile state,El Roseires district,Sudan,Africa,11.533330,35.050000,2,2,2026-10-01 00:00:00.000,2026-10-03 00:00:00.000,1
+646155,309,Sudan: Government,,,Sudan,Africa,15.000000,30.000000,6,1,2026-10-14 00:00:00.000,2026-10-14 00:00:00.000,3

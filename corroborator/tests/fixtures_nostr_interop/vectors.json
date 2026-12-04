@@ -1,0 +1,91 @@
+[
+{
+"pubkey": "3c72addb4fdf09af94f0c94d7fe92a386a7e70cf8a1d85916386bb2535c7b1b1",
+"created_at": 1700000000,
+"kind": 1314,
+"tags": [],
+"content": "á é 日本語 😀",
+"id": "176324b48538c4541293d32c6f1cbbc1858efa7ca71b934ea9f45e46b0569c75"
+},
+{
+"pubkey": "3c72addb4fdf09af94f0c94d7fe92a386a7e70cf8a1d85916386bb2535c7b1b1",
+"created_at": 1,
+"kind": 1,
+"tags": [],
+"content": "q \" b \\ s / end",
+"id": "7e425820620b1babbf4c75d0e3ab9117c43c9ff63e3bbccd83cd678da326a458"
+},
+{
+"pubkey": "3c72addb4fdf09af94f0c94d7fe92a386a7e70cf8a1d85916386bb2535c7b1b1",
+"created_at": 42,
+"kind": 1315,
+"tags": [],
+"content": "tab\tnl\ncr\rbs\bff\f",
+"id": "f261d9b335ccf0878da810e93e327c5d7acc5af3a67262181c2815865886f019"
+},
+{
+"pubkey": "3c72addb4fdf09af94f0c94d7fe92a386a7e70cf8a1d85916386bb2535c7b1b1",
+"created_at": 999,
+"kind": 1314,
+"tags": [],
+"content": "",
+"id": "245d36b3268689a2250fece730b87b81f72733b61017e5ea8e2e1b47669d3d75"
+},
+{
+"pubkey": "3c72addb4fdf09af94f0c94d7fe92a386a7e70cf8a1d85916386bb2535c7b1b1",
+"created_at": 1731,
+"kind": 1315,
+"tags": [
+[
+"t",
+"earthquake"
+],
+[
+"e",
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+],
+[
+"p",
+"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+],
+[
+"nonce",
+"1",
+"2",
+"3"
+]
+],
+"content": "x",
+"id": "8cb5906b39c1df76caea8c42dd53e3bc1d8ecec67e2046ec1d7218dba83368e0"
+},
+{
+"pubkey": "3c72addb4fdf09af94f0c94d7fe92a386a7e70cf8a1d85916386bb2535c7b1b1",
+"created_at": 1782600000,
+"kind": 1314,
+"tags": [
+[
+"t",
+"earthquake"
+],
+[
+"v",
+"v0-earthquake-2026-11-29"
+]
+],
+"content": "{\"crisis_type\":\"earthquake\",\"criteria_version\":\"v0-earthquake-2026-11-29\",\"schema_version\":1,\"sources_cited\":[{\"content_hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"derives_from\":[],\"event_time\":1782600039,\"severity\":75,\"source\":\"GEOFON\"},{\"content_hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"derives_from\":[],\"event_time\":1782600000,\"severity\":72,\"source\":\"USGS\"}],\"threshold_severity\":65,\"zone\":[[10620000,-68700000],[10620000,-68680000],[10640000,-68680000],[10640000,-68700000],[10620000,-68700000]]}",
+"id": "fc986cfb4d4f105f7e666781a1a27241ff6904966865374f328c611ec38e24d3"
+},
+{
+"pubkey": "3c72addb4fdf09af94f0c94d7fe92a386a7e70cf8a1d85916386bb2535c7b1b1",
+"created_at": 7,
+"kind": 1314,
+"tags": [
+[
+"t",
+"terremoto-áéí/ü"
+]
+],
+"content": "unicode en tag",
+"id": "8033996e3979dcdce19a08c36feedc2414f210133b537347c7bceb62810726fa"
+}
+]

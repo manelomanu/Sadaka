@@ -1,0 +1,36 @@
+node_modules
+dist
+.DS_Store
+.vite
+
+# Secrets & local env — NEVER commit (NWC string, demo coords, etc.)
+*.local
+.env
+.env.*.local
+
+# Credenciales del spike NWC (tools/.nwc-test.json) — cadenas NWC reales = SECRETO.
+# El .example.json (plantilla sin secretos) SÍ puede versionarse.
+tools/.nwc-test.json
+
+# Adjudicator runtime state — SQLite nullifier set + adjudicator signing key
+.data/
+**/.data/
+
+# Raíz de confianza del cliente autogenerada por `npm run seed` (pubkeys de
+# guardianes del backend actual). Derivada de .data/, no se commitea (CENSORSHIP.md §2.1).
+src/lib/guardians.generated.js
+
+# Test / coverage output
+coverage
+
+# Builds locales de la PWA
+dist_deploy/
+dist_live/
+vite.config.js.timestamp-*.mjs
+.claude/
+
+# Pruebas con móviles reales: registros de retos, ubicaciones y datos de sensores.
+# Pueden contener la ubicación de quien prueba → NUNCA al historial.
+tools/attest-verify/*/
+tools/android-probe/*.bak
+**/loc_raw_PRIVADO*.json

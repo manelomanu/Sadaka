@@ -1,0 +1,1 @@
+{"name":"sadaka-registro","private":true,"type":"module","dependencies":{"@timestamp-bot/core":"file:vendor/timestamp-bot-core-0.1.0.tgz","nostr-tools":"^2.26.1","opentimestamps":"^0.4.9"}}

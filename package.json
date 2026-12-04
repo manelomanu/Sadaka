@@ -1,0 +1,27 @@
+{
+  "name": "sadaka",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "description": "Sadaka — non-custodial Bitcoin Lightning disaster-relief delivery. Demo PWA skeleton.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^3.1.2",
+    "svelte": "^4.2.19",
+    "vite": "^5.4.10",
+    "vitest": "^2.1.9"
+  },
+  "dependencies": {
+    "@getalby/sdk": "^9.0.0",
+    "@mediapipe/tasks-vision": "^1.2.2",
+    "nostr-tools": "^2.10.4"
+  },
+  "allowScripts": {
+    "esbuild@0.21.5": true
+  }
+}

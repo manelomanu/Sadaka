@@ -1,0 +1,5 @@
+#EventID|Time|Latitude|Longitude|Depth/km|Author|Catalog|Contributor|ContributorID|MagType|Magnitude|MagAuthor|EventLocationName|EventType
+gfz2026xhtt|2026-11-28T13:15:09.34|53.743|157.978|199.2|||GFZ|gfz2026xhtt|Mw|6.66||Kamchatka Peninsula, Russia|earthquake
+gfz2026wxvi|2026-11-23T02:40:57.43|-13.609|172.244|589.2|||GFZ|gfz2026wxvi|Mw|6.51||Vanuatu Islands Region|earthquake
+gfz2026wusf|2026-11-21T09:42:07.94|-7.621|127.392|116.0|||GFZ|gfz2026wusf|Mw|6.79||Banda Sea|earthquake
+gfz2026wtzh|2026-11-21T00:09:21.29|-10.925|-76.032|118.0|||GFZ|gfz2026wtzh|Mw|6.68||Central Peru|earthquake

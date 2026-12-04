@@ -1,0 +1,119 @@
+{
+ "status": "ok",
+ "data": [
+  {
+   "id": 1514,
+   "isReleased": true,
+   "years": [
+    {
+     "year": 2026
+    }
+   ],
+   "planVersion": {
+    "name": "Sudan Humanitarian Needs and Response Plan 2026"
+   },
+   "locations": [
+    {
+     "adminLevel": 0,
+     "iso3": "SDN",
+     "name": "Sudan"
+    }
+   ]
+  },
+  {
+   "id": 1502,
+   "isReleased": true,
+   "years": [
+    {
+     "year": 2026
+    }
+   ],
+   "planVersion": {
+    "name": "Afghanistan Humanitarian Needs and Response Plan 2026"
+   },
+   "locations": [
+    {
+     "adminLevel": 0,
+     "iso3": "AFG",
+     "name": "Afghanistan"
+    }
+   ]
+  },
+  {
+   "id": 1509,
+   "isReleased": true,
+   "years": [
+    {
+     "year": 2026
+    }
+   ],
+   "planVersion": {
+    "name": "R\u00e9publique D\u00e9mocratique du Congo Besoins Humanitaires et Plan de R\u00e9ponse 2026"
+   },
+   "locations": [
+    {
+     "adminLevel": 0,
+     "iso3": "COD",
+     "name": "Democratic Republic of the Congo"
+    }
+   ]
+  },
+  {
+   "id": 99901,
+   "isReleased": false,
+   "years": [
+    {
+     "year": 2026
+    }
+   ],
+   "planVersion": {
+    "name": "NOT released SDN"
+   },
+   "locations": [
+    {
+     "adminLevel": 0,
+     "iso3": "SDN",
+     "name": "Sudan"
+    }
+   ]
+  },
+  {
+   "id": 99902,
+   "isReleased": true,
+   "years": [
+    {
+     "year": 2019
+    }
+   ],
+   "planVersion": {
+    "name": "old YEM 2019"
+   },
+   "locations": [
+    {
+     "adminLevel": 0,
+     "iso3": "YEM",
+     "name": "Yemen"
+    }
+   ]
+  },
+  {
+   "id": 99903,
+   "isReleased": true,
+   "years": [
+    {
+     "year": 2026
+    }
+   ],
+   "planVersion": {
+    "name": "Ukraine HRP"
+   },
+   "locations": [
+    {
+     "adminLevel": 0,
+     "iso3": "UKR",
+     "name": "Ukraine"
+    }
+   ]
+  }
+ ]
+}

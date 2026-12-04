@@ -1,0 +1,83 @@
+// ============================================================================
+//  Round-trip de descubrimiento por relays (PASO B.1) — NO toca el cliente/UI.
+//  Descubre los eventos de guardián en los relays de descubrimiento y confirma
+//  que VERIFICAN contra la raíz (guardians.generated.js), reutilizando la MISMA
+//  lógica que la puerta del cliente (verifyEvent + pertenencia + contenido canónico
+//  + umbral). Reporta por-relay cuál devolvió los eventos.
+//
+//  Uso (desde adjudicator/):   npm run relay:roundtrip
+//  Requiere: relay local arrancado (npm run relay) y haber sembrado (npm run seed).
+//
+//  Criterio B.1: el relay LOCAL devuelve los 3 eventos Y verifican contra la raíz.
+//  Los relays públicos se reportan aparte (best-effort); no bloquean.
+// ============================================================================
+import { SimplePool } from 'nostr-tools/pool';
+import { verifyEvent } from 'nostr-tools/pure';
+import {
+  GUARDIAN_PUBKEYS, GUARDIAN_THRESHOLD, discoveryRelays,
+} from '../../src/lib/guardians.generated.js';
+
+const EVENT_ID = process.argv[2] || 'evt_demo_venezuela_2026';
+const KIND = 31111;
+const filter = { kinds: [KIND], '#d': [EVENT_ID], authors: GUARDIAN_PUBKEYS };
+const TRUST = new Set(GUARDIAN_PUBKEYS.map((s) => s.toLowerCase()));
+
+// Serialización canónica — espejo de adjudicator/src/protocol.ts y del cliente.
+const stable = (v) =>
+  v === null || typeof v !== 'object' ? JSON.stringify(v)
+    : Array.isArray(v) ? '[' + v.map(stable).join(',') + ']'
+      : '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}';
+
+// Verificación m-de-n (misma doctrina que la puerta del cliente).
+function verify(events) {
+  const byContent = new Map();
+  for (const e of events) {
+    if (!e || e.kind !== KIND) continue;
+    const pk = (e.pubkey || '').toLowerCase();
+    if (!TRUST.has(pk)) continue;
+    let ok = false;
+    try { ok = verifyEvent(e); } catch { ok = false; }
+    if (!ok) continue;
+    let parsed;
+    try { parsed = JSON.parse(e.content); } catch { continue; }
+    const c = stable(parsed);
+    if (!byContent.has(c)) byContent.set(c, new Set());
+    byContent.get(c).add(pk);
+  }
+  let best = 0;
+  for (const s of byContent.values()) best = Math.max(best, s.size);
+  return { ok: best >= GUARDIAN_THRESHOLD, signers: best };
+}
+
+const withTimeout = (p, ms) =>
+  Promise.race([p, new Promise((res) => setTimeout(() => res([]), ms))]);
+
+const isLocal = (r) => r.startsWith('ws://127.0.0.1') || r.startsWith('ws://localhost');
+
+const pool = new SimplePool();
+console.log('round-trip de descubrimiento por relays');
+console.log('  event_id:', EVENT_ID);
+console.log('  guardianes (raíz):', GUARDIAN_PUBKEYS.map((p) => p.slice(0, 10) + '…').join(', '));
+console.log('  umbral:', GUARDIAN_THRESHOLD);
+console.log('  relays:', discoveryRelays.join(', '));
+console.log('');
+
+let localPass = false;
+for (const relay of discoveryRelays) {
+  let evs = [];
+  try { evs = await withTimeout(pool.querySync([relay], filter), 5000); } catch { evs = []; }
+  const uniq = [...new Map(evs.map((e) => [e.id, e])).values()];
+  const v = verify(uniq);
+  const tag = isLocal(relay) ? 'LOCAL ' : 'público';
+  const verdict = uniq.length === 0 ? 'sin eventos (rechazó/no tiene/timeout)'
+    : `${uniq.length} eventos · verifica=${v.ok ? 'SÍ' : 'NO'} (${v.signers}/${GUARDIAN_THRESHOLD})`;
+  console.log(`  [${tag}] ${relay}  →  ${verdict}`);
+  if (isLocal(relay) && uniq.length >= 3 && v.ok) localPass = true;
+}
+
+pool.close(discoveryRelays);
+console.log('');
+console.log(localPass
+  ? '✅ CRITERIO B.1: el relay LOCAL devolvió los 3 eventos y verifican contra la raíz.'
+  : '❌ CRITERIO B.1 NO cumplido: revisa que el relay local esté arrancado y hayas sembrado.');
+process.exit(localPass ? 0 : 1);
