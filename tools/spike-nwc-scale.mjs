@@ -1,19 +1,19 @@
 // ============================================================================
-//  SPIKE DESECHABLE (Fase 0, DISTRIBUTION.md §3/§8) — NO es producción, NO commitear.
-//  Pregunta: ¿puede un EJECUTOR manejar N conexiones NWC, tomar un SNAPSHOT de
-//  presupuestos vivos (pre-chequeo, solo lectura) y disparar PAGOS en paralelo
-//  (batch-fire)? ¿Dónde están los límites (relays, rate-limit por wallet, latencia)?
+//  THROWAWAY SPIKE (Phase 0, DISTRIBUTION.md §3/§8) — NOT production.
+//  Question: can an EXECUTOR handle N NWC connections, take a SNAPSHOT of
+//  live budgets (pre-check, read-only) and fire PAYMENTS in parallel
+//  (batch-fire)? Where are the limits (relays, per-wallet rate-limit, latency)?
 //
-//  Reutiliza @getalby/sdk (NWCClient, NIP-47) que ya es dependencia del proyecto.
-//  Node v20+ (v24 aquí) trae WebSocket global → sin polyfill.
+//  It reuses @getalby/sdk (NWCClient, NIP-47), already a project dependency.
+//  Node v20+ (v24 here) ships a global WebSocket → no polyfill.
 //
-//  Uso (desde la raíz del repo):
-//    node tools/spike-nwc-scale.mjs                 # Nivel 1 (solo lectura)
-//    node tools/spike-nwc-scale.mjs --spend         # + Nivel 2 (GASTA sats mínimos)
-//    NWC_TEST_FILE=ruta node tools/spike-nwc-scale.mjs
+//  Usage (from the repo root):
+//    node tools/spike-nwc-scale.mjs                 # Level 1 (read-only)
+//    node tools/spike-nwc-scale.mjs --spend         # + Level 2 (SPENDS minimal sats)
+//    NWC_TEST_FILE=path node tools/spike-nwc-scale.mjs
 //
-//  Credenciales: tools/.nwc-test.json (GITIGNORED — secretos). Formato en
-//  tools/.nwc-test.example.json. Nunca se imprime la cadena NWC (solo alias/pubkey).
+//  Credentials: tools/.nwc-test.json (GITIGNORED — secrets). Format in
+//  tools/.nwc-test.example.json. The NWC string is never printed (only alias/pubkey).
 // ============================================================================
 import { readFileSync } from 'node:fs';
 import { NWCClient } from '@getalby/sdk';
@@ -21,7 +21,7 @@ import { NWCClient } from '@getalby/sdk';
 const CREDS = process.env.NWC_TEST_FILE || 'tools/.nwc-test.json';
 const SPEND = process.argv.includes('--spend');
 
-// --- Carga + normalización de credenciales -----------------------------------
+// --- Credential loading + normalization --------------------------------------
 let raw;
 try { raw = JSON.parse(readFileSync(CREDS, 'utf8')); }
 catch (e) {
@@ -29,7 +29,7 @@ catch (e) {
   console.error('[spike] Copia tools/.nwc-test.example.json → tools/.nwc-test.json con cadenas NWC reales.\n');
   process.exit(1);
 }
-// Acepta array de strings, array de {label,url}, o { connections, level2 }.
+// Accepts an array of strings, an array of {label,url}, or { connections, level2 }.
 const connsIn = Array.isArray(raw) ? raw : (raw.connections || []);
 const conns = connsIn
   .map((c, i) => (typeof c === 'string' ? { label: `conn${i + 1}`, url: c } : { label: c.label || `conn${i + 1}`, url: c.url }))
@@ -40,12 +40,12 @@ const level2 = (raw.level2 || {});
 const SPEND_ENABLED = SPEND || level2.enabled === true;
 const AMOUNT_SATS = Number(level2.amountSats) || 1;
 
-// --- Utilidades ---------------------------------------------------------------
+// --- Utilities ----------------------------------------------------------------
 const now = () => performance.now();
 const ms = (t) => Math.round(t);
 const sats = (msat) => (msat == null ? null : Math.round(msat / 1000));
-// Relay de la cadena NWC (sin exponer el secreto): sirve para ver qué conexiones
-// COMPARTEN relay → el cuello de botella de rate-limit es por relay/proveedor.
+// Relay of the NWC string (without exposing the secret): used to see which connections
+// SHARE a relay → the rate-limit bottleneck is per relay/provider.
 function relayOf(url) {
   try { return new URL(url).searchParams.get('relay') || '(sin relay)'; } catch { return '(no parseable)'; }
 }
@@ -70,7 +70,7 @@ console.log('Relays NWC (conexiones que comparten relay = mismo límite):');
 for (const [r, labels] of Object.entries(relayGroups)) console.log(`  ${r}  ←  ${labels.join(', ')}`);
 
 // ============================================================================
-//  NIVEL 1 — SNAPSHOT (solo lectura): conectar, getInfo/getBalance/getBudget.
+//  LEVEL 1 — SNAPSHOT (read-only): connect, getInfo/getBalance/getBudget.
 // ============================================================================
 console.log('\n── NIVEL 1: snapshot de presupuestos vivos (solo lectura) ──');
 const clients = conns.map((c) => ({ ...c, client: new NWCClient({ nostrWalletConnectUrl: c.url }) }));
@@ -79,7 +79,7 @@ const snapStart = now();
 const level1 = await Promise.all(clients.map(async (c) => {
   const info = await timed(() => c.client.getInfo());
   const bal = await timed(() => c.client.getBalance());
-  const bud = await timed(() => c.client.getBudget()); // muchas wallets no lo soportan
+  const bud = await timed(() => c.client.getBudget()); // many wallets do not support it
   return {
     label: c.label,
     relay: relayOf(c.url),
@@ -111,7 +111,7 @@ for (const r of level1) {
 const live = level1.filter((r) => r.connected);
 console.log(`\n  SNAPSHOT: ${live.length}/${conns.length} conexiones vivas, tomado en ${snapMs}ms (todas en paralelo).`);
 
-// --- Sonda de rate-limit: ráfaga de getBalance sobre UNA conexión viva --------
+// --- Rate-limit probe: burst of getBalance over ONE live connection -----------
 if (live.length) {
   const target = clients.find((c) => c.label === live[0].label);
   const BURST = 8;
@@ -128,8 +128,8 @@ if (live.length) {
 }
 
 // ============================================================================
-//  NIVEL 2 — BATCH-FIRE (gasta): makeInvoice + payInvoice en paralelo.
-//  Modo roundrobin self-contained: wallet i paga la factura emitida por wallet i+1.
+//  LEVEL 2 — BATCH-FIRE (spends): makeInvoice + payInvoice in parallel.
+//  Self-contained roundrobin mode: wallet i pays the invoice issued by wallet i+1.
 // ============================================================================
 let level2Report = null;
 if (SPEND_ENABLED) {
@@ -141,7 +141,7 @@ if (SPEND_ENABLED) {
     level2Report = { skipped: true, reason: 'need>=2 funded' };
   } else {
     const fc = funded.map((f) => clients.find((c) => c.label === f.label));
-    // 1) makeInvoice en paralelo (cada wallet emite una factura de un solo uso).
+    // 1) makeInvoice in parallel (each wallet issues a single-use invoice).
     const amountMsat = AMOUNT_SATS * 1000;
     const invStart = now();
     const invoices = await Promise.all(fc.map((c) => timed(() => c.client.makeInvoice({ amount: amountMsat, description: `spike roundrobin ${c.label}` }))));
@@ -149,14 +149,14 @@ if (SPEND_ENABLED) {
     const madeOk = invoices.filter((r) => r.ok).length;
     console.log(`  makeInvoice: ${madeOk}/${fc.length} OK en ${invMs}ms (paralelo)  ·  factura de un solo uso por wallet`);
 
-    // 2) emparejar: payer[i] paga la factura de payee[(i+1)%k]
+    // 2) pair up: payer[i] pays the invoice of payee[(i+1)%k]
     const pairs = [];
     for (let i = 0; i < fc.length; i++) {
       const payer = fc[i];
       const payeeInv = invoices[(i + 1) % fc.length];
       if (payeeInv.ok && payeeInv.value?.invoice) pairs.push({ payer, invoice: payeeInv.value.invoice, payeeLabel: fc[(i + 1) % fc.length].label });
     }
-    // 3) payInvoice EN PARALELO (el batch-fire del ejecutor).
+    // 3) payInvoice IN PARALLEL (the executor's batch-fire).
     const payStart = now();
     const pays = await Promise.all(pairs.map(async (p) => {
       const r = await timed(() => p.payer.client.payInvoice({ invoice: p.invoice }), 30000);
@@ -176,11 +176,11 @@ if (SPEND_ENABLED) {
   }
 }
 
-// --- cierre de conexiones -----------------------------------------------------
+// --- closing connections ------------------------------------------------------
 for (const c of clients) { try { c.client.close(); } catch { /* noop */ } }
 
 // ============================================================================
-//  VEREDICTO
+//  VERDICT
 // ============================================================================
 console.log('\n========================================================');
 console.log(' VEREDICTO');

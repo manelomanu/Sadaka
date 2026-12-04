@@ -1,7 +1,7 @@
-// Demo ejecutable del registro de auditoría de Sadaka sobre @timestamp-bot/core.
-// Construye dos rondas realistas, las encadena y verifica inclusión, no
-// inclusión, completitud y consistencia; y comprueba que el ancla-blockhash
-// entra como una hoja más. uso: node registro-sadaka.demo.mjs
+// Runnable demo of Sadaka's audit log on top of @timestamp-bot/core.
+// It builds two realistic rounds, chains them and verifies inclusion, non-
+// inclusion, completeness and consistency; and checks that the ancla-blockhash
+// goes in as one more leaf. usage: node registro-sadaka.demo.mjs
 import { createHash } from 'node:crypto';
 import {
   cerrarRondaSadaka,
@@ -25,10 +25,10 @@ const ok = (cond, msg) => {
   console.log('  ✓ ' + msg);
 };
 
-// Blockhash reciente de ejemplo (en producción lo da el nodo/mempool de Sadaka).
+// Example recent blockhash (in production Sadaka's node/mempool provides it).
 const blockhash = sha256('signet-bloque-333200-ejemplo');
 
-// --- Ronda 1: una tanda de reparto de Sadaka ---
+// --- Round 1: one Sadaka split batch ---
 const eventoNostr  = sha256('nostr-event-id-del-reto-evento-X');
 const propuesta    = sha256('propuesta-ia-crisis-yemen');
 const confirmacion = sha256('confirmacion-ia-operador-2');
@@ -38,7 +38,7 @@ const itemsRonda1 = [
   { tipo: 'nostr-event',      hash: eventoNostr },
   { tipo: 'propuesta-ia',     hash: propuesta },
   { tipo: 'confirmacion-ia',  hash: confirmacion },
-  { tipo: 'comprobante-pago', hash: comprobante, sal: generarSal() }, // privado
+  { tipo: 'comprobante-pago', hash: comprobante, sal: generarSal() }, // private
 ];
 
 const ronda1 = cerrarRondaSadaka(itemsRonda1, blockhash);
@@ -57,10 +57,10 @@ ok(verificarNoInclusion(pruebaNoInclusion(ronda1, ausente), ronda1.raizRonda), '
 ok(verificarCompletitud(itemsConAncla(itemsRonda1, blockhash), ronda1.raizRonda), 'completitud con la lista integra');
 ok(!verificarCompletitud(itemsRonda1, ronda1.raizRonda), 'completitud FALLA si falta el ancla (un item de menos)');
 
-// --- Encadenado: ronda 1 + ronda 2 ---
+// --- Chaining: round 1 + round 2 ---
 const registro = [];
 registro.push(anadirRonda(registro, ronda1.raizRonda, ronda1.nHojas));
-const cabezaTras1 = registro[0].raizEncadenada; // un tercero la guarda/publica
+const cabezaTras1 = registro[0].raizEncadenada; // a third party stores/publishes it
 
 const blockhash2 = sha256('signet-bloque-333260-ejemplo');
 const ronda2 = cerrarRondaSadaka([{ tipo: 'cierre-evento', hash: sha256('cierre-evento-X') }], blockhash2);

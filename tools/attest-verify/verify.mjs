@@ -1,13 +1,13 @@
-// Sadaka — verificador de atestación de clave de Android (prototipo).
-// Sin dependencias: solo node:crypto. Lo puede ejecutar cualquiera (donante, auditor).
+// Sadaka — Android key attestation verifier (prototype).
+// No dependencies: only node:crypto. Anyone can run it (donor, auditor).
 //
-// Dada la cadena de certificados que emite el chip de un móvil al crear una clave,
-// comprueba SIN confiar en ningún servidor:
-//   1. que la cadena está bien firmada y termina en una raíz de atestación de Google;
-//   2. que ningún certificado está en la lista de revocación (si se le pasa);
-//   3. qué dice el chip: nivel de seguridad, arranque verificado, bootloader bloqueado,
-//      qué app (paquete + firma) creó la clave, y el reto (nonce) ligado.
-// Luego aplica la política de Sadaka sobre esos datos.
+// Given the certificate chain a phone's chip issues when creating a key,
+// it checks WITHOUT trusting any server:
+//   1. that the chain is properly signed and ends in a Google attestation root;
+//   2. that no certificate is on the revocation list (if one is passed in);
+//   3. what the chip says: security level, verified boot, locked bootloader,
+//      which app (package + signature) created the key, and the bound challenge (nonce).
+// Then it applies Sadaka's policy to that data.
 
 import { X509Certificate, createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -16,7 +16,7 @@ const KEY_DESCRIPTION_OID = Buffer.from([0x2b, 0x06, 0x01, 0x04, 0x01, 0xd6, 0x7
 const SECURITY_LEVEL = ['SOFTWARE', 'TRUSTED_ENVIRONMENT', 'STRONG_BOX'];
 const BOOT_STATE = ['VERIFIED', 'SELF_SIGNED', 'UNVERIFIED', 'FAILED'];
 
-// Etiquetas de AuthorizationList que nos importan (KeyMint).
+// AuthorizationList tags we care about (KeyMint).
 const TAG = {
   purpose: 1, algorithm: 2, keySize: 3, digest: 5, ecCurve: 10,
   noAuthRequired: 503, userAuthType: 504, authTimeout: 505,
@@ -25,7 +25,7 @@ const TAG = {
   attestationApplicationId: 709, vendorPatchLevel: 718, bootPatchLevel: 719,
 };
 
-// ---------- DER mínimo ----------
+// ---------- minimal DER ----------
 function tlv(buf, off) {
   if (off >= buf.length) throw new Error('DER: fuera de rango');
   const first = buf[off];
@@ -71,7 +71,7 @@ function intOf(t) {
 }
 const small = (t) => Number(intOf(t));
 
-// ---------- extensión de atestación ----------
+// ---------- attestation extension ----------
 function findKeyDescription(certDer) {
   const cert = tlv(certDer, 0);
   const tbs = children(cert.value)[0];
@@ -123,7 +123,7 @@ function parseAuthList(seq) {
         break;
       }
       case TAG.attestationApplicationId: {
-        const app = tlv(inner.value, 0); // el OCTET STRING contiene un SEQUENCE
+        const app = tlv(inner.value, 0); // the OCTET STRING contains a SEQUENCE
         const [pkgSet, sigSet] = children(app.value);
         out.attestationApplicationId = {
           packages: children(pkgSet.value).map((p) => {
@@ -134,7 +134,7 @@ function parseAuthList(seq) {
         };
         break;
       }
-      default: break; // campos que no usamos
+      default: break; // fields we do not use
     }
   }
   return out;
@@ -156,18 +156,18 @@ export function parseKeyDescription(der) {
   };
 }
 
-// ---------- cadena ----------
+// ---------- chain ----------
 export function splitPem(text) {
   return (text.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) || []).map((p) => new X509Certificate(p));
 }
 const spki = (c) => c.publicKey.export({ type: 'spki', format: 'der' });
 
 /**
- * @param {X509Certificate[]} chain  hoja primero, raíz al final
+ * @param {X509Certificate[]} chain  leaf first, root last
  * @param {object} opts
- *   roots: string[] PEM de las raíces de Google
- *   revoked: objeto {entries:{serieHex:{status}}} (lista de Google) o null
- *   at: Date para comprobar vigencia (por defecto, ahora); null = no comprobar
+ *   roots: string[] PEM of Google's roots
+ *   revoked: object {entries:{serialHex:{status}}} (Google's list) or null
+ *   at: Date to check validity (default, now); null = do not check
  */
 export function verifyChain(chain, { roots, revoked = null, at = new Date() } = {}) {
   const problems = [];
@@ -176,12 +176,12 @@ export function verifyChain(chain, { roots, revoked = null, at = new Date() } = 
 
   for (let i = 0; i < chain.length; i++) {
     const c = chain[i];
-    const issuer = i + 1 < chain.length ? chain[i + 1] : c; // la raíz se firma a sí misma
+    const issuer = i + 1 < chain.length ? chain[i + 1] : c; // the root signs itself
     let sigOk = false;
     try { sigOk = c.verify(issuer.publicKey); } catch (e) { problems.push(`cert ${i}: algoritmo de firma no soportado (${e.message})`); continue; }
     if (!sigOk) problems.push(`cert ${i}: firma inválida`);
-    // Nota: hay móviles reales (p. ej. Sony) cuyo intermedio no lleva la marca de CA, así que no se
-    // exige. El alargamiento de cadena se bloquea más abajo: la extensión solo puede ir en la hoja.
+    // Note: there are real phones (e.g. Sony) whose intermediate lacks the CA flag, so it is not
+    // required. Chain extension is blocked further down: the extension may only be in the leaf.
     if (at) {
       if (at < new Date(c.validFrom) || at > new Date(c.validTo)) problems.push(`cert ${i}: fuera de vigencia en ${at.toISOString()}`);
     }
@@ -194,16 +194,16 @@ export function verifyChain(chain, { roots, revoked = null, at = new Date() } = 
   const last = chain[chain.length - 1];
   if (!rootKeys.some((k) => k.equals(spki(last)))) problems.push('la raíz no es una raíz de atestación de Google');
 
-  // La extensión solo es de fiar en el certificado de la clave (la hoja). Si aparece
-  // en otro certificado de la cadena, alguien ha alargado la cadena con una clave atestada.
+  // The extension is only trustworthy in the key's certificate (the leaf). If it appears
+  // in another certificate of the chain, someone has extended the chain with an attested key.
   for (let i = 1; i < chain.length; i++) {
     if (findKeyDescription(chain[i].raw)) problems.push(`cert ${i}: lleva extensión de atestación y no es la hoja`);
   }
   return { ok: problems.length === 0, problems };
 }
 
-// ---------- política de Sadaka ----------
-const AUTH_FINGERPRINT = 2; // HardwareAuthenticatorType.FINGERPRINT (biométrico)
+// ---------- Sadaka's policy ----------
+const AUTH_FINGERPRINT = 2; // HardwareAuthenticatorType.FINGERPRINT (biometric)
 
 export function checkPolicy(kd, policy) {
   const problems = [];
@@ -214,8 +214,8 @@ export function checkPolicy(kd, policy) {
   const rot = hw.rootOfTrust;
   if (!rot) problems.push('sin datos de arranque firmados por el hardware');
   else {
-    // VERIFIED = sistema de fábrica. SELF_SIGNED = sistema alternativo firmado con otra clave
-    // (p. ej. GrapheneOS): solo vale si esa clave está en la lista de sistemas admitidos.
+    // VERIFIED = factory system. SELF_SIGNED = alternative system signed with another key
+    // (e.g. GrapheneOS): it only counts if that key is on the list of accepted systems.
     const okSelfSigned = rot.verifiedBootState === 'SELF_SIGNED' && (policy.allowedBootKeysB64 || []).includes(rot.verifiedBootKey);
     if (rot.verifiedBootState !== 'VERIFIED' && !okSelfSigned) problems.push(`arranque no verificado (${rot.verifiedBootState}${rot.verifiedBootState === 'SELF_SIGNED' ? ', clave de arranque no admitida: ' + rot.verifiedBootKey : ''})`);
     if (!rot.deviceLocked) problems.push('bootloader desbloqueado');
@@ -237,7 +237,7 @@ export function checkPolicy(kd, policy) {
   return { ok: problems.length === 0, problems };
 }
 
-/** Verificación completa: cadena + lo que dice el chip + política. */
+/** Full verification: chain + what the chip says + policy. */
 export function verifyAttestation(pemText, { roots, revoked, at, policy = {} }) {
   const chain = splitPem(pemText);
   const chainRes = verifyChain(chain, { roots, revoked, at });

@@ -1,5 +1,5 @@
-// Prueba en vivo de la lista de revocaciones de Google contra un certificado real.
-// uso: node revocacion.mjs <carpeta con chain.pem>
+// Live test of Google's revocation list against a real certificate.
+// usage: node revocacion.mjs <folder with chain.pem>
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { verifyAttestation, splitPem } from './verify.mjs';
@@ -15,11 +15,11 @@ const list = await res.json();
 const n = Object.keys(list.entries || {}).length;
 console.log(`Lista de Google descargada: ${n} certificados revocados o suspendidos`);
 
-// 1) con la lista real: tu móvil debe seguir siendo válido
+// 1) with the real list: your phone must remain valid
 const real = verifyAttestation(pem, { roots, revoked: list, policy });
 console.log(`Tu móvil con la lista real: ${real.ok ? 'VÁLIDO ✅' : 'RECHAZADO ❌ ' + real.problems.join('; ')}`);
 
-// 2) simulación: si Google revocara el certificado intermedio de tu chip, debe caer
+// 2) simulation: if Google revoked your chip's intermediate certificate, it must fail
 const serial = splitPem(pem)[1].serialNumber.toLowerCase().replace(/^0+(?=.)/, '');
 const fake = { entries: { ...list.entries, [serial]: { status: 'REVOKED', reason: 'KEY_COMPROMISE' } } };
 const sim = verifyAttestation(pem, { roots, revoked: fake, policy });

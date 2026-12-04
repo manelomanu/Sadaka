@@ -1,9 +1,9 @@
-// Herramienta del donante: descarga de Nostr los registros de un evento, verifica cada uno sin fiarse de nadie,
-// quita repetidos (un móvil = un cobro) y lista a quién pagar.
-// uso: node donante.mjs [--event=prueba] [--instante=HH:MM:SS] [--online]
-//      pago v1 (no custodia): [--total=<sats>] [--nwc="nostr+walletconnect://..."] [--pagar]
-// El evento fija su instante (igual para todos). Solo cuentan los retos hechos en él: así un móvil
-// no puede reinstalar la app y hacer otro reto más tarde. Sin --instante: se listan los instantes vistos.
+// Donor tool: downloads an event's records from Nostr, verifies each one without trusting anyone,
+// removes duplicates (one phone = one payout) and lists whom to pay.
+// usage: node donante.mjs [--event=prueba] [--instante=HH:MM:SS] [--online]
+//      payment v1 (non-custodial): [--total=<sats>] [--nwc="nostr+walletconnect://..."] [--pagar]
+// The event fixes its instant (the same for everyone). Only challenges done at it count: that way a phone
+// cannot reinstall the app and do another challenge later. Without --instante: the instants seen are listed.
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -20,13 +20,13 @@ const here = dirname(fileURLToPath(import.meta.url));
 const roots = JSON.parse(readFileSync(join(here, '../attest-verify/roots.json'), 'utf8'));
 const event = arg('event', 'prueba'); const online = process.argv.includes('--online');
 const totalSats = Number(arg('total', '0')); const nwc = arg('nwc'); const ejecutar = process.argv.includes('--pagar');
-const inst = arg('instante'); // hora local de Madrid, del día de hoy: HH:MM:SS
+const inst = arg('instante'); // Madrid local time, today's date: HH:MM:SS
 const madrid = (ms) => ({
   hora: new Date(ms).toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour12: false }),
   dia: new Date(ms).toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid' }),
 });
 const norm = (h) => h.split(':').map((x) => x.padStart(2, '0')).concat(['00']).slice(0, 3).join(':');
-const instantMs = inst ? norm(inst) : null; // se compara como texto con la hora de Madrid del reto
+const instantMs = inst ? norm(inst) : null; // compared as text with the challenge's Madrid time
 
 const pool = new SimplePool();
 const evs = await pool.querySync(RELAYS, { kinds: [KIND], '#t': [eventTag(event)] });
@@ -46,14 +46,14 @@ for (const ev of uniq) {
     writeFileSync(join(d, 'transcript.json'), c.transcript);
     writeFileSync(join(d, 'end_sig.b64'), c.end_sig);
     writeFileSync(join(d, 'rt_post.json'), JSON.stringify(c.rt_post));
-    // 1) el móvil: chip auténtico, nuestra app, arranque verificado, huella obligatoria
+    // 1) the phone: authentic chip, our app, verified boot, mandatory fingerprint
     const a = verifyAttestation(c.chain_pem, { roots, at: new Date(t.instant_ms),
       policy: { packageName: 'org.sadaka.probe', requireBiometric: true, allowedBootKeysB64: BOOT_KEYS_B64 } });
     row.problems.push(...a.problems.map((p) => 'chip: ' + p));
-    // 2) el reto: persona, hora, gestos, ubicación
+    // 2) the challenge: person, time, gestures, location
     const r = await verifyChallenge(d, { online });
     row.problems.push(...r.problems);
-    // 3) a quién pagar
+    // 3) whom to pay
     if (!t.cobro) row.problems.push('sin dirección de cobro');
     row.hora = madrid(t.instant_ms).hora;
     if (instantMs !== null && (row.hora !== instantMs || madrid(t.instant_ms).dia !== madrid(Date.now()).dia)) row.problems.push(`reto hecho a las ${row.hora}, fuera del instante del evento`);
@@ -66,7 +66,7 @@ for (const ev of uniq) {
   row.ok = row.problems.length === 0;
   rows.push(row);
 }
-// Un móvil = un cobro: entre registros válidos del mismo móvil (o de la misma clave), vale solo el primero.
+// One phone = one payout: among valid records from the same phone (or the same key), only the first counts.
 rows.sort((x, y) => (x.instant || 0) - (y.instant || 0));
 const seenDev = new Set(), seenKey = new Set();
 for (const r of rows.filter((r) => r.ok)) {
@@ -82,7 +82,7 @@ if (instantMs === null) console.log('\n(Sin --instante: en un evento real solo v
 console.log(`\nVerificados a pagar: ${pay.length}`);
 pay.forEach((r) => console.log(`  ${r.cobro}`));
 
-// --- Pago v1: promesa directa, no custodia (pagos.mjs). Paga TU cartera por NWC; esta herramienta no toca fondos. ---
+// --- Payment v1: direct promise, non-custodial (pagos.mjs). YOUR wallet pays over NWC; this tool touches no funds. ---
 if (totalSats > 0 && pay.length > 0) {
   const { porCabeza, sobra } = repartir(totalSats, pay.length);
   console.log(`\nReparto total\u00f7N: ${totalSats} sats \u00f7 ${pay.length} = ${porCabeza} sats a cada uno` + (sobra ? ` (sobran ${sobra}, sin asignar en v1)` : ''));

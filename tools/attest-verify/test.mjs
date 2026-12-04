@@ -1,5 +1,5 @@
-// Prueba el verificador contra las cadenas reales de prueba del repo android/keyattestation.
-// uso: node test.mjs <ruta al repo keyattestation>
+// Tests the verifier against the real test chains from the android/keyattestation repo.
+// usage: node test.mjs <path to the keyattestation repo>
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { X509Certificate } from 'node:crypto';
@@ -19,7 +19,7 @@ for (const pem of pems) {
   const text = readFileSync(pem, 'utf8');
   const chain = splitPem(text);
   if (name.includes('/invalid/') || !existsSync(jsonPath)) {
-    // Casos mal formados a propósito: deben rechazarse (o al menos no dar OK).
+    // Deliberately malformed cases: they must be rejected (or at least not return OK).
     if (name.includes('/invalid/')) {
       const r = verifyAttestation(text, { roots, at: null });
       note(!r.ok, name, 'un certificado inválido ha pasado como bueno');
@@ -27,14 +27,14 @@ for (const pem of pems) {
     continue;
   }
   const expected = JSON.parse(readFileSync(jsonPath, 'utf8').replace(/^\s*\/\/.*$/gm, ''));
-  // 1) cadena: firmas hasta una raíz de Google (sin fechas: los de prueba pueden haber caducado)
+  // 1) chain: signatures up to a Google root (no dates: the test ones may have expired)
   const c = verifyChain(chain, { roots, at: null });
   if (c.problems.some((p) => p.includes('no soportado'))) { skipped++; console.log(`omitido ${name}: ${c.problems[0]}`); continue; }
-  // Cadenas de atestación por SOFTWARE (sin chip): su raíz no es la de hardware y deben rechazarse.
+  // SOFTWARE attestation chains (no chip): their root is not the hardware one and they must be rejected.
   const softwareRoot = chain.some((x) => x.subject.includes('Software Attestation'));
   if (softwareRoot) { note(!c.ok && c.problems.some((p) => p.includes('raíz')), name + ' [raíz de software rechazada]', 'aceptó una atestación sin chip'); continue; }
   note(c.ok, name + ' [cadena]', c.problems.join('; '));
-  // 2) contenido: lo que leemos coincide con lo que Google dice que contiene
+  // 2) content: what we read matches what Google says it contains
   const r = verifyAttestation(text, { roots, at: null });
   const kd = r.keyDescription;
   if (!kd) { note(false, name + ' [parseo]', r.problems.join('; ')); continue; }
@@ -59,7 +59,7 @@ for (const pem of pems) {
   note(bad.length === 0, name + ' [contenido]', bad.map(([k, a, b]) => `${k}: leído ${a} ≠ esperado ${b}`).join('; '));
 }
 
-// 3) manipulación: cambiar un byte de la hoja debe romper la firma
+// 3) tampering: changing one byte of the leaf must break the signature
 {
   const text = readFileSync(join(repo, 'testdata/caiman/sdk36/TEE_EC_RKP.pem'), 'utf8');
   const chain = splitPem(text);
@@ -69,7 +69,7 @@ for (const pem of pems) {
   try { ok = verifyChain([new X509Certificate(raw), ...chain.slice(1)], { roots, at: null }).ok; } catch { ok = false; }
   note(!ok, 'hoja manipulada', 'un certificado alterado ha pasado');
 }
-// 4) raíz ajena: sin las raíces de Google debe fallar
+// 4) foreign root: without Google's roots it must fail
 {
   const text = readFileSync(join(repo, 'testdata/caiman/sdk36/TEE_EC_RKP.pem'), 'utf8');
   const chain = splitPem(text);
@@ -77,7 +77,7 @@ for (const pem of pems) {
   const r = verifyChain(chain, { roots: [other[0].toString()], at: null });
   note(!r.ok && r.problems.some((p) => p.includes('raíz')), 'raíz ajena', 'aceptó una raíz que no es de Google');
 }
-// 5) política sobre un Pixel real bloqueado: debe pasar con su app y su reto, y fallar con otros
+// 5) policy on a real locked Pixel: it must pass with its app and its challenge, and fail with others
 {
   const base = join(repo, 'testdata/caiman/sdk36/TEE_EC_RKP');
   const text = readFileSync(base + '.pem', 'utf8');
@@ -91,7 +91,7 @@ for (const pem of pems) {
   const rev = { entries: { [splitPem(text)[1].serialNumber.toLowerCase().replace(/^0+(?=.)/, '')]: { status: 'REVOKED', reason: 'KEY_COMPROMISE' } } };
   note(!verifyAttestation(text, { roots, at: null, revoked: rev, policy: good }).ok, 'revocación de un intermedio', 'debería fallar');
 }
-// 6) móvil desbloqueado: la política debe rechazarlo aunque la cadena sea auténtica
+// 6) unlocked phone: the policy must reject it even though the chain is authentic
 {
   const text = readFileSync(join(repo, 'testdata/akita/sdk34/TEE_RSA_NONE_USERAUTH.pem'), 'utf8');
   const r = verifyAttestation(text, { roots, at: null });

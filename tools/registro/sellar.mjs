@@ -1,4 +1,4 @@
-// Sella un archivo en Bitcoin con OpenTimestamps. uso: node sellar.mjs <archivo>  → <archivo>.ots
+// Seals a file in Bitcoin with OpenTimestamps. usage: node sellar.mjs <file>  → <file>.ots
 import { readFileSync, writeFileSync } from 'node:fs';
 import OTS from 'opentimestamps';
 const f = process.argv[2];

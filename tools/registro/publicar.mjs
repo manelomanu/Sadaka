@@ -1,6 +1,6 @@
-// Publica un registro de reto en Nostr y lo ancla en Bitcoin con OpenTimestamps.
-// uso: node publicar.mjs --dir=<carpeta del reto> [--event=prueba]
-// La clave de Nostr es desechable: la autenticidad del registro la da el chip del móvil, no Nostr.
+// Publishes a challenge record to Nostr and anchors it in Bitcoin with OpenTimestamps.
+// usage: node publicar.mjs --dir=<challenge folder> [--event=prueba]
+// The Nostr key is throwaway: the record's authenticity comes from the phone's chip, not from Nostr.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -15,7 +15,7 @@ const read = (f) => readFileSync(join(dir, f), 'utf8');
 const claim = {
   v: 1,
   chain_pem: read('chain.pem'),
-  transcript: read('transcript.json'), // texto exacto: es lo que firmó la huella
+  transcript: read('transcript.json'), // exact text: it is what the fingerprint signed
   end_sig: read('end_sig.b64').trim(),
   rt_post: JSON.parse(read('rt_post.json')),
 };
@@ -35,7 +35,7 @@ const res = await Promise.allSettled(pool.publish(RELAYS, ev));
 res.forEach((r, i) => console.log(`  ${RELAYS[i]}: ${r.status === 'fulfilled' ? 'publicado' : 'fallo (' + (r.reason?.message || r.reason) + ')'}`));
 pool.close(RELAYS);
 
-// Anclaje: el id del evento Nostr compromete todo su contenido.
+// Anchoring: the Nostr event id commits to all its content.
 const detached = OTS.DetachedTimestampFile.fromHash(new OTS.Ops.OpSHA256(), Buffer.from(ev.id, 'hex'));
 try {
   await OTS.stamp(detached);

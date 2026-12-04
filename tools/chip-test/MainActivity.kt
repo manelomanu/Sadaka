@@ -21,8 +21,8 @@ import java.security.KeyStore
 import java.security.SecureRandom
 import java.security.spec.ECGenParameterSpec
 
-// Sadaka · prueba del chip. Solo comprueba si el móvil tiene el chip de seguridad con atestación.
-// No envía nada por su cuenta: el voluntario decide si comparte el resultado (modelo + certificado del chip).
+// Sadaka · chip test. It only checks whether the phone has the security chip with attestation.
+// It sends nothing on its own: the volunteer decides whether to share the result (model + chip certificate).
 class MainActivity : Activity() {
     private lateinit var out: TextView
     private var resultJson: String? = null

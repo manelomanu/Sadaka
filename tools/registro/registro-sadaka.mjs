@@ -1,14 +1,14 @@
-// Registro de auditoría encadenado de Sadaka, sobre @timestamp-bot/core.
+// Sadaka's chained audit log, on top of @timestamp-bot/core.
 //
-// Sadaka NO reimplementa Merkle ni encadenado: usa el registro encadenado de
-// Timestamp Bot (RFC 6962/9162, separación de dominios por prefijo, export .ots).
-// Lo único que añade Sadaka, en SU capa, es el blockhash reciente como hoja
-// pública ("ancla-blockhash") en cada ronda: da la cota inferior "no antes del
-// bloque Y" sin tocar el formato estándar de TSB (decisión #42 de TIMESTAMP.md).
+// Sadaka does NOT reimplement Merkle or chaining: it uses Timestamp Bot's chained
+// log (RFC 6962/9162, domain separation by prefix, .ots export).
+// The only thing Sadaka adds, in ITS layer, is the recent blockhash as a public
+// leaf ("ancla-blockhash") in each round: it gives the lower bound "not before
+// block Y" without touching TSB's standard format (see TIMESTAMP.md §2).
 //
-// Todo el resto de Sadaka importa las primitivas DESDE AQUÍ, no desde el paquete
-// de TSB directamente: si mañana cambia el nombre o la forma del paquete, se
-// toca un solo sitio.
+// The rest of Sadaka imports the primitives FROM HERE, not from the TSB package
+// directly: if the package's name or shape changes tomorrow, a single place
+// is touched.
 import {
   cerrarRonda,
   anadirRonda,
@@ -27,7 +27,7 @@ const HEX32 = /^[0-9a-f]{64}$/;
 
 export const TIPO_ANCLA_BLOCKHASH = 'ancla-blockhash';
 
-/** Normaliza y valida un blockhash de Bitcoin (32 bytes = 64 hex). */
+/** Normalizes and validates a Bitcoin blockhash (32 bytes = 64 hex). */
 export function normalizarBlockhash(blockhash) {
   const bh = String(blockhash).trim().toLowerCase();
   if (!HEX32.test(bh)) {
@@ -37,17 +37,17 @@ export function normalizarBlockhash(blockhash) {
 }
 
 /**
- * Devuelve los ítems de la ronda con el blockhash reciente añadido como hoja
- * pública. La hoja va sin sal (el blockhash ya es público).
+ * Returns the round's items with the recent blockhash added as a public
+ * leaf. The leaf goes unsalted (the blockhash is already public).
  */
 export function itemsConAncla(items, blockhash) {
   return [...items, { tipo: TIPO_ANCLA_BLOCKHASH, hash: normalizarBlockhash(blockhash) }];
 }
 
 /**
- * Cierra una ronda de auditoría de Sadaka: inyecta la hoja ancla-blockhash y
- * delega el Merkle y la raíz en el core de Timestamp Bot. Devuelve la
- * RondaCerrada de core: { hojas, nHojas, raizRonda }.
+ * Closes a Sadaka audit round: it injects the ancla-blockhash leaf and
+ * delegates the Merkle and the root to Timestamp Bot's core. Returns core's
+ * RondaCerrada: { hojas, nHojas, raizRonda }.
  */
 export function cerrarRondaSadaka(items, blockhash) {
   if (!Array.isArray(items) || items.length === 0) {
@@ -56,7 +56,7 @@ export function cerrarRondaSadaka(items, blockhash) {
   return cerrarRonda(itemsConAncla(items, blockhash));
 }
 
-// Re-export de las primitivas de TSB que usa el resto de Sadaka.
+// Re-export of the TSB primitives the rest of Sadaka uses.
 export {
   anadirRonda,
   pruebaInclusion,

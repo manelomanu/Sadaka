@@ -1,8 +1,8 @@
-// Ajustes compartidos del registro público (prototipo).
+// Shared settings of the public record (prototype).
 export const RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://offchain.pub'];
-export const KIND = 30078; // NIP-78: datos de aplicación
+export const KIND = 30078; // NIP-78: application data
 export const eventTag = (ev) => `sadaka-event-${ev}`;
-// Claves de arranque admitidas además del arranque de fábrica: GrapheneOS (grapheneos.org/install/cli).
+// Boot keys accepted in addition to factory boot: GrapheneOS (grapheneos.org/install/cli).
 export const GRAPHENEOS_BOOT_KEYS_HEX = [
   'd8f879d10419eddc9fcda6280718be763f6bf12299e1f72df3ea8ad8a8eb7f80', // Pixel 10a
   '55a2d44103e56d5ec65496399c417987ba77730e6488fc60ba058d09fc3caee3', // Pixel 10 Pro Fold

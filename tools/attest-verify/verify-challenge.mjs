@@ -1,19 +1,19 @@
-// Verificador del reto sincronizado (v1). Sin dependencias: solo node:crypto.
-// Comprueba, sin fiarse del móvil:
-//  - que la clave que firmó el reto es la clave atestada por el chip (chain.pem)
-//  - firma de inicio (huella) y firma final (huella) sobre el registro
-//  - que los gestos son los que tocaban según bloque + clave
-//  - plazos: retraso sobre el instante y duración máxima
-//  - que los datos crudos del sensor son los firmados y muestran cada gesto mantenido
-//  - (con --online) que el bloque existe y su altura coincide
-// uso: node verify-challenge.mjs --dir=<carpeta con chain.pem, transcript.json, end_sig.b64, samples.csv> [--online]
+// Verifier of the synchronized challenge (v1). No dependencies: only node:crypto.
+// It checks, without trusting the phone:
+//  - that the key that signed the challenge is the key attested by the chip (chain.pem)
+//  - start signature (fingerprint) and end signature (fingerprint) over the record
+//  - that the gestures are the ones due according to block + key
+//  - deadlines: delay over the instant and maximum duration
+//  - that the raw sensor data is what was signed and shows each gesture held
+//  - (with --online) that the block exists and its height matches
+// usage: node verify-challenge.mjs --dir=<folder with chain.pem, transcript.json, end_sig.b64, samples.csv> [--online]
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, createPublicKey, verify as cverify } from 'node:crypto';
 import { splitPem } from './verify.mjs';
 
-// ---------- Roughtime (RFC 10049 y borradores) ----------
-// Claves públicas de los servidores admitidos: NO se toman del móvil.
+// ---------- Roughtime (RFC 10049 and drafts) ----------
+// Public keys of the accepted servers: they are NOT taken from the phone.
 export const RT_SERVERS = {
   'cloudflare': '0GD7c3yP8xEc4Zl2zeuN2SlLvDVVocjsPSL8/Rl/7zg=',
   'int08h': 'AW5uAoTSTDfG5NfY1bTh08GUnOqlRb+HVhbJ3ODJvsE=',
@@ -37,7 +37,7 @@ export function parseMsg(m) {
 }
 const body = (pkt) => pkt.subarray(0, 8).toString('latin1') === 'ROUGHTIM' ? pkt.subarray(12, 12 + pkt.readUInt32LE(8)) : pkt;
 
-// Verifica una respuesta: firmas (delegación + respuesta), árbol de Merkle con nuestra petición, MIDP en [MINT,MAXT].
+// Verifies a response: signatures (delegation + response), Merkle tree with our request, MIDP in [MINT,MAXT].
 export function verifyRtEntry(e) {
   const problems = [];
   const pubB64 = RT_SERVERS[e.server];
@@ -54,7 +54,7 @@ export function verifyRtEntry(e) {
     .some((c) => cverify(null, Buffer.concat([c, top.SREP]), ed(dele.PUBK), top.SIG));
   if (!srepOk) problems.push('firma de la respuesta inválida');
   if (top.NONC && !top.NONC.equals(reqMsg.NONC)) problems.push('la respuesta no corresponde a nuestro nonce');
-  // Merkle: la hoja puede ser la petición entera (RFC), el mensaje o el nonce (borradores antiguos)
+  // Merkle: the leaf may be the whole request (RFC), the message or the nonce (old drafts)
   const H = srep.ROOT.length === 64 ? H64 : H32, hl = srep.ROOT.length;
   const leaves = [req, body(req), reqMsg.NONC];
   const merkleOk = leaves.some((leaf) => {
@@ -78,7 +78,7 @@ export function verifyRtEntry(e) {
   return { ok: problems.length === 0, problems, mid, radi, ver };
 }
 
-// Verifica una cadena de consultas: nonces encadenados (y atados a `bind` si se da), firmas y orden temporal.
+// Verifies a chain of queries: chained nonces (and bound to `bind` if given), signatures and time order.
 export function verifyRtChain(arr, bind) {
   const problems = [], times = [], discarded = [];
   let prev = null;
@@ -88,9 +88,9 @@ export function verifyRtChain(arr, bind) {
     const nonce = parseMsg(body(Buffer.from(e.request, 'base64'))).NONC;
     if (!nonce.equals(expected)) problems.push(`${e.server}: nonce no encadenado`);
     if (!e.response) continue;
-    prev = Buffer.from(e.response, 'base64'); // el móvil encadena con cualquier respuesta recibida
+    prev = Buffer.from(e.response, 'base64'); // the phone chains with any response received
     const r = verifyRtEntry(e);
-    // Una respuesta inválida se descarta como si el servidor no hubiera contestado (se exige un mínimo de válidas aparte).
+    // An invalid response is discarded as if the server had not answered (a minimum of valid ones is required separately).
     if (!r.ok) { discarded.push(`${e.server} (${r.problems.join(', ')})`); continue; }
     times.push({ server: e.server, ...r });
   }
@@ -106,7 +106,7 @@ const sha256 = (b) => createHash('sha256').update(b).digest();
 
 export function deriveGestures(blockHash, pubDer, v = 1) {
   const seed = sha256(Buffer.concat([Buffer.from(blockHash, 'utf8'), pubDer]));
-  if (v >= 3) { // v3: sin PLANO, y una diagonal de círculos por gesto
+  if (v >= 3) { // v3: no PLANO, and one diagonal of circles per gesture
     let prev = seed[0] % 3;
     const g = [NAMES[prev]];
     for (let k = 1; k < 5; k++) { prev = (prev + 1 + (seed[k] % 2)) % 3; g.push(NAMES[prev]); }
@@ -132,13 +132,13 @@ export async function verifyChallenge(dir, { online = false } = {}) {
   const csv = existsSync(csvPath) ? readFileSync(csvPath, 'utf8') : null;
   const chain = splitPem(readFileSync(join(dir, 'chain.pem'), 'utf8'));
 
-  // 1) la clave del registro es la del chip
+  // 1) the record's key is the chip's
   const pubDer = Buffer.from(t.pubkey, 'base64');
   const leafDer = chain[0].publicKey.export({ type: 'spki', format: 'der' });
   if (!pubDer.equals(leafDer)) problems.push('la clave del registro no es la clave atestada');
   const pub = createPublicKey({ key: pubDer, format: 'der', type: 'spki' });
 
-  // 2) firmas (cada una exige huella en el chip)
+  // 2) signatures (each requires a fingerprint on the chip)
   let startText = `start|${t.block_hash}|${t.instant_ms}`;
   if (t.v >= 2) {
     const resps = (t.rt_pre || []).filter((e) => e.response).map((e) => Buffer.from(e.response, 'base64'));
@@ -150,18 +150,18 @@ export async function verifyChallenge(dir, { online = false } = {}) {
   if (!cverify('sha256', startMsg, pub, Buffer.from(t.start_sig, 'base64'))) problems.push('firma de inicio inválida');
   if (!cverify('sha256', Buffer.from(txt, 'utf8'), pub, endSig)) problems.push('firma final inválida (registro alterado)');
 
-  // 3) gestos
+  // 3) gestures
   const expected = deriveGestures(t.block_hash, pubDer, t.v);
   if (JSON.stringify(expected) !== JSON.stringify(t.gestures)) problems.push(`gestos no corresponden: tocaban ${expected.join(',')}`);
   const done = t.events.map((e) => e.gesture);
   if (JSON.stringify(done) !== JSON.stringify(expected)) problems.push('los gestos hechos no son los que tocaban');
 
-  // 4) plazos
+  // 4) deadlines
   if (t.late_ms < 0 || t.late_ms > LIMITS.lateMs) problems.push(`retraso fuera de plazo: ${t.late_ms} ms`);
-  const maxDur = t.v >= 3 ? t.slot_base_ms + 5 * t.slot_ms : LIMITS.durationMs; // a compás: lo marcan las ventanas
+  const maxDur = t.v >= 3 ? t.slot_base_ms + 5 * t.slot_ms : LIMITS.durationMs; // in time: the windows set it
   if (t.duration_ms > maxDur) problems.push(`duración excesiva: ${t.duration_ms} ms`);
   if (t.v >= 3) {
-    // gestos a compás: cada uno dentro de su ventana, y con dos dedos en los círculos de su diagonal
+    // gestures in time: each within its window, and with two fingers on the circles of its diagonal
     if (t.slot_base_ms !== 12000 || t.slot_ms !== 6000) problems.push('ventanas de gesto no estándar');
     if (JSON.stringify(t.diags) !== JSON.stringify(expected.diags)) problems.push('las diagonales no son las que tocaban');
     if (t.events.length !== 5) problems.push(`gestos completados: ${t.events.length} de 5`);
@@ -176,7 +176,7 @@ export async function verifyChallenge(dir, { online = false } = {}) {
   }
   if (t.instant_ms % 15_000 !== 0) problems.push('el instante no es un cuarto de minuto en punto');
 
-  // 5) datos crudos del sensor (opcionales: el registro público solo lleva su hash)
+  // 5) raw sensor data (optional: the public record only carries its hash)
   if (csv === null) notes.push('datos crudos del sensor no incluidos (solo su hash firmado)');
   else {
   if (createHash('sha256').update(csv, 'utf8').digest('hex') !== t.samples_sha256) problems.push('samples.csv no es el firmado');
@@ -191,7 +191,7 @@ export async function verifyChallenge(dir, { online = false } = {}) {
     if (okFrac < 0.9) problems.push(`el sensor no muestra ${e.gesture} mantenido en t=${e.t_ms} ms (${(okFrac * 100).toFixed(0)}%)`);
     prevT = e.t_ms;
   }
-  // señal de vida: un móvil quieto sobre una mesa o un emulador apenas tiembla
+  // sign of life: a phone lying still on a table or an emulator barely trembles
   const mags = rows.map(([, x, y, z]) => Math.hypot(x, y, z));
   const mean = mags.reduce((a, b) => a + b, 0) / (mags.length || 1);
   const sd = Math.sqrt(mags.reduce((a, b) => a + (b - mean) ** 2, 0) / (mags.length || 1));
@@ -200,7 +200,7 @@ export async function verifyChallenge(dir, { online = false } = {}) {
 
   }
 
-  // 5b) hora independiente (Roughtime): empezó después de la cadena "antes" y terminó antes de la cadena "después"
+  // 5b) independent time (Roughtime): it started after the "before" chain and ended before the "after" chain
   if (t.v >= 2) {
     const pre = verifyRtChain(t.rt_pre || [], null);
     const postPath = join(dir, 'rt_post.json');
@@ -212,20 +212,20 @@ export async function verifyChallenge(dir, { online = false } = {}) {
     if (pre.times.length < 2) problems.push(`antes: solo ${pre.times.length} servidores válidos`);
     if (post.times.length < 2) problems.push(`después: solo ${post.times.length} servidores válidos`);
     if (pre.times.length && post.times.length) {
-      const lo = Math.max(...pre.times.map((x) => x.mid - x.radi));   // empezó después de esto
-      const hi = Math.min(...post.times.map((x) => x.mid + x.radi));  // terminó antes de esto
+      const lo = Math.max(...pre.times.map((x) => x.mid - x.radi));   // it started after this
+      const hi = Math.min(...post.times.map((x) => x.mid + x.radi));  // it ended before this
       const inst = t.instant_ms / 1000;
       notes.push(`ventana probada por terceros: de ${(lo - inst).toFixed(0)} s a +${(hi - inst).toFixed(0)} s del instante (${(hi - lo).toFixed(0)} s)`);
       notes.push(`servidores: ${pre.times.map((x) => x.server).join(', ')} | ${post.times.map((x) => x.server).join(', ')}; versión ${pre.times[0].ver?.toString(16)}`);
       if (lo < inst - 15) problems.push('la hora de inicio probada es demasiado anterior al instante');
-      // fin = ventanas de gestos + ubicación final (≤8 s) + huella final + sellado; 90 s de holgura para la huella
+      // end = gesture windows + final location (≤8 s) + final fingerprint + sealing; 90 s of slack for the fingerprint
       const endMax = t.v >= 3 ? (t.slot_base_ms + 5 * t.slot_ms) / 1000 + 90 : (LIMITS.lateMs + LIMITS.durationMs) / 1000 + 30;
       if (hi > inst + endMax) problems.push('la hora de fin probada es demasiado posterior');
       if (hi < lo) problems.push('las horas de antes y después se contradicen');
     }
   } else notes.push('registro v1: sin hora independiente');
 
-  // 5c) ubicación (v4): veredicto calculado en el móvil atestado, al inicio y al final, firmado en el registro
+  // 5c) location (v4): verdict computed on the attested phone, at the start and at the end, signed in the record
   if (t.v >= 4) {
     const z = t.zona || {};
     if (typeof z.lat !== 'number' || typeof z.lon !== 'number' || !z.radio_m) problems.push('zona del evento ausente');
@@ -242,7 +242,7 @@ export async function verifyChallenge(dir, { online = false } = {}) {
     if (t.loc_inicio && t.loc_final && t.loc_inicio.hora_ms > t.loc_final.hora_ms) problems.push('ubicaciones en orden imposible');
   }
 
-  // 6) bloque
+  // 6) block
   if (!/^0{8,}[0-9a-f]{56}$/.test(t.block_hash) || t.block_hash.length !== 64) problems.push('hash de bloque con formato raro');
   if (online) {
     try {

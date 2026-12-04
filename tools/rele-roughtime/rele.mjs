@@ -1,36 +1,36 @@
-// Relé Roughtime TCP→UDP para Sadaka.
+// Roughtime TCP→UDP relay for Sadaka.
 //
-// POR QUÉ: Tor transporta TCP, no UDP. Casi todos los servidores Roughtime
-// hablan solo UDP (sondeo 29-11-2026: de 4, solo txryan acepta TCP). Este
-// relé expone un servidor UDP como punto TCP, para que la app lo alcance por
-// Tor (idealmente como servicio onion).
+// WHY: Tor carries TCP, not UDP. Almost all Roughtime servers
+// speak UDP only (survey 2026-11-29: of 4, only txryan accepts TCP). This
+// relay exposes a UDP server as a TCP endpoint, so the app can reach it over
+// Tor (ideally as an onion service).
 //
-// NO CONFIABLE POR DISEÑO: el relé no tiene la clave de ningún servidor. La
-// respuesta Roughtime va firmada por el servidor y atada al nonce del cliente
-// (fresco, del hash del bloque), así que el relé NO puede falsear la hora ni
-// alterar ni reusar respuestas. Lo peor que puede hacer es tirar/retrasar
-// (DoS) → se mitiga con varios relés y exigiendo k firmas de k claves de
-// servidor distintas. El relé NO interpreta el contenido: solo mueve bytes.
+// UNTRUSTED BY DESIGN: the relay holds no server's key. The
+// Roughtime response is signed by the server and bound to the client's nonce
+// (fresh, from the block hash), so the relay can NOT forge the time, nor
+// alter or replay responses. The worst it can do is drop/delay
+// (DoS) → mitigated with several relays and by requiring k signatures from k distinct
+// server keys. The relay does NOT interpret the content: it only moves bytes.
 //
-// ENMARCADO TCP (como un servidor Roughtime TCP del IETF, draft-17):
-//   [ "ROUGHTIM" (8 bytes) ][ longitud uint32 little-endian ][ paquete ]
-// El "paquete" es exactamente el datagrama UDP que la app enviaría al servidor
-// Roughtime. El relé saca el paquete del marco TCP, lo manda tal cual por UDP
-// al upstream, y devuelve la respuesta UDP enmarcada igual. La app controla
-// los bytes del paquete; el relé es agnóstico a la versión de Roughtime.
+// TCP FRAMING (like an IETF Roughtime TCP server, draft-17):
+//   [ "ROUGHTIM" (8 bytes) ][ length uint32 little-endian ][ packet ]
+// The "packet" is exactly the UDP datagram the app would send to the Roughtime
+// server. The relay takes the packet out of the TCP frame, sends it as is over UDP
+// to the upstream, and returns the UDP response framed the same way. The app controls
+// the packet's bytes; the relay is agnostic to the Roughtime version.
 //
-// Sin dependencias. Node >= 16.
+// No dependencies. Node >= 16.
 
 import net from "node:net";
 import dgram from "node:dgram";
 import { pathToFileURL } from "node:url";
 
 export const MAGIC = Buffer.from("ROUGHTIM", "ascii");
-const CAB = MAGIC.length + 4;        // cabecera TCP: magic (8) + uint32 (4)
-const MAX_PAYLOAD = 4096;            // los paquetes Roughtime son pequeños
+const CAB = MAGIC.length + 4;        // TCP header: magic (8) + uint32 (4)
+const MAX_PAYLOAD = 4096;            // Roughtime packets are small
 const TIMEOUT_UDP_MS = 5000;
 
-// Envuelve un payload en un marco TCP.
+// Wraps a payload in a TCP frame.
 export function enmarcar(payload) {
   const cab = Buffer.alloc(CAB);
   MAGIC.copy(cab, 0);
@@ -38,13 +38,13 @@ export function enmarcar(payload) {
   return Buffer.concat([cab, payload]);
 }
 
-// Separa "host:puerto" (por el último ':', por si acaso).
+// Splits "host:port" (at the last ':', just in case).
 function partirUpstream(upstream) {
   const i = upstream.lastIndexOf(":");
   return { host: upstream.slice(0, i), port: Number(upstream.slice(i + 1)) };
 }
 
-// Manda un payload por UDP y resuelve con la respuesta (o rechaza por timeout).
+// Sends a payload over UDP and resolves with the response (or rejects on timeout).
 function reenviarUdp(payload, upstream, timeoutMs) {
   return new Promise((resolve, reject) => {
     const { host, port } = partirUpstream(upstream);
@@ -64,7 +64,7 @@ function reenviarUdp(payload, upstream, timeoutMs) {
   });
 }
 
-// Procesa una conexión TCP: lee marcos, reenvía cada uno por UDP, responde.
+// Handles a TCP connection: reads frames, forwards each over UDP, replies.
 function manejarConexion(socket, upstream, timeoutMs, log) {
   let buf = Buffer.alloc(0);
   let cerrado = false;
@@ -75,7 +75,7 @@ function manejarConexion(socket, upstream, timeoutMs, log) {
   socket.on("close", () => { cerrado = true; });
 
   async function procesar() {
-    if (procesando) return;           // serializa: un solo bucle a la vez
+    if (procesando) return;           // serializes: only one loop at a time
     procesando = true;
     try {
       while (!cerrado && buf.length >= CAB) {
@@ -90,16 +90,16 @@ function manejarConexion(socket, upstream, timeoutMs, log) {
           socket.destroy();
           return;
         }
-        if (buf.length < CAB + len) return;   // falta cuerpo: espero más datos
-        // Extraigo el marco ANTES del await (nuevos datos solo se añaden al final).
+        if (buf.length < CAB + len) return;   // body missing: wait for more data
+        // Extract the frame BEFORE the await (new data is only appended at the end).
         const payload = Buffer.from(buf.subarray(CAB, CAB + len));
         buf = Buffer.from(buf.subarray(CAB + len));
         try {
           const resp = await reenviarUdp(payload, upstream, timeoutMs);
           if (!cerrado) socket.write(enmarcar(resp));
         } catch (e) {
-          // Sin respuesta del upstream: no respondemos este marco. La app lo
-          // tratará como un servidor caído (otro relé/servidor cubrirá el k-de-n).
+          // No response from the upstream: we do not answer this frame. The app will
+          // treat it as a server that is down (another relay/server will cover the k-of-n).
           log(`sin respuesta de ${upstream}: ${e.message}`);
         }
       }
@@ -109,8 +109,8 @@ function manejarConexion(socket, upstream, timeoutMs, log) {
   }
 }
 
-// Monta un servidor TCP en `puerto` que reenvía a `upstream` (host:udpport).
-// Devuelve el net.Server (hay que esperar su evento 'listening').
+// Sets up a TCP server on `puerto` that forwards to `upstream` (host:udpport).
+// Returns the net.Server (you must wait for its 'listening' event).
 export function montarServidor(puerto, upstream, { bind = "127.0.0.1", timeoutMs = TIMEOUT_UDP_MS, log = () => {} } = {}) {
   const servidor = net.createServer((socket) => {
     socket.setNoDelay(true);

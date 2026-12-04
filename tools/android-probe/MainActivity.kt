@@ -56,11 +56,11 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.util.Locale
 
-// Sadaka, prototipo:
-//  1) clave en el chip + atestación
-//  2) firma con huella
-//  3) reto sincronizado v2: instante y gestos derivados de un bloque de Bitcoin, huella al inicio y al final,
-//     hora sellada por servidores Roughtime (RFC 10049) antes del inicio y después del final.
+// Sadaka, prototype:
+//  1) key in the chip + attestation
+//  2) signature with fingerprint
+//  3) synchronized challenge v2: instant and gestures derived from a Bitcoin block, fingerprint at the start and at the end,
+//     time sealed by Roughtime servers (RFC 10049) before the start and after the end.
 class MainActivity : Activity(), SensorEventListener {
     private val alias = "sadaka_probe_key"
     private val tag = "SadakaProbe"
@@ -69,7 +69,7 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var sensors: SensorManager
     private val h = Handler(Looper.getMainLooper())
 
-    // ---------- servidores de hora (Roughtime) ----------
+    // ---------- time servers (Roughtime) ----------
     private class Rt(val name: String, val host: String, val port: Int, pubB64: String) {
         val pub: ByteArray = Base64.decode(pubB64, Base64.DEFAULT)
     }
@@ -82,10 +82,10 @@ class MainActivity : Activity(), SensorEventListener {
     private var offsetMs = 0L
     private fun now() = System.currentTimeMillis() + offsetMs
 
-    // estado del reto
+    // challenge state
     private val names = listOf("IZQUIERDA", "DERECHA", "DE PIE")
-    private val slotBase = 12_000L   // el primer gesto empieza 12 s después del instante
-    private val slotMs = 6_000L      // cada gesto tiene su ventana de 6 s, igual en todos los móviles
+    private val slotBase = 12_000L   // the first gesture starts 12 s after the instant
+    private val slotMs = 6_000L      // each gesture has its 6 s window, the same on every phone
     private var diags: List<Int> = emptyList()
     private var shownSlot = -1
     private var lastMsg = ""
@@ -155,7 +155,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onPause() { super.onPause(); sensors.unregisterListener(this) }
 
-    // ---------- utilidades ----------
+    // ---------- utilities ----------
     private fun log(s: String) { Log.i(tag, s); out.append(s + "\n") }
     private fun safe(f: () -> Unit) { try { f() } catch (e: Throwable) { log("ERROR: $e"); Log.e(tag, "fallo", e) } }
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
@@ -175,12 +175,12 @@ class MainActivity : Activity(), SensorEventListener {
 
     // ---------- Roughtime ----------
     private fun rtRequest(nonce: ByteArray, srvPub: ByteArray): ByteArray {
-        val vers = listOf(1L) + (0x8000000bL..0x80000013L) // RFC 10049 y borradores 11-19
+        val vers = listOf(1L) + (0x8000000bL..0x80000013L) // RFC 10049 and drafts 11-19
         val ver = ByteBuffer.allocate(4 * vers.size).order(ByteOrder.LITTLE_ENDIAN)
             .apply { vers.forEach { putInt(it.toInt()) } }.array()
         val srv = h32(byteArrayOf(0xff.toByte()), srvPub)
         val type = ByteArray(4)
-        val tags = listOf("VER", "SRV", "NONC", "TYPE", "ZZZZ") // orden ascendente
+        val tags = listOf("VER", "SRV", "NONC", "TYPE", "ZZZZ") // ascending order
         val head = 4 + 4 * 4 + 4 * 5
         val fixed = ver.size + srv.size + nonce.size + type.size
         val pad = ByteArray(1024 - 12 - head - fixed)
@@ -227,13 +227,13 @@ class MainActivity : Activity(), SensorEventListener {
         return res
     }
 
-    // Hora (segundos) y radio (segundos) de una respuesta. Sin verificar firmas: eso lo hace el verificador.
+    // Time (seconds) and radius (seconds) of a response. Without verifying signatures: the verifier does that.
     private fun rtTime(resp: ByteArray): Pair<Long, Long> {
         val msg = if (String(resp.copyOf(8)) == "ROUGHTIM") resp.copyOfRange(12, resp.size) else resp
         val srep = parseMsg(parseMsg(msg)["SREP"]!!)
         var mid = ByteBuffer.wrap(srep["MIDP"]!!).order(ByteOrder.LITTLE_ENDIAN).getLong(0)
         var radi = ByteBuffer.wrap(srep["RADI"]!!).order(ByteOrder.LITTLE_ENDIAN).getInt(0).toLong() and 0xffffffffL
-        if (mid > 10_000_000_000L) { mid /= 1_000_000; radi = (radi + 999_999) / 1_000_000 } // borradores en microsegundos
+        if (mid > 10_000_000_000L) { mid /= 1_000_000; radi = (radi + 999_999) / 1_000_000 } // drafts in microseconds
         return mid to radi
     }
 
@@ -249,8 +249,8 @@ class MainActivity : Activity(), SensorEventListener {
         throw IllegalStateException("ningún servidor de hora responde")
     }
 
-    // Cadena de consultas: cada nonce sale de la respuesta anterior (RFC 10049). Si bind != null, el
-    // primer nonce queda atado a esos datos: prueba que existían antes de la hora del servidor.
+    // Chain of queries: each nonce comes from the previous response (RFC 10049). If bind != null, the
+    // first nonce is bound to that data: it proves the data existed before the server's time.
     private fun rtChain(bind: ByteArray?): JSONArray {
         val arr = JSONArray()
         var prev: ByteArray? = null
@@ -274,9 +274,9 @@ class MainActivity : Activity(), SensorEventListener {
         arr.getJSONObject(it).optString("response", "").takeIf { s -> s.isNotEmpty() }?.let { s -> unb64(s) }
     }
 
-    // ---------- ubicación: veredicto calculado en el móvil ----------
+    // ---------- location: verdict computed on the phone ----------
     private val prefs by lazy { getSharedPreferences("sadaka", Context.MODE_PRIVATE) }
-    private val zoneRadiusM = 8_000.0 // prueba: centro redondeado a ~5 km, radio 8 km
+    private val zoneRadiusM = 8_000.0 // test: center rounded to ~5 km, radius 8 km
 
     private fun locPermOk(): Boolean {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) return true
@@ -303,7 +303,7 @@ class MainActivity : Activity(), SensorEventListener {
         big.text = "Buscando GPS…"
         fix(LocationManager.GPS_PROVIDER) { g ->
             if (g == null) { big.text = ""; log("Sin señal GPS. Prueba junto a una ventana."); return@fix }
-            // El centro se redondea a una cuadrícula de 0,05° (~5 km): el registro público no revela tu casa.
+            // The center is rounded to a 0.05° grid (~5 km): the public record does not reveal your home.
             val rlat = Math.round(g.latitude / 0.05) * 0.05
             val rlon = Math.round(g.longitude / 0.05) * 0.05
             prefs.edit().putString("zlat", "%.2f".format(Locale.US, rlat)).putString("zlon", "%.2f".format(Locale.US, rlon))
@@ -326,7 +326,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    // Calcula el veredicto en el móvil. Devuelve (veredicto público, datos crudos privados con su sal).
+    // Computes the verdict on the phone. Returns (public verdict, private raw data with its salt).
     private fun computeLoc(zlat: Double, zlon: Double, g: Location?, n: Location?, show: Boolean): Pair<JSONObject, JSONObject> {
         val zc = prefs.getString("zcountry", "") ?: ""
         val c = country()
@@ -349,7 +349,7 @@ class MainActivity : Activity(), SensorEventListener {
                 Location.distanceBetween(g.latitude, g.longitude, n.latitude, n.longitude, d)
                 val tol = maxOf(1_000f, 3 * (g.accuracy + n.accuracy))
                 put("red_coincide", if (d[0] <= tol) "SI" else "NO")
-                // Dos fuentes reales nunca coinciden al milímetro con la misma precisión: señal de suplantación.
+                // Two real sources never coincide to the millimeter with the same accuracy: a spoofing signal.
                 put("red_independiente", if (d[0] < 1f && g.accuracy == n.accuracy) "NO" else "SI")
                 if (show) log("GPS frente a red: ${d[0].toInt()} m (tolerancia ${tol.toInt()} m, precisión red ±${n.accuracy.toInt()} m)")
             }
@@ -388,7 +388,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    // Durante el reto el GPS y la red se mantienen encendidos: así hay señal cuando hace falta.
+    // During the challenge GPS and network stay on: that way there is signal when it is needed.
     private var lastGps: Location? = null
     private var lastNet: Location? = null
     private val locListener = object : android.location.LocationListener {
@@ -414,7 +414,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun fresh(l: Location?) =
         l != null && SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos < 30_000_000_000L
 
-    // Veredicto con lo último que haya (GPS y red recientes). Espera como mucho 8 s; nunca se queda colgado.
+    // Verdict with the latest available (recent GPS and network). It waits at most 8 s; it never hangs.
     private fun locSnapshot(cb: (Pair<JSONObject, JSONObject>) -> Unit) {
         val zlat = prefs.getString("zlat", null)!!.toDouble()
         val zlon = prefs.getString("zlon", null)!!.toDouble()
@@ -427,14 +427,14 @@ class MainActivity : Activity(), SensorEventListener {
         tick()
     }
 
-    // ---------- 1. clave + atestación ----------
+    // ---------- 1. key + attestation ----------
     private fun spec(challenge: ByteArray, strongBox: Boolean): KeyGenParameterSpec {
         val b = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setDigests(KeyProperties.DIGEST_SHA256)
             .setAttestationChallenge(challenge)
             .setUserAuthenticationRequired(true)
-            .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG) // huella en CADA uso
+            .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG) // fingerprint on EVERY use
             .setInvalidatedByBiometricEnrollment(true)
         if (strongBox) b.setIsStrongBoxBacked(true)
         return b.build()
@@ -460,7 +460,7 @@ class MainActivity : Activity(), SensorEventListener {
         log("Guardado en: ${dir().absolutePath}")
     }
 
-    // ---------- 2. firma con huella ----------
+    // ---------- 2. signature with fingerprint ----------
     private fun withFingerprint(title: String, msg: ByteArray, onOk: (ByteArray) -> Unit) {
         val key = keystore().getKey(alias, null) as? PrivateKey
             ?: throw IllegalStateException("no hay clave: pulsa primero el botón 1")
@@ -493,11 +493,11 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    // ---------- 3. reto sincronizado ----------
+    // ---------- 3. synchronized challenge ----------
     private var busy = false
 
     private fun startChallenge() {
-        if (busy) return // evita dos retos a la vez si se pulsa dos veces
+        if (busy) return // prevents two challenges at once if pressed twice
         busy = true
         out.text = ""
         if (keystore().getCertificate(alias) == null) { busy = false; log("ERROR: pulsa primero el botón 1"); return }
@@ -524,16 +524,16 @@ class MainActivity : Activity(), SensorEventListener {
     private fun onBlock(hash: String, height: String) {
         blockHash = hash; blockHeight = height
         val pub = keystore().getCertificate(alias).publicKey.encoded
-        // Gestos: distintos para cada móvil (bloque + clave del chip), nunca dos iguales seguidos.
+        // Gestures: different for each phone (block + chip key), never two identical in a row.
         val seed = sha256(hash.toByteArray() + pub)
         val g = mutableListOf<String>()
         var prev = (seed[0].toInt() and 0xff) % 3
         g.add(names[prev])
         for (k in 1 until 5) { prev = (prev + 1 + (seed[k].toInt() and 0xff) % 2) % 3; g.add(names[prev]) }
         gestures = g
-        diags = List(5) { seed[8 + it].toInt() and 1 } // qué diagonal de círculos toca en cada gesto
-        // Instante: siguiente minuto en punto según la hora de Roughtime, no la del móvil.
-        instant = ((now() + 10_000) / 15_000 + 1) * 15_000 // siguiente cuarto de minuto, con 10 s de margen
+        diags = List(5) { seed[8 + it].toInt() and 1 } // which diagonal of circles to touch in each gesture
+        // Instant: the next minute on the dot according to Roughtime's time, not the phone's.
+        instant = ((now() + 10_000) / 15_000 + 1) * 15_000 // next quarter minute, with a 10 s margin
         preStarted = false; preResult = null
         locStarted = false; locStart = null
         log("Bloque $height")
@@ -544,12 +544,12 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun countdown() {
         val left = instant - now()
-        // La ubicación de inicio se pide con tiempo (el GPS puede tardar).
+        // The start location is requested ahead of time (GPS can take a while).
         if (left <= 25_000 && !locStarted) {
             locStarted = true
             locSnapshot { locStart = it }
         }
-        // La hora se sella 3 s antes del instante, para que la huella salga justo a tiempo.
+        // The time is sealed 3 s before the instant, so the fingerprint lands right on time.
         if (left <= 3_000 && !preStarted) {
             preStarted = true
             Thread {
@@ -715,7 +715,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 }
 
-// Dos círculos en esquinas opuestas: hay que tocarlos a la vez (hace falta la otra mano).
+// Two circles in opposite corners: they must be touched at the same time (the other hand is needed).
 class TargetView(ctx: Context) : View(ctx) {
     var diag = 0
     var active = false
@@ -734,8 +734,8 @@ class TargetView(ctx: Context) : View(ctx) {
     private fun on(c: FloatArray) = pts.values.any {
         Math.hypot((it[0] - c[0]).toDouble(), (it[1] - c[1]).toDouble()) <= radius()
     }
-    // Exactamente dos dedos, cada uno en su círculo, y posados DESPUÉS de que aparecieran los círculos
-    // (cierra la trampa de dejar conductores pegados en las esquinas).
+    // Exactly two fingers, each in its circle, and placed AFTER the circles appeared
+    // (closes the trick of leaving conductors stuck in the corners).
     fun held() = active && width > 0 && pts.size == 2 &&
         centers().all { on(it) } && downAt.values.all { it >= shownAt }
     fun clear() { pts.clear(); downAt.clear(); invalidate() }

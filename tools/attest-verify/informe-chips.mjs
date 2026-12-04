@@ -1,5 +1,5 @@
-// Informe de los resultados de voluntarios (app "Sadaka · prueba del chip").
-// uso: node informe-chips.mjs <carpeta con los .json recibidos>
+// Report of the volunteers' results ("Sadaka · chip test" app).
+// usage: node informe-chips.mjs <folder with the received .json files>
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { verifyAttestation } from './verify.mjs';

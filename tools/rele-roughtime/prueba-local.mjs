@@ -1,16 +1,16 @@
-// Prueba determinista del relé, sin tocar internet.
-// Levanta un "servidor" UDP de eco en localhost, monta el relé apuntando a él,
-// y como cliente TCP manda un payload aleatorio enmarcado. Comprueba que vuelve
-// enmarcado y con los bytes intactos (prueba el fontanería TCP↔UDP del relé).
+// Deterministic test of the relay, without touching the internet.
+// It brings up a UDP echo "server" on localhost, runs the relay pointing at it,
+// and as a TCP client sends a framed random payload. It checks that it comes back
+// framed and with the bytes intact (it tests the relay's TCP↔UDP plumbing).
 //
-//   node prueba-local.mjs   → "PRUEBA OK" y sale 0, o falla y sale 1.
+//   node prueba-local.mjs   → "PRUEBA OK" and exits 0, or fails and exits 1.
 
 import net from "node:net";
 import dgram from "node:dgram";
 import { once } from "node:events";
 import { montarServidor, enmarcar, MAGIC } from "./rele.mjs";
 
-// 1) UDP de eco (prefija ECO: para verificar ida y vuelta).
+// 1) UDP echo (prefixes ECO: to verify the round trip).
 const eco = dgram.createSocket("udp4");
 eco.on("message", (msg, rinfo) => {
   eco.send(Buffer.concat([Buffer.from("ECO:"), msg]), rinfo.port, rinfo.address);
@@ -19,12 +19,12 @@ eco.bind(0, "127.0.0.1");
 await once(eco, "listening");
 const puertoUdp = eco.address().port;
 
-// 2) relé TCP → ese UDP (puerto TCP efímero).
+// 2) TCP relay → that UDP (ephemeral TCP port).
 const srv = montarServidor(0, `127.0.0.1:${puertoUdp}`, { bind: "127.0.0.1" });
 await once(srv, "listening");
 const puertoTcp = srv.address().port;
 
-// 3) cliente TCP.
+// 3) TCP client.
 const payload = Buffer.from("hola-sadaka-" + Math.random());
 const esperado = Buffer.concat([Buffer.from("ECO:"), payload]);
 const cli = net.connect(puertoTcp, "127.0.0.1");

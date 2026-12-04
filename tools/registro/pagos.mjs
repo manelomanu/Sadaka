@@ -1,15 +1,15 @@
-// Pagos v1 del donante — PROMESA DIRECTA, no custodia.
-// El donante paga total÷N a cada verificado desde SU PROPIA cartera por NWC
-// (Nostr Wallet Connect, NIP-47). Sadaka/esta herramienta NUNCA toca fondos:
-// solo le pide a la cartera del donante que pague. Si el donante no ejecuta,
-// no se mueve nada (refund trivial). Prototipo: probar en signet / cantidades
-// pequeñas. k-de-n / candados vinculantes = norte futuro (adaptor-sig/DLC), no esto.
+// Donor payments v1 — DIRECT PROMISE, non-custodial.
+// The donor pays total÷N to each verified person from THEIR OWN wallet over NWC
+// (Nostr Wallet Connect, NIP-47). Sadaka/this tool NEVER touches funds:
+// it only asks the donor's wallet to pay. If the donor does not execute,
+// nothing moves (trivial refund). Prototype: test on signet / small
+// amounts. k-of-n / binding locks = future north star (adaptor-sig/DLC), not this.
 import { SimplePool } from 'nostr-tools/pool';
 import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
 import { encrypt, decrypt } from 'nostr-tools/nip04';
 
-// Reparto igualitario entero. Devuelve lo que cobra cada uno y lo que sobra
-// (el sobrante no se reparte en v1; se queda sin asignar — lo verá el donante).
+// Equal integer split. Returns what each one gets and what is left over
+// (the remainder is not distributed in v1; it stays unassigned — the donor will see it).
 export function repartir(totalSats, n) {
   if (!Number.isInteger(totalSats) || totalSats < 0) throw new Error('total inválido');
   if (!Number.isInteger(n) || n <= 0) throw new Error('N inválido');
@@ -17,10 +17,10 @@ export function repartir(totalSats, n) {
   return { porCabeza, sobra: totalSats - porCabeza * n };
 }
 
-// Resuelve una dirección de cobro a una factura bolt11 por `msats`.
-// v1: Lightning address (user@dominio, vía LNURL-pay). bolt12 (lno...) se pasa
-// tal cual a la cartera (soporte según la cartera). bolt11 fijo no encaja con
-// total÷N (importe fijo) → se rechaza.
+// Resolves a payout address to a bolt11 invoice for `msats`.
+// v1: Lightning address (user@domain, via LNURL-pay). bolt12 (lno...) is passed
+// as is to the wallet (support depends on the wallet). A fixed bolt11 does not fit
+// total÷N (fixed amount) → it is rejected.
 export async function resolverCobro(cobro, msats) {
   cobro = (cobro || '').trim();
   if (cobro.includes('@')) {
@@ -33,11 +33,11 @@ export async function resolverCobro(cobro, msats) {
     if (!inv.pr) throw new Error('el servidor no devolvió factura');
     return { bolt11: inv.pr };
   }
-  if (cobro.toLowerCase().startsWith('lno')) return { bolt12: cobro }; // oferta: la paga la cartera
+  if (cobro.toLowerCase().startsWith('lno')) return { bolt12: cobro }; // offer: the wallet pays it
   throw new Error('cobro no soportado en v1 (usa Lightning address o oferta BOLT12)');
 }
 
-// Parsea una cadena NWC: nostr+walletconnect://<pubkey>?relay=<wss>&secret=<hex>
+// Parses an NWC string: nostr+walletconnect://<pubkey>?relay=<wss>&secret=<hex>
 function parseNwc(uri) {
   const u = new URL(uri.replace('nostr+walletconnect://', 'https://'));
   const walletPub = u.host;
@@ -47,11 +47,11 @@ function parseNwc(uri) {
   return { walletPub, relay, secret };
 }
 
-// Paga una factura por NWC desde la cartera del donante. Devuelve {preimage}.
+// Pays an invoice over NWC from the donor's wallet. Returns {preimage}.
 export async function nwcPagar(nwcUri, { bolt11, bolt12, amountMsats }, { timeoutMs = 60000 } = {}) {
   const { walletPub, relay, secret } = parseNwc(nwcUri);
   const sk = Buffer.from(secret, 'hex');
-  getPublicKey(sk); // valida la clave
+  getPublicKey(sk); // validates the key
   const params = bolt11 ? { invoice: bolt11 } : { invoice: bolt12, amount: amountMsats };
   const content = await encrypt(sk, walletPub, JSON.stringify({ method: 'pay_invoice', params }));
   const req = finalizeEvent({ kind: 23194, created_at: Math.floor(Date.now() / 1000), tags: [['p', walletPub]], content }, sk);
@@ -72,7 +72,7 @@ export async function nwcPagar(nwcUri, { bolt11, bolt12, amountMsats }, { timeou
   } finally { pool.close([relay]); }
 }
 
-// Autotest del reparto (lo único probable sin red/cartera).
+// Self-test of the split (the only thing testable without network/wallet).
 if (process.argv.includes('--selftest')) {
   const casos = [[100000, 7, 14285, 5], [100, 4, 25, 0], [10, 3, 3, 1], [0, 5, 0, 0]];
   for (const [tot, n, pc, so] of casos) {
