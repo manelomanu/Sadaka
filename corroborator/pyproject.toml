@@ -7,10 +7,10 @@ name = "sadaka-corroborator"
 version = "0.0.0"
 description = "Nodo detector de eventos de Sadaka — Fase A: núcleo puro (reglas 2+2, §2) + expediente determinista (RFC 8785)."
 requires-python = ">=3.10"
-# Núcleo + fetchers: SIN dependencias externas (solo stdlib). pytest solo para tests.
-# El transporte Nostr (sources/relay.py) usa una dep OPCIONAL, pineada, import perezoso:
-# la suite corre sin ella (transporte inyectable). Schnorr va COPIADO (sources/_bip340.py),
-# no es dependencia.
+# Core + fetchers: NO external dependencies (stdlib only). pytest only for tests.
+# The Nostr transport (sources/relay.py) uses an OPTIONAL, pinned dep, lazy import:
+# the suite runs without it (injectable transport). Schnorr is COPIED (sources/_bip340.py),
+# not a dependency.
 [project.optional-dependencies]
 nostr = ["websocket-client==1.8.0"]
 

@@ -1,8 +1,8 @@
-"""Corroboración UCDP + OCHA (el corazón del incremento OCHA).
+"""UCDP + OCHA corroboration (the heart of the OCHA increment).
 
-Verifica: 2 componentes (UCDP+OCHA) auto-corrobora -> RegionEventProposal v2; la zona de
-pago es la caja FINA de UCDP (no la de país de OCHA); OCHA no fusiona provincias; UCDP en
-país sin plan se queda en candidato; OCHA solo propone (candidato de país). Núcleo puro.
+It verifies: 2 components (UCDP+OCHA) self-corroborates -> RegionEventProposal v2; the payout
+zone is UCDP's FINE box (not OCHA's country one); OCHA does not merge provinces; UCDP in a
+country with no plan stays a candidate; OCHA alone proposes (country candidate). Pure core.
 """
 import pathlib
 from dataclasses import replace
@@ -25,7 +25,7 @@ UCDP_FIX = pathlib.Path(__file__).resolve().parent / "fixtures_ucdp" / "candidat
 UCDP_RAW = UCDP_FIX.read_bytes()
 WIDE = (1_790_812_800 - 90 * 86_400, 1_793_404_800 + 90 * 86_400)
 
-# Ventana del plan OCHA 2026 (ene–dic); cubre los incidentes UCDP de octubre 2026.
+# Window of the OCHA 2026 plan (Jan–Dec); it covers the October 2026 UCDP incidents.
 Y2026_START, Y2026_END = 1_767_225_600, 1_798_761_599
 
 
@@ -49,47 +49,47 @@ def _ocha(iso3: str):
 
 def test_ucdp_plus_ocha_auto_corroborates_into_v2_region_proposal():
     out = evaluate_conflict(_ucdp() + [_ocha("SDN")], CRITERIA)
-    assert len(out.proposals) == 1                 # West Kordofan (>=25) corroborada por OCHA Sudán
+    assert len(out.proposals) == 1                 # West Kordofan (>=25) corroborated by OCHA Sudan
     p = out.proposals[0]
     assert isinstance(p, RegionEventProposal)
     assert p.schema_version == REGION_PROPOSAL_SCHEMA_VERSION      # v2
     assert p.region_code == "SDN"
     assert p.region_table_version == REGION_TABLE_VERSION
-    assert {c.source for c in p.sources_cited} == {"UCDP", "OCHA"}  # 2 componentes
+    assert {c.source for c in p.sources_cited} == {"UCDP", "OCHA"}  # 2 components
 
 
 def test_pay_zone_is_ucdp_fine_box_not_ocha_country_box():
     p = evaluate_conflict(_ucdp() + [_ocha("SDN")], CRITERIA).proposals[0]
-    # La zona publicada es la caja fina de West Kordofan, NO la caja de país de Sudán.
+    # The published zone is West Kordofan's fine box, NOT Sudan's country box.
     assert p.zone == ((11_333_330, 27_350_000), (11_333_330, 29_226_030),
                       (13_101_790, 29_226_030), (13_101_790, 27_350_000),
                       (11_333_330, 27_350_000))
     la0, lo0 = p.zone[0]
-    assert REGION_BBOX_TABLE["SDN"][0] < la0        # estrictamente dentro del país (más fina)
+    assert REGION_BBOX_TABLE["SDN"][0] < la0        # strictly inside the country (finer)
 
 
 def test_ocha_does_not_merge_distinct_provinces():
-    # Umbral bajo: las provincias SUDANESAS (West Kordofan, Blue Nile) se corroboran cada
-    # una con el MISMO plan OCHA => propuestas con zonas DISTINTAS, no una caja-país fusionada.
+    # Low threshold: the SUDANESE provinces (West Kordofan, Blue Nile) are each corroborated
+    # with the SAME OCHA plan => proposals with DISTINCT zones, not a merged country-box.
     low = replace(CRITERIA, min_severity=1)
     out = evaluate_conflict(_ucdp() + [_ocha("SDN")], low)
     zones = {p.zone for p in out.proposals}
-    assert len(out.proposals) == len(zones) >= 2    # sin fusión: una por provincia
+    assert len(out.proposals) == len(zones) >= 2    # no merging: one per province
     assert all(p.region_code == "SDN" for p in out.proposals)
 
 
 def test_cross_border_incident_not_corroborated_by_neighbors_plan():
-    # El conflicto 309 (Sudán) tiene un incidente en Wadi Fira, CHAD. Por IDENTIDAD de país
-    # (no geometría), el plan de Sudán NO lo corrobora aunque la caja de Sudán lo contenga.
+    # Conflict 309 (Sudan) has an incident in Wadi Fira, CHAD. By country IDENTITY
+    # (not geometry), Sudan's plan does NOT corroborate it even though Sudan's box contains it.
     low = replace(CRITERIA, min_severity=1)
     out = evaluate_conflict(_ucdp() + [_ocha("SDN")], low)
-    assert "Wadi Fira province" not in {p.region_code for p in out.proposals}  # no es propuesta
+    assert "Wadi Fira province" not in {p.region_code for p in out.proposals}  # not a proposal
     chad = [c for c in out.candidates if c.subregion == "Wadi Fira province"]
-    assert len(chad) == 1 and chad[0].independent_components == 1   # queda candidato, sin OCHA
+    assert len(chad) == 1 and chad[0].independent_components == 1   # stays a candidate, without OCHA
 
 
 def test_ucdp_without_active_plan_stays_candidate():
-    # Sin señal de OCHA => 1 componente => NO auto-corrobora; queda como candidato.
+    # No OCHA signal => 1 component => does NOT self-corroborate; it stays a candidate.
     out = evaluate_conflict(_ucdp(), CRITERIA)
     assert out.proposals == ()
     assert out.candidates
@@ -98,24 +98,24 @@ def test_ucdp_without_active_plan_stays_candidate():
 
 
 def test_ocha_alone_proposes_country_candidate():
-    # Plan OCHA en un país sin evento de UCDP => candidato de país (1 componente, caja gruesa).
+    # OCHA plan in a country with no UCDP event => country candidate (1 component, coarse box).
     out = evaluate_conflict([_ocha("YEM")], CRITERIA)
     assert out.proposals == ()
     assert len(out.candidates) == 1
     c = out.candidates[0]
     assert c.region_code == "YEM"
     assert c.independent_components == 1
-    assert c.zone[2] == (REGION_BBOX_TABLE["YEM"][2], REGION_BBOX_TABLE["YEM"][3])  # caja país
+    assert c.zone[2] == (REGION_BBOX_TABLE["YEM"][2], REGION_BBOX_TABLE["YEM"][3])  # country box
 
 
 def test_ucdp_in_country_with_plan_elsewhere_not_corroborated():
-    # UCDP en Sudán pero el único plan OCHA es de Yemen => no solapan => sin propuesta.
+    # UCDP in Sudan but the only OCHA plan is Yemen's => no overlap => no proposal.
     out = evaluate_conflict(_ucdp() + [_ocha("YEM")], CRITERIA)
     assert out.proposals == ()
-    assert out.candidates                          # UCDP Sudán queda como candidato
+    assert out.candidates                          # UCDP Sudan stays a candidate
 
 
 def test_propose_candidates_wrapper_returns_only_candidates():
-    # Compat: el wrapper sigue devolviendo candidatos (no auto-corroborados).
+    # Compat: the wrapper still returns candidates (not self-corroborated).
     cands = propose_candidates(_ucdp(), [], CRITERIA)
     assert cands and all(c.independent_components == 1 for c in cands)

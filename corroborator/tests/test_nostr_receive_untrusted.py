@@ -1,9 +1,9 @@
-"""Invariante 4 SOBRE el relay: una Propuesta recibida por Nostr es NO confiable.
+"""Invariant 4 OVER the relay: a Proposal received over Nostr is UNtrusted.
 
-El caso duro es un evento VÁLIDAMENTE FIRMADO (la clave de un nodo real firmando
-contenido mentiroso/inyectado): la verificación del sobre NO debe conceder confianza al
-contenido. Con un spy de red: cero fetches fuera del allowlist, diferencial
-(envenenada ≡ limpia) y guard de mendacidad. La firma inválida se rechaza en el sobre.
+The hard case is a VALIDLY SIGNED event (a real node's key signing lying/injected
+content): verifying the envelope must NOT grant trust to the content. With a
+network spy: zero fetches outside the allowlist, differential (poisoned ≡ clean)
+and mendacity guard. An invalid signature is rejected at the envelope.
 """
 import json
 import pathlib
@@ -21,7 +21,7 @@ from corroborator.sources.signing import Bip340Signer
 
 FIX = pathlib.Path(__file__).resolve().parent / "fixtures_fdsnws"
 START, END = "2026-11-20T00:00:00", "2026-11-29T00:00:00"
-NODE = Bip340Signer(bytes.fromhex("22" * 32))   # un nodo real firmando
+NODE = Bip340Signer(bytes.fromhex("22" * 32))   # a real node signing
 
 
 def _signals(name, source):
@@ -92,4 +92,4 @@ def test_invalid_envelope_signature_rejected_before_any_fetch():
     spy = _FetchSpy()
     with pytest.raises(ValueError):
         receive_and_confirm(tampered, start=START, end=END, fetch=spy)
-    assert spy.calls == []   # el gate de autoría corta ANTES de tocar la red
+    assert spy.calls == []   # the authorship gate cuts BEFORE touching the network

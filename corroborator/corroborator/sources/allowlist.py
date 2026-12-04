@@ -1,9 +1,9 @@
-"""Allowlist dura en el borde del fetch. Invariante 3.
+"""Hard allowlist at the fetch edge. Invariant 3.
 
-Una URL fuera de la lista —o un redirect que apunte fuera— se rechaza LIMPIAMENTE
-(excepción definida, el redirect NUNCA se sigue). Pensado contra trucos SSRF:
-se compara el `hostname` parseado (no subcadenas), en minúsculas, por igualdad exacta
-contra un `frozenset`, y se exige `https` (bloquea degradación por redirect).
+A URL off the list —or a redirect pointing off it— is rejected CLEANLY (a defined
+exception; the redirect is NEVER followed). Designed against SSRF tricks: the parsed
+`hostname` is compared (not substrings), lowercased, by exact equality against a
+`frozenset`, and `https` is required (it blocks downgrade by redirect).
 """
 from __future__ import annotations
 
@@ -13,14 +13,14 @@ from urllib.parse import urlsplit
 
 
 class AllowlistViolation(Exception):
-    """La URL (inicial o de un redirect) no está en el allowlist."""
+    """The URL (initial or from a redirect) is not in the allowlist."""
 
 
 def is_allowed(url: str, allowed_hosts: FrozenSet[str]) -> bool:
     parts = urlsplit(url)
-    if parts.scheme != "https":          # bloquea http y degradaciones por redirect
+    if parts.scheme != "https":          # blocks http and downgrades by redirect
         return False
-    host = (parts.hostname or "").lower()  # hostname real: frena foo.evil.com y user@evil.com
+    host = (parts.hostname or "").lower()  # real hostname: stops foo.evil.com and user@evil.com
     return host in allowed_hosts
 
 
@@ -40,5 +40,5 @@ class _AllowlistRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 def build_opener(allowed_hosts: FrozenSet[str]) -> urllib.request.OpenerDirector:
-    """Opener que valida cada redirect contra el allowlist antes de seguirlo."""
+    """Opener that validates each redirect against the allowlist before following it."""
     return urllib.request.build_opener(_AllowlistRedirectHandler(allowed_hosts))

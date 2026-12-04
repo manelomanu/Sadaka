@@ -1,24 +1,24 @@
-"""§2 — UN grafo de independencia, UNA regla: >=N componentes independientes.
+"""§2 — ONE independence graph, ONE rule: >=N independent components.
 
-Un solo grafo union-find con DOS clases de arista; la regla es uniforme (sin regla
-por-tipo ni excepción para el sismo):
+A single union-find graph with TWO edge classes; the rule is uniform (no per-type
+rule and no exception for the quake):
 
-  (1) DERIVACIÓN DE PRODUCTO — A recomputa o republica el PRODUCTO publicado de B
-      (p. ej. GDACS.derives_from=("USGS",)). Va por `SourceCitation.derives_from`,
-      es específica del hecho que se cita.
-  (2) PROCESO COMPARTIDO / ENTRELAZADO — fuentes que comparten el proceso de
-      producción cuentan como un solo componente SIEMPRE (p. ej. IPC / PMA(WFP) /
-      FEWS comparten el proceso IPC). Va por `SHARED_PROCESS_GROUPS`, es estructural
-      (no depende del hecho). "Canal" es solo la etiqueta humana de estos grupos;
-      aquí se CODIFICA como aristas, no como un eje aparte.
+  (1) PRODUCT DERIVATION — A recomputes or republishes B's published PRODUCT
+      (e.g. GDACS.derives_from=("USGS",)). It goes through `SourceCitation.derives_from`
+      and is specific to the fact being cited.
+  (2) SHARED / ENTANGLED PROCESS — sources that share the production process
+      ALWAYS count as a single component (e.g. IPC / PMA(WFP) / FEWS share the IPC
+      process). It goes through `SHARED_PROCESS_GROUPS` and is structural (it does
+      not depend on the fact). "Channel" is just the human label for these groups;
+      here it is ENCODED as edges, not as a separate axis.
 
-La regla =  nº de componentes tras unir por AMBAS clases. El sismo sale SIN excepción:
-USGS y GEOFON no tienen arista (compartir formas de onda FDSN es caveat, no dependencia)
-=> 2 componentes => pasa. Conflicto: UCDP y OCHA sin arista => 2 componentes. Hambre:
-IPC/PMA/FEWS = 1 componente => necesita un segundo (teledetección o prensa).
+The rule = number of components after joining by BOTH classes. The quake passes with NO
+exception: USGS and GEOFON have no edge (sharing FDSN waveforms is a caveat, not a
+dependency) => 2 components => passes. Conflict: UCDP and OCHA with no edge => 2 components.
+Hunger: IPC/PMA/FEWS = 1 component => needs a second one (remote sensing or press).
 
-El conjunto de aristas estructurales va VERSIONADO (`INDEPENDENCE_GRAPH_VERSION`) y
-entra en el contrato entre nodos, igual que `criteria_version`.
+The set of structural edges is VERSIONED (`INDEPENDENCE_GRAPH_VERSION`) and enters
+the contract between nodes, just like `criteria_version`.
 """
 from __future__ import annotations
 
@@ -26,14 +26,14 @@ from typing import Dict, FrozenSet, Iterable, Tuple
 
 from .schemas import SourceCitation
 
-# Versión del conjunto de aristas estructurales (contrato entre nodos).
+# Version of the structural edge set (contract between nodes).
 INDEPENDENCE_GRAPH_VERSION = "v0-2026-11-30"
 
-# Grupos de PROCESO COMPARTIDO: cada frozenset colapsa a UN componente. Seed para las
-# verticales con proceso entrelazado (hambre: el consenso IPC). Inerte para sismo y
-# para conflicto v0 (UCDP es primaria suelta): no toca a USGS/GEOFON ni a UCDP.
+# SHARED PROCESS groups: each frozenset collapses to ONE component. Seed for the
+# verticals with an entangled process (hunger: the IPC consensus). Inert for the quake and
+# for conflict v0 (UCDP is a standalone primary): it touches neither USGS/GEOFON nor UCDP.
 SHARED_PROCESS_GROUPS: Tuple[FrozenSet[str], ...] = (
-    frozenset({"IPC", "WFP", "FEWS"}),   # consenso IPC (hambre) = un solo proceso
+    frozenset({"IPC", "WFP", "FEWS"}),   # IPC consensus (hunger) = a single process
 )
 
 
@@ -46,7 +46,7 @@ class _UnionFind:
         root = x
         while self.parent[root] != root:
             root = self.parent[root]
-        # Compresión de camino.
+        # Path compression.
         while self.parent[x] != root:
             self.parent[x], x = root, self.parent[x]
         return root
@@ -54,7 +54,7 @@ class _UnionFind:
     def union(self, a: str, b: str) -> None:
         ra, rb = self.find(a), self.find(b)
         if ra != rb:
-            # Raíz determinista: la menor por orden lexicográfico.
+            # Deterministic root: the smallest in lexicographic order.
             lo, hi = (ra, rb) if ra < rb else (rb, ra)
             self.parent[hi] = lo
 
@@ -63,18 +63,18 @@ def independent_group_count(
     cites: Iterable[SourceCitation],
     shared_process_groups: Tuple[FrozenSet[str], ...] = SHARED_PROCESS_GROUPS,
 ) -> int:
-    """Nº de componentes independientes entre las fuentes citadas (ambas clases de arista)."""
+    """Number of independent components among the cited sources (both edge classes)."""
     cites = list(cites)
     uf = _UnionFind()
-    # (1) Derivación de producto (específica del hecho citado).
+    # (1) Product derivation (specific to the cited fact).
     for cz in cites:
         uf.find(cz.source)
         for derived in cz.derives_from:
             uf.union(cz.source, derived)
-    # (2) Proceso compartido (estructural): colapsa cada grupo a un componente.
+    # (2) Shared process (structural): collapses each group to one component.
     for group in shared_process_groups:
         members = sorted(group)
         for other in members[1:]:
             uf.union(members[0], other)
-    # Solo cuentan los componentes de fuentes REALMENTE presentes en las citas.
+    # Only the components of sources ACTUALLY present in the citations count.
     return len({uf.find(cz.source) for cz in cites})

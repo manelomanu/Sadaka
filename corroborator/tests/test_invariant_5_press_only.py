@@ -1,9 +1,9 @@
-"""Invariante 5 — la prensa no dispara sola. PLACEHOLDER preparado para v1.
+"""Invariant 5 — press does not trigger alone. PLACEHOLDER ready for v1.
 
-`PressReports` sin señales institucionales => NO hay propuesta. En v0 (terremotos) la
-prensa ni siquiera se consume, así que esto se cumple trivialmente; el test cobra
-sentido real cuando v1 registre una vertical con `requires_press=True` (conflicto /
-hambre). Se deja verde desde ahora para que el invariante no nazca olvidado.
+`PressReports` with no institutional signals => NO proposal. In v0 (earthquakes) the
+press is not even consumed, so this holds trivially; the test becomes really
+meaningful when v1 registers a vertical with `requires_press=True` (conflict /
+hunger). It is kept green from now on so the invariant is not born forgotten.
 """
 from corroborator.rules import evaluate
 from tests import fixtures as fx

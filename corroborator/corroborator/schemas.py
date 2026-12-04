@@ -1,16 +1,16 @@
-"""Esquemas tipados del nodo detector (Fase A).
+"""Typed schemas of the detector node (Phase A).
 
-Invariante 2: nada de lo que entra en el expediente firmado es flotante. Las
-coordenadas van en **micro-grados enteros** y la severidad (p. ej. magnitud) va
-cuantizada a entero. Se cuantiza EN EL BORDE (aquí), para que `rules.py` y
-`dossier.py` no toquen nunca un float por construcción.
+Invariant 2: nothing that goes into the signed dossier is a float. Coordinates
+are **integer micro-degrees** and severity (e.g. magnitude) is quantized to an
+integer. Quantization happens AT THE EDGE (here), so `rules.py` and `dossier.py`
+never touch a float by construction.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-# Tipos de crisis. El núcleo es agnóstico; esto es solo el registro de nombres.
+# Crisis types. The core is agnostic; this is just the name registry.
 EARTHQUAKE = "earthquake"
 CONFLICT = "conflict"   # v1
 FAMINE = "famine"       # v1
@@ -18,59 +18,59 @@ FAMINE = "famine"       # v1
 
 @dataclass(frozen=True)
 class InstitutionalSignal:
-    """Señal de una fuente institucional (USGS, GEOFON; conflicto: UCDP).
+    """Signal from an institutional source (USGS, GEOFON; conflict: UCDP).
 
-    Dos formas, UNA estructura:
-      - PUNTO (sismo, incidente suelto de UCDP): `lat_udeg`/`lon_udeg`/`event_time`.
-      - CAJA+INTERVALO (evento de conflicto agregado): se rellenan los `*_min/max_udeg`
-        y `time_end`. El sismo es el caso DEGENERADO (caja-punto, intervalo-punto):
-        `box()` e `interval()` devuelven el punto cuando los campos de caja son None,
-        así los predicados `conflict_*` y el emparejamiento son el MISMO código.
+    Two shapes, ONE structure:
+      - POINT (quake, single UCDP incident): `lat_udeg`/`lon_udeg`/`event_time`.
+      - BOX+INTERVAL (aggregated conflict event): the `*_min/max_udeg` fields and
+        `time_end` are filled in. The quake is the DEGENERATE case (point-box, point-interval):
+        `box()` and `interval()` return the point when the box fields are None,
+        so the `conflict_*` predicates and the matching are the SAME code.
 
-    Los campos nuevos son ADITIVOS con default: el sismo construye exactamente igual
-    que antes (invariante 1/2 intactos) y nunca entra un float (cuantización en el borde).
+    The new fields are ADDITIVE with defaults: the quake is built exactly as before
+    (invariants 1/2 intact) and a float never gets in (quantization at the edge).
     """
 
-    source: str              # id de la fuente, p. ej. "USGS"
+    source: str              # source id, e.g. "USGS"
     crisis_type: str
-    event_time: int          # origin time (sismo) / date_start (incidente UCDP), Unix s
-    lat_udeg: int            # latitud en micro-grados (punto repr.: centro de caja si agregado)
-    lon_udeg: int            # longitud en micro-grados
-    severity: int            # nivel publicado (sismos: magnitud x10; conflicto: muertos `best`)
-    content_hash: str        # sha256 hex del contenido leído ese día (sellado, §3b)
-    derives_from: Tuple[str, ...] = ()   # §2: fuentes cuyo PRODUCTO recomputa/republica
-    # --- Conflicto (agregación): caja+intervalo + claves de agrupación (UCDP) ---
-    time_end: Optional[int] = None       # fin del intervalo; None => punto (= event_time)
-    group_id: str = ""                   # clave de "un conflicto" de la propia fuente (UCDP conflict_new_id)
-    label: str = ""                      # nombre humano del conflicto (UCDP conflict_name)
-    subregion: str = ""                  # división administrativa de la fuente (UCDP adm_1)
-    country: str = ""                    # nombre de país (contexto humano)
-    country_iso: str = ""                # ISO3 del país: clave de corroboración OCHA ("mismo país")
-    lat_min_udeg: Optional[int] = None   # caja envolvente; None => punto
+    event_time: int          # origin time (quake) / date_start (UCDP incident), Unix s
+    lat_udeg: int            # latitude in micro-degrees (repr. point: box center if aggregated)
+    lon_udeg: int            # longitude in micro-degrees
+    severity: int            # published level (quakes: magnitude x10; conflict: `best` deaths)
+    content_hash: str        # sha256 hex of the content read that day (sealed)
+    derives_from: Tuple[str, ...] = ()   # §2: sources whose PRODUCT it recomputes/republishes
+    # --- Conflict (aggregation): box+interval + grouping keys (UCDP) ---
+    time_end: Optional[int] = None       # end of the interval; None => point (= event_time)
+    group_id: str = ""                   # the source's own key for "a conflict" (UCDP conflict_new_id)
+    label: str = ""                      # human name of the conflict (UCDP conflict_name)
+    subregion: str = ""                  # the source's administrative division (UCDP adm_1)
+    country: str = ""                    # country name (human context)
+    country_iso: str = ""                # country ISO3: OCHA corroboration key ("same country")
+    lat_min_udeg: Optional[int] = None   # bounding box; None => point
     lon_min_udeg: Optional[int] = None
     lat_max_udeg: Optional[int] = None
     lon_max_udeg: Optional[int] = None
-    # --- Región (OCHA): la caja viene de la TABLA, no de coordenadas propias ---
-    region_code: str = ""                # código admin de la tabla (ISO3); "" = señal de coordenadas
-    region_table_version: str = ""       # versión de la tabla código->bbox usada (contrato)
+    # --- Region (OCHA): the box comes from the TABLE, not from own coordinates ---
+    region_code: str = ""                # admin code from the table (ISO3); "" = coordinate signal
+    region_table_version: str = ""       # version of the code->bbox table used (contract)
 
     def box(self) -> Tuple[int, int, int, int]:
-        """(min_lat, min_lon, max_lat, max_lon) µ°. Caja-punto si no se agregó."""
+        """(min_lat, min_lon, max_lat, max_lon) µ°. Point-box if not aggregated."""
         if self.lat_min_udeg is None:
             return (self.lat_udeg, self.lon_udeg, self.lat_udeg, self.lon_udeg)
         return (self.lat_min_udeg, self.lon_min_udeg, self.lat_max_udeg, self.lon_max_udeg)
 
     def interval(self) -> Tuple[int, int]:
-        """(inicio, fin) epoch s. Intervalo-punto si no se agregó."""
+        """(start, end) epoch s. Point-interval if not aggregated."""
         return (self.event_time, self.event_time if self.time_end is None else self.time_end)
 
 
 @dataclass(frozen=True)
 class PressReport:
-    """Confirmación por prensa. Nunca dispara sola (invariante 5)."""
+    """Press confirmation. It never triggers alone (invariant 5)."""
 
     source: str
-    region: str              # región del mundo (se exigen >=2 distintas)
+    region: str              # world region (>=2 distinct ones are required)
     crisis_type: str
     lat_udeg: int
     lon_udeg: int
@@ -80,24 +80,24 @@ class PressReport:
 
 @dataclass(frozen=True)
 class Criteria:
-    """Criterios públicos versionados (la 'versión de los criterios' del §3b).
+    """Versioned public criteria (the 'criteria version' of the proposal).
 
-    Son entrada TIPADA del motor: mantienen `rules.py` puro y versionan la regla.
+    They are a TYPED input to the engine: they keep `rules.py` pure and version the rule.
     """
 
     version: str
     crisis_type: str
-    min_severity: int                        # umbral: severidad mínima exigida
-    min_independent_institutional: int = 2   # el primer "2" de 2+2
-    min_press_regions: int = 2               # el segundo "2" de 2+2
-    window_days: int = 30                    # ventana auto-contenida de las citas
-    spatial_tol_km: int = 100                # tolerancia espacial por-tipo (inflar-y-solapar)
-    temporal_tol_s: int = 60                 # tolerancia temporal por-tipo
+    min_severity: int                        # threshold: minimum severity required
+    min_independent_institutional: int = 2   # the first "2" of 2+2
+    min_press_regions: int = 2               # the second "2" of 2+2
+    window_days: int = 30                    # self-contained window of the citations
+    spatial_tol_km: int = 100                # per-type spatial tolerance (inflate-and-overlap)
+    temporal_tol_s: int = 60                 # per-type temporal tolerance
 
 
 @dataclass(frozen=True)
 class SourceCitation:
-    """Cita institucional dentro del expediente (auto-verificable)."""
+    """Institutional citation inside the dossier (self-verifiable)."""
 
     source: str
     severity: int
@@ -106,96 +106,96 @@ class SourceCitation:
     derives_from: Tuple[str, ...] = ()
 
 
-# Versión del FORMATO de la propuesta (contrato de interop entre nodos). v0 = 1.
-# v1 añade `press_cited` de forma ADITIVA (campo nuevo, no rompe a los verificadores
-# v0) y sube esta versión para las verticales con prensa. Fijado ahora que aún no
-# hay otros nodos. Distinto de `criteria_version` (qué umbrales), que va dentro.
+# Version of the proposal FORMAT (interop contract between nodes). v0 = 1.
+# v1 adds `press_cited` ADDITIVELY (a new field, it doesn't break v0 verifiers)
+# and bumps this version for the verticals with press. Fixed now while there are
+# still no other nodes. Distinct from `criteria_version` (which thresholds), which goes inside.
 PROPOSAL_SCHEMA_VERSION = 1
 
 
 @dataclass(frozen=True)
 class EventProposal:
-    """La 'Propuesta' de ../sadaka-v2-diseno.md §3b.
+    """The 'Proposal' of ../../PROTOCOL.md §7.
 
-    v0 (terremotos): tipo de crisis, zona (polígono), umbral cumplido, fuentes
-    institucionales citadas con el hash de su contenido, versión de los criterios.
-    SIN `press_cited` (la prensa es v1) y SIN reloj (no hay `generated_at`):
-    cualquier nodo la reproduce en cualquier momento a partir de las mismas señales.
+    v0 (earthquakes): crisis type, zone (polygon), threshold met, institutional
+    sources cited with the hash of their content, criteria version.
+    NO `press_cited` (press is v1) and NO clock (there is no `generated_at`):
+    any node reproduces it at any time from the same signals.
     """
 
     schema_version: int
     crisis_type: str
-    zone: Tuple[Tuple[int, int], ...]        # polígono: puntos (lat_udeg, lon_udeg)
-    threshold_severity: int                  # umbral cumplido (el exigido por los criterios)
+    zone: Tuple[Tuple[int, int], ...]        # polygon: points (lat_udeg, lon_udeg)
+    threshold_severity: int                  # threshold met (the one required by the criteria)
     sources_cited: Tuple[SourceCitation, ...]
     criteria_version: str
 
 
-# --- Propuesta de REGIÓN (v2): corrobora con una fuente de tabla (OCHA) ------
-# Bump ADITIVO y wire-safe: los eventos NO-región (sismo, UCDP-punto) siguen en
-# `EventProposal` (schema_version=1), byte-IDÉNTICOS. Las de región son un tipo APARTE
-# con schema_version=2 y dos campos nuevos (`region_code`, `region_table_version`).
-# `schema_version` es el discriminador; un verificador v2 valida ambos. La interop
-# anclada (vectores BIP340, cross-val nostr-tools con bytes congelados) es inmune.
+# --- REGION proposal (v2): corroborates with a table source (OCHA) -----------
+# ADDITIVE, wire-safe bump: NON-region events (quake, UCDP-point) stay in
+# `EventProposal` (schema_version=1), byte-IDENTICAL. Region ones are a SEPARATE type
+# with schema_version=2 and two new fields (`region_code`, `region_table_version`).
+# `schema_version` is the discriminator; a v2 verifier validates both. The anchored
+# interop (BIP340 vectors, nostr-tools cross-val with frozen bytes) is immune.
 REGION_PROPOSAL_SCHEMA_VERSION = 2
 
 
 @dataclass(frozen=True)
 class RegionEventProposal:
-    """Propuesta auto-corroborada que cita una fuente de REGIÓN (OCHA) cuya caja salió
-    de la tabla código->bbox. La `zone` publicada es la caja de COORDENADAS (p. ej. la
-    provincia de UCDP), NUNCA la caja gruesa de región: OCHA solo corrobora, no infla
-    la zona de pago (regla de zona-al-corroborar). Solo-región (sin fuente de
-    coordenadas) => zone = caja de país: precisión gruesa, límite declarado.
+    """Self-corroborated proposal citing a REGION source (OCHA) whose box came from
+    the code->bbox table. The published `zone` is the COORDINATE box (e.g. the UCDP
+    province), NEVER the coarse region box: OCHA only corroborates, it does not inflate
+    the payout zone (the zone-at-corroboration rule). Region-only (no coordinate
+    source) => zone = country box: coarse precision, declared limit.
 
-    IDENTIDAD POR-CONFLICTO (`conflict_id` + `subregion`): fija QUÉ conflicto concreto es
-    (la clave de agregación de UCDP), no solo la zona. Al confirmar cross-node, el match es
-    por esta identidad EXACTA (mata la confusión entre conflictos hermanos de la misma
-    provincia); la caja y la ventana quedan como chequeos de CONSISTENCIA. Ambos campos son
-    OBLIGATORIOS y no vacíos en una propuesta de conflicto (el parser rechaza si faltan):
-    opcional-con-default reabriría el agujero del match-solo-por-caja."""
+    PER-CONFLICT IDENTITY (`conflict_id` + `subregion`): it pins WHICH specific conflict it
+    is (UCDP's aggregation key), not just the zone. On cross-node confirmation, the match is
+    by this EXACT identity (it kills the confusion between sibling conflicts in the same
+    province); the box and the window remain as CONSISTENCY checks. Both fields are
+    MANDATORY and non-empty in a conflict proposal (the parser rejects if they are missing):
+    optional-with-default would reopen the match-by-box-only hole."""
 
     schema_version: int
     crisis_type: str
-    zone: Tuple[Tuple[int, int], ...]        # caja de coordenadas (la fina), no la de región
+    zone: Tuple[Tuple[int, int], ...]        # coordinate box (the fine one), not the region one
     threshold_severity: int
     sources_cited: Tuple[SourceCitation, ...]
     criteria_version: str
-    region_code: str                         # código admin corroborante (ISO3)
-    region_table_version: str                # versión de la tabla código->bbox (contrato)
-    conflict_id: str                         # identidad del conflicto (UCDP conflict_new_id)
-    subregion: str                           # provincia del evento (UCDP adm_1)
+    region_code: str                         # corroborating admin code (ISO3)
+    region_table_version: str                # version of the code->bbox table (contract)
+    conflict_id: str                         # conflict identity (UCDP conflict_new_id)
+    subregion: str                           # event province (UCDP adm_1)
 
 
-# --- Candidato para revisión humana (Fase 2) --------------------------------
-# NO es la `EventProposal` del contrato Nostr: un candidato NO se firma ni se publica
-# (no hay kind-1314, no sube `PROPOSAL_SCHEMA_VERSION`). Es la salida "el detector
-# sugiere, el humano aprueba": la vertical de conflicto PROPONE candidatos pero no
-# auto-corrobora hasta tener >=2 componentes independientes (p. ej. UCDP + OCHA) Y,
-# por ser hecho disputado, prensa (invariante 5). Lleva TODO lo que el humano necesita
-# para decidir, incluido POR QUÉ aún no auto-corrobora.
+# --- Candidate for human review (Phase 2) -----------------------------------
+# NOT the `EventProposal` of the Nostr contract: a candidate is NOT signed or published
+# (no kind-1314, no bump of `PROPOSAL_SCHEMA_VERSION`). It is the "the detector
+# suggests, the human approves" output: the conflict vertical PROPOSES candidates but does
+# not self-corroborate until it has >=2 independent components (e.g. UCDP + OCHA) AND,
+# being a disputed fact, press (invariant 5). It carries EVERYTHING the human needs
+# to decide, including WHY it does not self-corroborate yet.
 @dataclass(frozen=True)
 class EventCandidate:
     crisis_type: str
-    zone: Tuple[Tuple[int, int], ...]        # bbox (polígono cerrado) de los incidentes en-ventana
-    window_start: int                        # epoch s (min date_start del grupo)
-    window_end: int                          # epoch s (max date_end del grupo)
-    total_severity: int                      # suma de muertos `best` en la ventana
-    conflict_id: str                         # id trazable de la fuente (UCDP conflict_new_id)
-    label: str                               # nombre humano del conflicto (UCDP conflict_name)
-    subregion: str                           # adm_1 (la unidad del evento: zona fina, no país)
+    zone: Tuple[Tuple[int, int], ...]        # bbox (closed polygon) of the in-window incidents
+    window_start: int                        # epoch s (min date_start of the group)
+    window_end: int                          # epoch s (max date_end of the group)
+    total_severity: int                      # sum of `best` deaths in the window
+    conflict_id: str                         # traceable source id (UCDP conflict_new_id)
+    label: str                               # human name of the conflict (UCDP conflict_name)
+    subregion: str                           # adm_1 (the event's unit: fine zone, not country)
     country: str
     sources_cited: Tuple[SourceCitation, ...]
-    independent_components: int              # §2: nº de componentes independientes presentes
-    requires_press: bool                     # hecho disputado => exige prensa (invariante 5)
-    auto_corroborable: bool                  # True si ya tiene >=min componentes independientes
+    independent_components: int              # §2: number of independent components present
+    requires_press: bool                     # disputed fact => requires press (invariant 5)
+    auto_corroborable: bool                  # True if it already has >=min independent components
     criteria_version: str
-    independence_version: str                # versión del grafo de independencia (contrato)
-    region_code: str = ""                    # ISO3 si el candidato es de región (OCHA solo)
-    region_table_version: str = ""           # versión de la tabla si es de región
+    independence_version: str                # version of the independence graph (contract)
+    region_code: str = ""                    # ISO3 if the candidate is a region one (OCHA alone)
+    region_table_version: str = ""           # table version if it is a region one
 
 
-# --- Confirmación (Fase C) --------------------------------------------------
+# --- Confirmation (Phase C) -------------------------------------------------
 CONFIRMATION_SCHEMA_VERSION = 1
 CONFIRMED = "confirmed"
 REJECTED = "rejected"
@@ -203,18 +203,18 @@ REJECTED = "rejected"
 
 @dataclass(frozen=True)
 class Confirmation:
-    """Veredicto PURO de un nodo ante una propuesta entrante (§3b tipo 2).
+    """A node's PURE verdict on an incoming proposal.
 
-    Se produce como DATO tipado; el transporte (publicar en Nostr) queda diferido.
-    El contrato entre nodos es `criteria_version`: solo casan los que comparten
-    la misma versión de criterios.
+    It is produced as typed DATA; the transport (publishing to Nostr) is deferred.
+    The contract between nodes is `criteria_version`: only those sharing the same
+    criteria version match.
     """
 
     schema_version: int
     status: str                              # CONFIRMED | REJECTED
     crisis_type: str
     criteria_version: str
-    matched_point: Optional[Tuple[int, int]]  # punto repr. de MI evento casado
+    matched_point: Optional[Tuple[int, int]]  # repr. point of MY matched event
     matched_origin_time: Optional[int]
-    ambiguous: bool                          # True si >1 de mis eventos casaba
-    candidates: int                          # cuántos de mis eventos casaban
+    ambiguous: bool                          # True if >1 of my events matched
+    candidates: int                          # how many of my events matched

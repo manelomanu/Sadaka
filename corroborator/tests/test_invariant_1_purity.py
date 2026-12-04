@@ -1,10 +1,10 @@
-"""Invariante 1 — pureza de `rules.py`.
+"""Invariant 1 — purity of `rules.py`.
 
-No importa red, ni cliente LLM, ni reloj, ni azar; computa solo desde señales
-tipadas. Se comprueba por dos vías:
-  (a) escaneo estático (AST) de los imports del paquete;
-  (b) qué módulos se cargan REALMENTE al importar `corroborator.rules` (subproceso,
-      delta de sys.modules), que atrapa también los imports transitivos.
+It imports no network, no LLM client, no clock and no randomness; it computes only
+from typed signals. Checked two ways:
+  (a) static (AST) scan of the package's imports;
+  (b) which modules are ACTUALLY loaded when importing `corroborator.rules` (subprocess,
+      sys.modules delta), which also catches transitive imports.
 """
 import ast
 import json
@@ -18,24 +18,24 @@ import pytest
 PKG_ROOT = pathlib.Path(__file__).resolve().parents[1]
 PKG_DIR = PKG_ROOT / "corroborator"
 
-# El NÚCLEO puro (explícito, por intención no por accidente). El borde de red vive en
-# corroborator/sources/ y SÍ puede importar urllib/datetime; no se escanea aquí.
+# The pure CORE (explicit, by intent not by accident). The network edge lives in
+# corroborator/sources/ and CAN import urllib/datetime; it is not scanned here.
 CORE_MODULES = ["schemas.py", "rules.py", "zone.py", "independence.py",
                 "dossier.py", "config.py", "confirmation.py"]
 
 BANNED = {
-    # red
+    # network
     "socket", "ssl", "http", "httpx", "requests", "urllib", "urllib3",
     "aiohttp", "websocket", "websockets", "ftplib", "telnetlib",
-    # clientes LLM
+    # LLM clients
     "ollama", "openai", "anthropic", "llama_cpp", "cohere", "transformers",
-    # reloj / azar (fuentes de impureza igual que la red)
+    # clock / randomness (sources of impurity just like the network)
     "time", "datetime", "random", "secrets",
 }
 
 
 def _module_components(node):
-    """Componentes de los módulos importados por un nodo Import/ImportFrom."""
+    """Components of the modules imported by an Import/ImportFrom node."""
     if isinstance(node, ast.Import):
         return [alias.name.split(".") for alias in node.names]
     if isinstance(node, ast.ImportFrom):
@@ -50,7 +50,7 @@ def test_no_banned_imports_in_core_ast():
         for node in ast.walk(tree):
             for parts in _module_components(node):
                 assert parts[0] not in BANNED, f"{py.name}: import prohibido {'.'.join(parts)}"
-                # El núcleo NO importa el borde de red (dirección borde->núcleo).
+                # The core does NOT import the network edge (direction edge->core).
                 assert "sources" not in parts, f"{py.name}: el núcleo importa el borde {'.'.join(parts)}"
 
 
@@ -72,7 +72,7 @@ def test_importing_core_loads_no_banned_module(module):
 
 
 def test_evaluate_runs_with_network_disabled():
-    """Prueba de ejecución: con el socket roto, el motor sigue produciendo la propuesta."""
+    """Runtime proof: with the socket broken, the engine still produces the proposal."""
     import socket
 
     from corroborator.rules import evaluate

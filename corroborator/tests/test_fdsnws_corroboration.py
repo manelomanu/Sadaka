@@ -1,8 +1,8 @@
-"""End-to-end con DATOS REALES: parse (USGS + GEOFON) -> reglas -> propuestas.
+"""End-to-end with REAL DATA: parse (USGS + GEOFON) -> rules -> proposals.
 
-Los dos catálogos reportan de forma independiente los mismos 4 seísmos recientes
-(Kamchatka, Vanuatu, Timor/Banda, Perú). La maquinaria debe corroborar los cuatro:
-una propuesta por evento, cada una con las dos primarias independientes (§2).
+The two catalogs independently report the same 4 recent quakes
+(Kamchatka, Vanuatu, Timor/Banda, Peru). The machinery must corroborate all four:
+one proposal per event, each with the two independent primaries (§2).
 """
 import pathlib
 
@@ -31,6 +31,6 @@ def test_real_catalogs_corroborate_four_events():
 
 
 def test_single_source_alone_does_not_corroborate():
-    # Solo USGS: ninguna segunda primaria independiente => sin propuesta.
+    # USGS only: no second independent primary => no proposal.
     props = evaluate(_signals("usgs_text.txt", "USGS"), [], V0_EARTHQUAKE_CRITERIA)
     assert props == ()

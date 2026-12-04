@@ -1,9 +1,9 @@
-"""Un grafo, una regla: >=N componentes. Sin regla por-tipo ni excepción para el sismo.
+"""One graph, one rule: >=N components. No per-type rule and no exception for the quake.
 
-Prueba las DOS clases de arista en el mismo union-find:
-  (1) derivación de producto (GDACS -> USGS),
-  (2) proceso compartido / entrelazado (IPC / PMA(WFP) / FEWS = un componente).
-El sismo (USGS vs GEOFON, sin arista) pasa SIN excepción.
+It tests the TWO edge classes in the same union-find:
+  (1) product derivation (GDACS -> USGS),
+  (2) shared / entangled process (IPC / PMA(WFP) / FEWS = one component).
+The quake (USGS vs GEOFON, no edge) passes with NO exception.
 """
 from corroborator.independence import (
     INDEPENDENCE_GRAPH_VERSION,
@@ -19,12 +19,12 @@ def _cite(source, derives_from=()):
 
 
 def test_earthquake_two_primaries_are_two_components_no_exception():
-    # USGS y GEOFON no tienen arista (formas de onda FDSN = caveat, no dependencia).
+    # USGS and GEOFON have no edge (FDSN waveforms = caveat, not a dependency).
     assert independent_group_count([_cite("USGS"), _cite("GEOFON")]) == 2
 
 
 def test_product_derivation_collapses_to_one_component():
-    # GDACS recomputa el producto de USGS => un solo componente.
+    # GDACS recomputes USGS's product => a single component.
     assert independent_group_count([_cite("USGS"), _cite("GDACS", ("USGS",))]) == 1
 
 
@@ -34,19 +34,19 @@ def test_real_second_source_restores_independence():
 
 
 def test_shared_process_collapses_ipc_cluster():
-    # IPC / PMA(WFP) / FEWS comparten el proceso IPC => un solo componente estructural.
+    # IPC / PMA(WFP) / FEWS share the IPC process => a single structural component.
     assert independent_group_count([_cite("IPC"), _cite("WFP"), _cite("FEWS")]) == 1
-    # Un segundo proceso (p. ej. UCDP para hambruna-en-conflicto) restaura 2 componentes.
+    # A second process (e.g. UCDP for famine-in-conflict) restores 2 components.
     assert independent_group_count([_cite("IPC"), _cite("WFP"), _cite("UCDP")]) == 2
 
 
 def test_conflict_single_source_is_one_component():
-    # Conflicto v0: UCDP solo => 1 componente => no auto-corrobora (necesita OCHA).
+    # Conflict v0: UCDP alone => 1 component => does not self-corroborate (needs OCHA).
     assert independent_group_count([_cite("UCDP")]) == 1
 
 
 def test_shared_process_is_inert_for_sources_outside_any_group():
-    # El seed IPC/WFP/FEWS no toca a fuentes ajenas: sismo intacto.
+    # The IPC/WFP/FEWS seed does not touch unrelated sources: quake intact.
     assert "USGS" not in set().union(*SHARED_PROCESS_GROUPS)
     assert independent_group_count([_cite("USGS"), _cite("GEOFON")]) == 2
 

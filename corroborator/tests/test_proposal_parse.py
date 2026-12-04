@@ -1,4 +1,4 @@
-"""Parseo de propuesta entrante (borde): round-trip, extras ignorados, floats fuera."""
+"""Parsing of an incoming proposal (edge): round-trip, extras ignored, floats out."""
 import json
 
 import pytest

@@ -1,4 +1,4 @@
-"""Evento NIP-01: serialización del id, firma/verificación, canonicalización única."""
+"""NIP-01 event: id serialization, signing/verification, single canonicalization."""
 from corroborator.config import V0_EARTHQUAKE_CRITERIA
 from corroborator.dossier import canonical_bytes
 from corroborator.rules import evaluate
@@ -20,7 +20,7 @@ SIGNER = Bip340Signer(bytes.fromhex("11" * 32))
 PROPOSAL = evaluate([fx.USGS, fx.GEOFON], [], V0_EARTHQUAKE_CRITERIA)[0]
 
 
-# --- Serialización NIP-01 del id (NO es JCS) --------------------------------
+# --- NIP-01 id serialization (NOT JCS) ---------------------------------------
 
 def test_nip01_serialization_is_positional_and_unspaced():
     ser = _serialize_for_id("ab" * 32, 123, 1, [["t", "x"]], "hi")
@@ -29,11 +29,11 @@ def test_nip01_serialization_is_positional_and_unspaced():
 
 def test_nip01_escaping_only_the_seven_specials():
     assert _escape('a"b\\c\n\r\t\x08\x0c') == 'a\\"b\\\\c\\n\\r\\t\\b\\f'
-    # Lo demás NO se escapa (ni '/', ni unicode).
+    # Nothing else is escaped (neither '/' nor unicode).
     assert _escape("á/ü") == "á/ü"
 
 
-# --- Firma / verificación ---------------------------------------------------
+# --- Signing / verification --------------------------------------------------
 
 def test_proposal_event_verifies_and_carries_canonical_content():
     evt = proposal_event(PROPOSAL, SIGNER, created_at=1_700_000_000)
@@ -44,9 +44,9 @@ def test_proposal_event_verifies_and_carries_canonical_content():
 
 def test_tampering_breaks_verification():
     evt = proposal_event(PROPOSAL, SIGNER, created_at=1_700_000_000)
-    assert not verify_event({**evt, "content": evt["content"] + " "})     # id ya no casa
-    assert not verify_event({**evt, "sig": "00" * 64})                     # firma mala
-    assert not verify_event({**evt, "id": "ff" * 32})                      # id mal
+    assert not verify_event({**evt, "content": evt["content"] + " "})     # id no longer matches
+    assert not verify_event({**evt, "sig": "00" * 64})                     # bad signature
+    assert not verify_event({**evt, "id": "ff" * 32})                      # bad id
 
 
 def test_confirmation_event_uses_single_core_canonicalizer():
@@ -56,10 +56,10 @@ def test_confirmation_event_uses_single_core_canonicalizer():
         matched_origin_time=1_782_600_000, ambiguous=False, candidates=1,
     )
     cb = canonical_bytes(conf)
-    assert b"." not in cb                       # sin floats
-    assert cb == canonical_bytes(conf)          # determinista
+    assert b"." not in cb                       # no floats
+    assert cb == canonical_bytes(conf)          # deterministic
     evt = confirmation_event(conf, SIGNER, created_at=1_700_000_000, proposal_event_id="aa" * 32)
     assert evt["kind"] == KIND_CONFIRMATION
     assert evt["content"].encode("utf-8") == cb
     assert verify_event(evt)
-    assert ["e", "aa" * 32] in evt["tags"]      # puntero no-autoritativo
+    assert ["e", "aa" * 32] in evt["tags"]      # non-authoritative pointer

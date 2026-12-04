@@ -1,14 +1,14 @@
-"""Adaptador OCHA HPC (planes de respuesta activos). BORDE.
+"""OCHA HPC adapter (active response plans). EDGE.
 
-Segundo componente INDEPENDIENTE del conflicto: no pinpointea, hace de CHEQUEO DE
-REALIDAD — el sistema humanitario reconoce una crisis en este país. OCHA da señal a
-nivel PAÍS (las localizaciones del plan son `adminLevel 0`); la caja se construye AQUÍ
-(en el borde) con la tabla `ISO3 -> bbox` versionada, y el núcleo la recibe hecha
-(invariante 1). La severidad es binaria: existe un plan publicado y activo (= 1).
+Second INDEPENDENT component for conflict: it does not pinpoint, it acts as a REALITY
+CHECK — the humanitarian system recognizes a crisis in this country. OCHA gives a
+COUNTRY-level signal (the plan's locations are `adminLevel 0`); the box is built HERE
+(at the edge) with the versioned `ISO3 -> bbox` table, and the core receives it ready
+(invariant 1). Severity is binary: a published, active plan exists (= 1).
 
-El parseo es puro y testeable con un fixture; solo `fetch_raw` toca la red. Datos HPC
-Tools = Dominio público / CC0 (redistribuible, regla dura). API PROPIA de OCHA, no
-ReliefWeb (agregador): la fuente independiente es OCHA, quien produce el plan.
+Parsing is pure and testable with a fixture; only `fetch_raw` touches the network. HPC
+Tools data = Public domain / CC0 (redistributable, hard rule). OCHA's OWN API, not
+ReliefWeb (an aggregator): the independent source is OCHA, which produces the plan.
 """
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ def content_hash_of(raw: bytes) -> str:
 
 
 def _year_window(year: int) -> Tuple[int, int]:
-    """[1 ene, 31 dic 23:59:59] del año activo del plan, en epoch UTC (la ventana de OCHA)."""
+    """[Jan 1, Dec 31 23:59:59] of the plan's active year, in UTC epoch (OCHA's window)."""
     start = int(datetime(year, 1, 1, tzinfo=timezone.utc).timestamp())
     end = int(datetime(year, 12, 31, 23, 59, 59, tzinfo=timezone.utc).timestamp())
     return start, end
@@ -54,9 +54,9 @@ def _plan_years(plan: dict) -> List[int]:
 def parse_plans(raw: bytes, *, content_hash: str, current_year: int,
                 table: Dict[str, Tuple[int, int, int, int]] = REGION_BBOX_TABLE,
                 table_version: str = REGION_TABLE_VERSION) -> List[InstitutionalSignal]:
-    """Planes publicados y activos en `current_year` -> una señal de país por localización
-    `adminLevel 0` cuyo ISO3 esté en la tabla. `current_year` es entrada del llamador (ops),
-    no un reloj del adaptador."""
+    """Published plans active in `current_year` -> one country signal per `adminLevel 0`
+    location whose ISO3 is in the table. `current_year` is a caller input (ops),
+    not a clock in the adapter."""
     doc = json.loads(raw.decode("utf-8"))
     start, end = _year_window(current_year)
     out: List[InstitutionalSignal] = []
@@ -66,11 +66,11 @@ def parse_plans(raw: bytes, *, content_hash: str, current_year: int,
         if current_year not in _plan_years(plan):
             continue
         for loc in plan.get("locations", []):
-            if loc.get("adminLevel") != 0:          # OCHA es nivel país en el plan
+            if loc.get("adminLevel") != 0:          # OCHA is country-level in the plan
                 continue
             iso = (loc.get("iso3") or "").strip()
             box = table.get(iso)
-            if box is None:                          # tabla mínima: solo países objetivo
+            if box is None:                          # minimal table: target countries only
                 continue
             lat_min, lon_min, lat_max, lon_max = box
             out.append(InstitutionalSignal(
@@ -79,18 +79,18 @@ def parse_plans(raw: bytes, *, content_hash: str, current_year: int,
                 event_time=start,
                 lat_udeg=(lat_min + lat_max) // 2,
                 lon_udeg=(lon_min + lon_max) // 2,
-                severity=1,                          # existe un plan activo (umbral binario)
+                severity=1,                          # an active plan exists (binary threshold)
                 content_hash=content_hash,
-                derives_from=(),                     # OCHA es primaria (produce el plan)
+                derives_from=(),                     # OCHA is a primary (it produces the plan)
                 time_end=end,
-                group_id=iso,                        # un conflicto Sadaka por país (OCHA)
+                group_id=iso,                        # one Sadaka conflict per country (OCHA)
                 label=(loc.get("name") or iso),
-                subregion="",                        # sin provincia: OCHA es nivel país
+                subregion="",                        # no province: OCHA is country-level
                 country=(loc.get("name") or iso),
-                country_iso=iso,                     # clave de corroboración "mismo país"
+                country_iso=iso,                     # "same country" corroboration key
                 lat_min_udeg=lat_min, lon_min_udeg=lon_min,
                 lat_max_udeg=lat_max, lon_max_udeg=lon_max,
-                region_code=iso,                     # caja derivada de la TABLA (no coordenadas)
+                region_code=iso,                     # box derived from the TABLE (not coordinates)
                 region_table_version=table_version,
             ))
     return out

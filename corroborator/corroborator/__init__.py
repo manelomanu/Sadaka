@@ -1,4 +1,4 @@
-"""Nodo detector de eventos de Sadaka (ver ../DESIGN.md).
+"""Sadaka event detector node (see ../DESIGN.md).
 
-Fase A: núcleo puro + expediente determinista. Sin red, sin LLM, sin reloj, sin azar.
+Phase A: pure core + deterministic dossier. No network, no LLM, no clock, no randomness.
 """

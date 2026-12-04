@@ -1,16 +1,16 @@
-"""Regla de confirmación — NÚCLEO PURO (sin I/O). Corazón del invariante 4.
+"""Confirmation rule — PURE CORE (no I/O). The heart of invariant 4.
 
-Propuesta→Confirmación NO se empareja por igualdad de clave/bucket (el redondeo a
-rejilla tiene acantilado de borde: un punto junto a una línea de celda cae en celdas
-distintas en dos nodos → fallo silencioso). Se empareja por el **mismo predicado de
-proximidad de Fase B** (tolerancia centrada en cada evento, sin bordes):
+Proposal→Confirmation is NOT matched by key/bucket equality (grid rounding has an
+edge cliff: a point next to a cell line falls into different cells on two nodes →
+silent failure). It is matched by the **same Phase B proximity predicate**
+(tolerance centered on each event, no edges):
 
-  mismo crisis_type · ≤ spatial_tol_km (caja entera) · ≤ temporal_tol_s · misma
-  versión de criterios (el contrato entre nodos).
+  same crisis_type · ≤ spatial_tol_km (integer box) · ≤ temporal_tol_s · same
+  criteria version (the contract between nodes).
 
-Un nodo confirma SOLO si SU propia corroboración independiente tiene un evento que
-casa. Una propuesta que mienta en las coordenadas no hace confirmar nada falso: ese
-es el guard.
+A node confirms ONLY if ITS own independent corroboration has an event that matches.
+A proposal that lies about the coordinates gets nothing false confirmed: that is
+the guard.
 """
 from __future__ import annotations
 
@@ -31,11 +31,11 @@ AnyProposal = Union[EventProposal, RegionEventProposal]
 
 
 def representative_box(p: AnyProposal) -> Tuple[int, int, int, int]:
-    """Zona del evento como CAJA (min_lat, min_lon, max_lat, max_lon) en µ°.
+    """Event zone as a BOX (min_lat, min_lon, max_lat, max_lon) in µ°.
 
-    FORZADO por el esquema: un expediente serializado solo lleva la zona (las citas
-    NO tienen coordenadas). El terremoto da una caja diminuta (caso degenerado); una
-    región da una caja grande. El emparejamiento es caja-contra-caja.
+    FORCED by the schema: a serialized dossier carries only the zone (the citations
+    have NO coordinates). An earthquake gives a tiny box (degenerate case); a region
+    gives a large box. Matching is box-against-box.
     """
     lats = [pt[0] for pt in p.zone]
     lons = [pt[1] for pt in p.zone]
@@ -43,8 +43,8 @@ def representative_box(p: AnyProposal) -> Tuple[int, int, int, int]:
 
 
 def representative_window(p: AnyProposal) -> Tuple[int, int]:
-    """Ventana del evento como INTERVALO [min, max] de los `event_time` citados.
-    Terremoto → intervalo casi-punto; crisis de región → intervalo ancho."""
+    """Event window as the INTERVAL [min, max] of the cited `event_time`s.
+    Earthquake → near-point interval; region crisis → wide interval."""
     ts = [c.event_time for c in p.sources_cited]
     return (min(ts), max(ts))
 
@@ -80,9 +80,9 @@ def _rejected(incoming: EventProposal, criteria: Criteria, candidates: int) -> C
 
 def confirm(incoming: EventProposal, own_events: Sequence[EventProposal],
             criteria: Criteria) -> Confirmation:
-    """Confirma la propuesta entrante SOLO si MI corroboración independiente
-    (`own_events`) tiene un evento que casa. Si no, rechaza."""
-    # Contrato entre nodos: misma versión de criterios.
+    """Confirms the incoming proposal ONLY if MY independent corroboration
+    (`own_events`) has an event that matches. Otherwise it rejects."""
+    # Contract between nodes: same criteria version.
     if incoming.criteria_version != criteria.version:
         return _rejected(incoming, criteria, candidates=0)
 
@@ -92,8 +92,8 @@ def confirm(incoming: EventProposal, own_events: Sequence[EventProposal],
 
     pin = _box_center(representative_box(incoming))
     tin = representative_window(incoming)[0]
-    # Ambigüedad: confirma contra el MÁS CERCANO en (espacio, luego tiempo); desempate
-    # estable por el centro. Se registra `ambiguous`, no se peta.
+    # Ambiguity: confirm against the CLOSEST in (space, then time); stable tie-break
+    # by the center. `ambiguous` is recorded; it does not crash.
     best = min(matches, key=lambda e: (
         _sq_dist(pin, _box_center(representative_box(e))),
         abs(tin - representative_window(e)[0]),
@@ -114,33 +114,33 @@ def confirm(incoming: EventProposal, own_events: Sequence[EventProposal],
 def confirm_conflict(incoming: RegionEventProposal,
                      own_events: Sequence[RegionEventProposal],
                      criteria: Criteria) -> Confirmation:
-    """Confirma una propuesta v2 de conflicto SOLO si MI re-derivación independiente
-    (`own_events`, de evaluate_conflict sobre mi fetch UCDP+OCHA) tiene un evento que casa.
+    """Confirms a v2 conflict proposal ONLY if MY independent re-derivation
+    (`own_events`, from evaluate_conflict over my UCDP+OCHA fetch) has an event that matches.
 
-    IDENTIDAD POR-CONFLICTO (NO igualdad de bytes, NO solo zona):
-      mismo (`conflict_id`, `subregion`) EXACTO  ∧  solape de la caja de coordenadas (UCDP)
-      ∧  solape de ventana  ∧  misma versión de criterios.
+    PER-CONFLICT IDENTITY (NOT byte equality, NOT zone alone):
+      same EXACT (`conflict_id`, `subregion`)  ∧  overlap of the coordinate box (UCDP)
+      ∧  window overlap  ∧  same criteria version.
 
-    `(conflict_id, subregion)` exacto fija QUÉ conflicto concreto es → un `conflict_id`
-    distinto (conflicto hermano en la misma provincia) NO casa; `conflict_id` vacío tampoco
-    (los propios siempre lo tienen). La caja queda como CONSISTENCIA: un `conflict_id` real
-    colgado de una zona fabricada no casa porque la caja re-derivada del conflicto real no
-    solapa esa zona. RECHAZO ESTRICTO: `own_events` solo contiene propuestas (>=2
-    componentes), así que un nodo que solo vio UCDP (1 componente) no tiene propuesta que
-    case — un CONFIRMED significa "reproduje independientemente ESTE conflicto con >=2
-    componentes" (lo que cuenta el k-de-n).
+    The exact `(conflict_id, subregion)` pins WHICH specific conflict it is → a different
+    `conflict_id` (a sibling conflict in the same province) does NOT match; neither does an
+    empty `conflict_id` (own ones always have it). The box remains as CONSISTENCY: a real
+    `conflict_id` hung on a fabricated zone does not match because the box re-derived from the
+    real conflict does not overlap that zone. STRICT REJECTION: `own_events` only contains
+    proposals (>=2 components), so a node that only saw UCDP (1 component) has no proposal
+    that matches — a CONFIRMED means "I independently reproduced THIS conflict with >=2
+    components" (what the k-of-n counts).
     """
-    if incoming.criteria_version != criteria.version:          # contrato entre nodos
+    if incoming.criteria_version != criteria.version:          # contract between nodes
         return _rejected(incoming, criteria, candidates=0)
 
     box_in = representative_box(incoming)
     win_in = representative_window(incoming)
     matches: List[RegionEventProposal] = [
         e for e in own_events
-        if e.conflict_id == incoming.conflict_id                       # IDENTIDAD exacta
+        if e.conflict_id == incoming.conflict_id                       # exact IDENTITY
         and e.subregion == incoming.subregion
-        and e.region_code == incoming.region_code                      # consistencia de país
-        and boxes_within(box_in, representative_box(e), criteria.spatial_tol_km)  # consistencia zona
+        and e.region_code == incoming.region_code                      # country consistency
+        and boxes_within(box_in, representative_box(e), criteria.spatial_tol_km)  # zone consistency
         and intervals_within(win_in, representative_window(e), criteria.temporal_tol_s)
     ]
     if not matches:

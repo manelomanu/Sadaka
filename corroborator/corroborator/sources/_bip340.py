@@ -1,12 +1,12 @@
-"""BIP340 (Schnorr sobre secp256k1) — implementación de REFERENCIA, copiada verbatim.
+"""BIP340 (Schnorr over secp256k1) — REFERENCE implementation, copied verbatim.
 
-Fuente: bitcoin/bips, `bip-0340/reference.py` (dominio público). Solo se han quitado
-el modo DEBUG y el arnés de test del original; la criptografía es idéntica. Validada
-contra los **vectores oficiales** en `tests/test_bip340_vectors.py`.
+Source: bitcoin/bips, `bip-0340/reference.py` (public domain). Only the DEBUG mode and
+the test harness of the original were removed; the cryptography is identical. Validated
+against the **official vectors** in `tests/test_bip340_vectors.py`.
 
-Pure-python (solo `hashlib`); NO constant-time — aceptable para la identidad de red de
-un nodo público (no es una wallet). Vive en el BORDE a propósito; la firma se expone
-tras `signing.Signer` para poder sustituirla por `coincurve` sin tocar a los llamadores.
+Pure-python (only `hashlib`); NOT constant-time — acceptable for the network identity of
+a public node (it is not a wallet). It lives at the EDGE on purpose; signing is exposed
+behind `signing.Signer` so it can be swapped for `coincurve` without touching callers.
 """
 from typing import Optional, Tuple
 import hashlib

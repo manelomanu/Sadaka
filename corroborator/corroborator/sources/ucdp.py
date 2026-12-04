@@ -1,16 +1,16 @@
-"""Adaptador UCDP Candidate (descarga directa del GED mensual, CC BY 4.0).
+"""UCDP Candidate adapter (direct download of the monthly GED, CC BY 4.0).
 
-Análogo a `fdsnws.py` para el sismo: el PARSEO es puro y testeable con un fixture
-guardado; solo `fetch_raw` toca la red. Cuantiza EN EL BORDE (coordenadas a micro-grados,
-muertos a entero) para que el núcleo y el expediente nunca vean un float.
+Analogous to `fdsnws.py` for the quake: PARSING is pure and testable with a saved
+fixture; only `fetch_raw` touches the network. It quantizes AT THE EDGE (coordinates to
+micro-degrees, deaths to an integer) so the core and the dossier never see a float.
 
-Es el BORDE del canal de conflicto: baja el fichero, lo parsea por NOMBRE de columna,
-cuantiza y FILTRA A LA VENTANA (incidentes cuyo `date_start` cae en [window_start,
-window_end]) — la "huella reciente" del combate. Devuelve incidentes PUNTO; la agregación
-a eventos (caja+intervalo por (conflicto, adm_1)) es núcleo puro (`zone.conflict_aggregate`).
+It is the EDGE of the conflict channel: it downloads the file, parses it by column NAME,
+quantizes and FILTERS TO THE WINDOW (incidents whose `date_start` falls in [window_start,
+window_end]) — the "recent footprint" of the fighting. It returns POINT incidents; the
+aggregation into events (box+interval per (conflict, adm_1)) is pure core (`zone.conflict_aggregate`).
 
-La licencia del Candidate es CC BY 4.0 (redistribuible); ACLED queda EXCLUIDA por licencia
-(NC-ND) y no se usa ni se cita. Acceso por descarga directa, SIN credencial (opción A).
+The Candidate's license is CC BY 4.0 (redistributable); ACLED is EXCLUDED by license
+(NC-ND) and is neither used nor cited. Access by direct download, NO credential (option A).
 """
 from __future__ import annotations
 
@@ -27,23 +27,23 @@ from .allowlist import build_opener, check_allowed
 
 UCDP_SOURCE = "UCDP"
 
-# Filtro de PRECISIÓN (decisión del fundador, 30-11-2026): solo incidentes que UCDP
-# localiza a provincia (ADM1) o más fino. `where_prec` del codebook GED 25.1 (verificado):
-#   1 exacto · 2 ~25 km · 3 centroide ADM2 · 4 centroide ADM1 · 5 feature lineal/polígono
-#   difuso · 6 solo país · 7 aguas/espacio internacional.
-# Conservamos 1–4 Y `adm_1` no vacío; descartamos 5/6/7 y adm_1 vacío: NO pagar como una
-# caja gigante algo que solo se ubica a nivel país/región. Los conflictos que solo se
-# localizan a nivel país quedan FUERA = LÍMITE DECLARADO de precisión (no un fallo).
+# PRECISION filter (founder's decision, 2026-11-30): only incidents UCDP locates
+# to province (ADM1) or finer. `where_prec` from the GED 25.1 codebook (verified):
+#   1 exact · 2 ~25 km · 3 ADM2 centroid · 4 ADM1 centroid · 5 linear feature/fuzzy
+#   polygon · 6 country only · 7 international waters/space.
+# We keep 1–4 AND non-empty `adm_1`; we discard 5/6/7 and empty adm_1: do NOT pay as a
+# giant box something located only at country/region level. Conflicts located only
+# at country level stay OUT = a DECLARED precision LIMIT (not a bug).
 FINE_WHERE_PREC = frozenset({"1", "2", "3", "4"})
 
 
 def content_hash_of(raw: bytes) -> str:
-    """sha256 del cuerpo crudo: el 'hash del contenido ese día' del §3b."""
+    """sha256 of the raw body: the 'hash of the content that day'."""
     return hashlib.sha256(raw).hexdigest()
 
 
 def _date_to_unix_s(ts: str) -> int:
-    """UCDP: 'YYYY-MM-DD HH:MM:SS.000' (UTC). Nunca `.timestamp()` ingenuo (usaría TZ local)."""
+    """UCDP: 'YYYY-MM-DD HH:MM:SS.000' (UTC). Never a naive `.timestamp()` (it would use the local TZ)."""
     return int(datetime.fromisoformat(ts.strip()).replace(tzinfo=timezone.utc).timestamp())
 
 
@@ -54,18 +54,18 @@ def _q_udeg(deg: str) -> int:
 def parse_csv(raw: bytes, *, content_hash: str,
               window_start: int, window_end: int,
               source: str = UCDP_SOURCE) -> List[InstitutionalSignal]:
-    """Parsea el CSV del Candidate por nombre de columna y FILTRA a la ventana.
+    """Parses the Candidate CSV by column name and FILTERS to the window.
 
-    Incidente PUNTO -> `InstitutionalSignal` con `group_id`=conflict_new_id y
-    `subregion`=adm_1 (las claves con las que el núcleo agrupa "un conflicto" partido por
-    provincia). In-window = `date_start` en [window_start, window_end] (epoch s).
+    POINT incident -> `InstitutionalSignal` with `group_id`=conflict_new_id and
+    `subregion`=adm_1 (the keys the core uses to group "a conflict" split by
+    province). In-window = `date_start` in [window_start, window_end] (epoch s).
     """
     reader = csv.DictReader(io.StringIO(raw.decode("utf-8")))
     out: List[InstitutionalSignal] = []
     for row in reader:
         adm_1 = row.get("adm_1", "").strip()
         where_prec = row.get("where_prec", "").strip()
-        if where_prec not in FINE_WHERE_PREC or not adm_1:   # precisión: ADM1 o más fino
+        if where_prec not in FINE_WHERE_PREC or not adm_1:   # precision: ADM1 or finer
             continue
         lat, lon = row.get("latitude", "").strip(), row.get("longitude", "").strip()
         ds, de = row.get("date_start", "").strip(), row.get("date_end", "").strip()
@@ -74,7 +74,7 @@ def parse_csv(raw: bytes, *, content_hash: str,
             continue
         country = row.get("country", "").strip()
         t_start = _date_to_unix_s(ds)
-        if not (window_start <= t_start <= window_end):   # huella RECIENTE (in-window)
+        if not (window_start <= t_start <= window_end):   # RECENT footprint (in-window)
             continue
         out.append(InstitutionalSignal(
             source=source,
@@ -82,30 +82,30 @@ def parse_csv(raw: bytes, *, content_hash: str,
             event_time=t_start,
             lat_udeg=_q_udeg(lat),
             lon_udeg=_q_udeg(lon),
-            severity=int(best),                 # muertos `best` del incidente
+            severity=int(best),                 # the incident's `best` deaths
             content_hash=content_hash,
-            derives_from=(),                    # UCDP es primaria (§2)
+            derives_from=(),                    # UCDP is a primary (§2)
             time_end=_date_to_unix_s(de),
             group_id=row.get("conflict_new_id", "").strip(),
             label=row.get("conflict_name", "").strip(),
             subregion=adm_1,
             country=country,
-            country_iso=UCDP_COUNTRY_ISO3.get(country, ""),   # "" si no es país objetivo (sin OCHA)
+            country_iso=UCDP_COUNTRY_ISO3.get(country, ""),   # "" if not a target country (no OCHA)
         ))
     return out
 
 
 def fetch_raw(url: str, *, allowed_hosts: FrozenSet[str] = ALLOWED_HOSTS,
               timeout: int = 60) -> bytes:
-    check_allowed(url, allowed_hosts)                 # valida la URL inicial
-    with build_opener(allowed_hosts).open(url, timeout=timeout) as resp:  # redirects validados
+    check_allowed(url, allowed_hosts)                 # validates the initial URL
+    with build_opener(allowed_hosts).open(url, timeout=timeout) as resp:  # validated redirects
         return resp.read()
 
 
 def fetch_incidents(dataset_file: str, *, window_start: int, window_end: int,
                     allowed_hosts: FrozenSet[str] = ALLOWED_HOSTS) -> List[InstitutionalSignal]:
-    """Baja el fichero Candidate (p. ej. 'GEDEvent_v26_0_10.csv') y devuelve incidentes
-    in-window. El nombre/versión del fichero y la ventana son ENTRADAS del llamador (ops)."""
+    """Downloads the Candidate file (e.g. 'GEDEvent_v26_0_10.csv') and returns in-window
+    incidents. The file name/version and the window are caller INPUTS (ops)."""
     url = UCDP_CANDIDATE_BASE + dataset_file
     raw = fetch_raw(url, allowed_hosts=allowed_hosts)
     return parse_csv(raw, content_hash=content_hash_of(raw),

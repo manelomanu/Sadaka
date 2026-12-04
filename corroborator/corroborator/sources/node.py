@@ -1,12 +1,12 @@
-"""Orquestación del nodo. BORDE (hace I/O: fetcher de Fase B + transporte Nostr).
+"""Node orchestration. EDGE (does I/O: Phase B fetcher + Nostr transport).
 
-NO es un bucle/daemon: `start`/`end` (el "ahora" y la ventana de consulta) y
-`created_at` son ENTRADAS INYECTADAS (ops), para que todo sea testeable.
+It is NOT a loop/daemon: `start`/`end` (the "now" and the query window) and
+`created_at` are INJECTED INPUTS (ops), so everything is testable.
 
-Invariante 4 por CONSTRUCCIÓN: una propuesta entrante (venga de bytes o de un evento
-Nostr) solo llega a `parse_incoming_proposal` y a `confirm` (sin red). El fetch SIEMPRE
-va a las fuentes del allowlist (`FDSNWS_ENDPOINTS`), nunca a nada de la propuesta ni a
-tags/relays. Lo que llega por Nostr pasa por el MISMO camino que en Fase C.
+Invariant 4 by CONSTRUCTION: an incoming proposal (whether from bytes or from a Nostr
+event) only reaches `parse_incoming_proposal` and `confirm` (no network). The fetch ALWAYS
+goes to the allowlist sources (`FDSNWS_ENDPOINTS`), never to anything in the proposal or
+to tags/relays. What arrives over Nostr goes through the SAME path as in Phase C.
 """
 from __future__ import annotations
 
@@ -42,10 +42,10 @@ def _confirm_against_own(incoming: EventProposal, *, start: str, end: str,
                          criteria: Criteria,
                          fetch: Callable[..., Sequence[InstitutionalSignal]]) -> Confirmation:
     own: List[InstitutionalSignal] = []
-    for source in FDSNWS_ENDPOINTS:                          # SIEMPRE el allowlist propio
+    for source in FDSNWS_ENDPOINTS:                          # ALWAYS the node's own allowlist
         own += list(fetch(source, min_magnitude=criteria.min_severity / 10,
                           start=start, end=end))
-    return confirm(incoming, evaluate(own, [], criteria), criteria)   # núcleo puro
+    return confirm(incoming, evaluate(own, [], criteria), criteria)   # pure core
 
 
 def _confirm_conflict_against_own(incoming: RegionEventProposal, *,
@@ -55,29 +55,29 @@ def _confirm_conflict_against_own(incoming: RegionEventProposal, *,
                                   ucdp_fetch: Callable[..., Sequence[InstitutionalSignal]],
                                   ocha_fetch: Callable[..., Sequence[InstitutionalSignal]]
                                   ) -> Confirmation:
-    # SIEMPRE el allowlist propio (UCDP+OCHA) con la ventana INYECTADA; NADA de la propuesta.
+    # ALWAYS the node's own allowlist (UCDP+OCHA) with the INJECTED window; NOTHING from the proposal.
     own: List[InstitutionalSignal] = list(ucdp_fetch(
         ucdp_dataset_file, window_start=window_start, window_end=window_end))
     own += list(ocha_fetch(current_year=current_year))
-    own_proposals = evaluate_conflict(own, criteria).proposals        # solo >=2 componentes
-    return confirm_conflict(incoming, own_proposals, criteria)        # núcleo puro
+    own_proposals = evaluate_conflict(own, criteria).proposals        # only >=2 components
+    return confirm_conflict(incoming, own_proposals, criteria)        # pure core
 
 
 def _confirm_incoming(incoming, *,
-                      # sismo
+                      # quake
                       start: Optional[str], end: Optional[str], criteria: Criteria,
                       fetch: Callable[..., Sequence[InstitutionalSignal]],
-                      # conflicto
+                      # conflict
                       conflict_criteria: Criteria,
                       ucdp_dataset_file: Optional[str],
                       window_start: Optional[int], window_end: Optional[int],
                       current_year: Optional[int],
                       ucdp_fetch: Callable[..., Sequence[InstitutionalSignal]],
                       ocha_fetch: Callable[..., Sequence[InstitutionalSignal]]) -> Confirmation:
-    """Despacho por tipo (BORDE). El camino del sismo es el MISMO de siempre (byte-idéntico);
-    el de conflicto va al lado. La clase importa: solo (EARTHQUAKE, EventProposal) y
-    (CONFLICT, RegionEventProposal) son pares válidos; cualquier otro par (incl. una v1 que
-    se dice 'conflict') se rechaza como no soportado."""
+    """Dispatch by type (EDGE). The quake path is the SAME as always (byte-identical);
+    the conflict one sits beside it. The class matters: only (EARTHQUAKE, EventProposal) and
+    (CONFLICT, RegionEventProposal) are valid pairs; any other pair (incl. a v1 that
+    claims to be 'conflict') is rejected as unsupported."""
     if isinstance(incoming, RegionEventProposal) and incoming.crisis_type == CONFLICT:
         return _confirm_conflict_against_own(
             incoming, criteria=conflict_criteria, ucdp_dataset_file=ucdp_dataset_file,
@@ -99,7 +99,7 @@ def process_incoming(raw_proposal: bytes, *,
                      ucdp_fetch: Callable[..., Sequence[InstitutionalSignal]] = ucdp_fetch_incidents,
                      ocha_fetch: Callable[..., Sequence[InstitutionalSignal]] = ocha_fetch_signals
                      ) -> Confirmation:
-    incoming = parse_incoming_proposal(raw_proposal)         # dato no confiable -> tipos
+    incoming = parse_incoming_proposal(raw_proposal)         # untrusted data -> types
     return _confirm_incoming(
         incoming, start=start, end=end, criteria=criteria, fetch=fetch,
         conflict_criteria=conflict_criteria, ucdp_dataset_file=ucdp_dataset_file,
@@ -118,11 +118,11 @@ def receive_and_confirm(nostr_event: Dict, *,
                         ucdp_fetch: Callable[..., Sequence[InstitutionalSignal]] = ucdp_fetch_incidents,
                         ocha_fetch: Callable[..., Sequence[InstitutionalSignal]] = ocha_fetch_signals
                         ) -> Confirmation:
-    """Lee una Propuesta que llega por Nostr. Verifica el SOBRE (firma → autor) ANTES de
-    tocar la red; el contenido sigue siendo NO confiable y pasa por el mismo guard de Fase C
-    (parse → despacho-por-tipo → fetch del allowlist propio)."""
+    """Reads a Proposal arriving over Nostr. It verifies the ENVELOPE (signature → author) BEFORE
+    touching the network; the content remains UNtrusted and goes through the same Phase C guard
+    (parse → dispatch-by-type → fetch from the node's own allowlist)."""
     if not verify_event(nostr_event):
-        raise ValueError("evento Nostr con firma/id inválidos")   # gate de autoría (k-de-n)
+        raise ValueError("evento Nostr con firma/id inválidos")   # authorship gate (k-of-n)
     incoming = parse_incoming_proposal(nostr_event["content"].encode("utf-8"))
     return _confirm_incoming(
         incoming, start=start, end=end, criteria=criteria, fetch=fetch,

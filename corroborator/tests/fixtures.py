@@ -1,7 +1,7 @@
-"""Fixtures: terremoto gemelo de Venezuela (24 jun 2026), cerca de Yumare.
+"""Fixtures: Venezuela twin earthquake (24 Jun 2026), near Yumare.
 
-Tiempos como constantes (NUNCA reloj). Coordenadas en micro-grados enteros.
-Severidad = magnitud x10 (M7.2 -> 72). Umbral v0: M7.0 -> 70.
+Times as constants (NEVER a clock). Coordinates in integer micro-degrees.
+Severity = magnitude x10 (M7.2 -> 72). v0 threshold: M7.0 -> 70.
 """
 from corroborator.config import V0_EARTHQUAKE_CRITERIA as CRITERIA  # noqa: F401
 from corroborator.schemas import (
@@ -10,9 +10,9 @@ from corroborator.schemas import (
     PressReport,
 )
 
-_T0 = 1_782_600_000  # Unix s de referencia (constante)
+_T0 = 1_782_600_000  # reference Unix s (constant)
 
-# Yumare ~10.62N, 68.68O
+# Yumare ~10.62N, 68.68W
 USGS = InstitutionalSignal(
     source="USGS", crisis_type=EARTHQUAKE, event_time=_T0,
     lat_udeg=10_620_000, lon_udeg=-68_680_000, severity=72,
@@ -23,7 +23,7 @@ GEOFON = InstitutionalSignal(
     lat_udeg=10_640_000, lon_udeg=-68_700_000, severity=75,
     content_hash="b" * 64,
 )
-# Agregador: recomputa de USGS (§2). NO cuenta como independiente de USGS.
+# Aggregator: recomputes from USGS (§2). Does NOT count as independent of USGS.
 GDACS = InstitutionalSignal(
     source="GDACS", crisis_type=EARTHQUAKE, event_time=_T0 + 50,
     lat_udeg=10_630_000, lon_udeg=-68_690_000, severity=74,
@@ -39,4 +39,4 @@ PRESS = (
                 content_hash="e" * 64, published_at=_T0 + 7200),
 )
 
-# CRITERIA = los criterios v0 reales (config): M>=6.5, zona 100 km, ventana 60 s.
+# CRITERIA = the real v0 criteria (config): M>=6.5, zone 100 km, window 60 s.

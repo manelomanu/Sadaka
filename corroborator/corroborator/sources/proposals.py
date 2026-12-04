@@ -1,9 +1,9 @@
-"""Parseo de una propuesta ENTRANTE. BORDE (dato no confiable → tipos).
+"""Parsing of an INCOMING proposal. EDGE (untrusted data → types).
 
-No hace I/O, no sigue URLs, no ejecuta nada. **Ignora los campos desconocidos**:
-ahí se esconderían las "instrucciones" incrustadas, e ignorarlas = no obedecerlas.
-Exige enteros (rechaza floats y bools) donde el esquema pide enteros: la disciplina
-del invariante 2 se aplica también a la entrada.
+It does no I/O, follows no URLs, executes nothing. **It ignores unknown fields**:
+that is where embedded "instructions" would hide, and ignoring them = not obeying them.
+It requires integers (rejects floats and bools) where the schema asks for integers: the
+discipline of invariant 2 applies to the input too.
 """
 from __future__ import annotations
 
@@ -20,14 +20,14 @@ from corroborator.schemas import (
 
 
 class ProposalParseError(Exception):
-    """La propuesta entrante está malformada o es de un esquema desconocido."""
+    """The incoming proposal is malformed or of an unknown schema."""
 
 
 IncomingProposal = Union[EventProposal, RegionEventProposal]
 
 
 def _as_int(v: Any, field: str) -> int:
-    if isinstance(v, bool) or not isinstance(v, int):   # bool es subclase de int
+    if isinstance(v, bool) or not isinstance(v, int):   # bool is a subclass of int
         raise ProposalParseError(f"campo {field!r} debe ser entero, no {type(v).__name__}")
     return v
 
@@ -39,7 +39,7 @@ def _as_str(v: Any, field: str) -> str:
 
 
 def _as_nonempty_str(v: Any, field: str) -> str:
-    """Campo obligatorio NO vacío. Vacío reabriría el agujero del match-solo-por-caja."""
+    """Mandatory NON-empty field. Empty would reopen the match-by-box-only hole."""
     s = _as_str(v, field)
     if not s:
         raise ProposalParseError(f"campo {field!r} es obligatorio y no puede ir vacío")
@@ -54,8 +54,8 @@ def parse_incoming_proposal(raw: bytes) -> IncomingProposal:
     if not isinstance(doc, dict):
         raise ProposalParseError("la propuesta debe ser un objeto JSON")
 
-    # Discriminación por versión: v1 = EventProposal (sismo/UCDP-punto); v2 =
-    # RegionEventProposal (corrobora con fuente de tabla, OCHA). Otro valor => desconocido.
+    # Discrimination by version: v1 = EventProposal (quake/UCDP-point); v2 =
+    # RegionEventProposal (corroborates with a table source, OCHA). Any other value => unknown.
     sv = _as_int(doc.get("schema_version"), "schema_version")
     if sv not in (PROPOSAL_SCHEMA_VERSION, REGION_PROPOSAL_SCHEMA_VERSION):
         raise ProposalParseError(f"schema_version desconocido: {sv}")
@@ -87,7 +87,7 @@ def parse_incoming_proposal(raw: bytes) -> IncomingProposal:
             derives_from=tuple(df),
         ))
 
-    # Campos desconocidos del objeto se IGNORAN deliberadamente (no se obedecen).
+    # Unknown fields of the object are deliberately IGNORED (not obeyed).
     crisis_type = _as_str(doc.get("crisis_type"), "crisis_type")
     threshold_severity = _as_int(doc.get("threshold_severity"), "threshold_severity")
     criteria_version = _as_str(doc.get("criteria_version"), "criteria_version")
@@ -102,8 +102,8 @@ def parse_incoming_proposal(raw: bytes) -> IncomingProposal:
             criteria_version=criteria_version,
             region_code=_as_str(doc.get("region_code"), "region_code"),
             region_table_version=_as_str(doc.get("region_table_version"), "region_table_version"),
-            # OBLIGATORIOS: la identidad por-conflicto. Si faltan/van vacíos -> rechazo
-            # (si no, un atacante los omite y se cae al match solo-por-caja = el agujero).
+            # MANDATORY: the per-conflict identity. If missing/empty -> rejection
+            # (otherwise an attacker omits them and it falls back to match-by-box-only = the hole).
             conflict_id=_as_nonempty_str(doc.get("conflict_id"), "conflict_id"),
             subregion=_as_nonempty_str(doc.get("subregion"), "subregion"),
         )

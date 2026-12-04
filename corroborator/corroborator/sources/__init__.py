@@ -1,10 +1,10 @@
-"""Borde IMPURO del nodo: lee la red (fetch), aplica el allowlist y parsea.
+"""IMPURE edge of the node: it reads the network (fetch), applies the allowlist and parses.
 
-Dirección de dependencia: **borde → núcleo, nunca núcleo → borde.** Este subpaquete
-puede importar `urllib`/`datetime`; el núcleo (`schemas`, `rules`, `zone`,
-`independence`, `dossier`, `config`) no importa nada de aquí (ver invariante 1).
+Dependency direction: **edge → core, never core → edge.** This subpackage may
+import `urllib`/`datetime`; the core (`schemas`, `rules`, `zone`, `independence`,
+`dossier`, `config`) imports nothing from here (see invariant 1).
 
-OJO: no re-exportar nada de red desde este `__init__` ni desde el `__init__` del
-paquete raíz — haría que importar cualquier submódulo arrastrara `urllib` y rompería
-la prueba de pureza. Importar explícitamente `corroborator.sources.fdsnws`.
+NOTE: do not re-export anything network-related from this `__init__` or from the root
+package's `__init__` — it would make importing any submodule drag in `urllib` and break
+the purity test. Import `corroborator.sources.fdsnws` explicitly.
 """

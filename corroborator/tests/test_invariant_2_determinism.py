@@ -1,10 +1,10 @@
-"""Invariante 2 — expediente byte-idéntico entre entornos distintos.
+"""Invariant 2 — byte-identical dossier across distinct environments.
 
-Tres comprobaciones:
-  (a) estabilidad frente al reordenado de las entradas (mismo resultado);
-  (b) byte-identidad entre SUBPROCESOS con PYTHONHASHSEED / LC_ALL / TZ distintos
-      (el caso "dos entornos", no solo la misma ejecución);
-  (c) el guardia anti-float rechaza un flotante.
+Three checks:
+  (a) stability under reordering of the inputs (same result);
+  (b) byte-identity across SUBPROCESSES with different PYTHONHASHSEED / LC_ALL / TZ
+      (the "two environments" case, not just the same run);
+  (c) the anti-float guard rejects a float.
 """
 import os
 import pathlib
@@ -33,14 +33,14 @@ def _digest_in_env(**overrides):
 
 
 def test_byte_identical_across_environments():
-    # Dos digests por entorno: propuesta v1 (sismo) y v2 de región (RegionEventProposal).
+    # Two digests per environment: v1 proposal (quake) and region v2 (RegionEventProposal).
     d1 = _digest_in_env(PYTHONHASHSEED="0", LC_ALL="C", TZ="UTC")
     d2 = _digest_in_env(PYTHONHASHSEED="12345", LC_ALL="C.UTF-8", TZ="Asia/Kolkata")
     d3 = _digest_in_env(PYTHONHASHSEED="99991", LC_ALL="C", TZ="America/Caracas")
     assert d1 == d2 == d3
     digests = d1.splitlines()
-    assert len(digests) == 2                      # v1 + v2 cubiertos
-    assert all(len(h) == 64 for h in digests)     # sha256 hex cada uno
+    assert len(digests) == 2                      # v1 + v2 covered
+    assert all(len(h) == 64 for h in digests)     # sha256 hex each
 
 
 def test_float_rejected_by_guard():

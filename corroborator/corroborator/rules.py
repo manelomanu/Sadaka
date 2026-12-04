@@ -1,18 +1,18 @@
-"""NÚCLEO PURO del nodo detector. Invariante 1.
+"""PURE CORE of the detector node. Invariant 1.
 
-Este módulo NO importa red, ni cliente LLM, ni reloj (`time`/`datetime`), ni azar
-(`random`). Computa una (o varias) `EventProposal` SOLO desde `InstitutionalSignal`
-tipados más los `Criteria`. El principio heredado de Vokter: el modelo narra, las
-reglas deciden; aquí no hay modelo, solo reglas.
+This module imports NO network, no LLM client, no clock (`time`/`datetime`) and no
+randomness (`random`). It computes one (or several) `EventProposal`s ONLY from typed
+`InstitutionalSignal`s plus the `Criteria`. The principle inherited from Vokter: the
+model narrates, the rules decide; here there is no model, only rules.
 
-Regla v0 (terremotos): **≥2 fuentes institucionales INDEPENDIENTES (§2)** por encima
-del umbral que son el MISMO hecho físico, dentro de una ventana auto-contenida.
-No hay prensa en v0 (ver `zone.CrisisSpec.requires_press`): la corroboración por
-prensa (el 2+2 del §3b) es para las verticales con hecho disputado = v1.
+v0 rule (earthquakes): **≥2 INDEPENDENT institutional sources (§2)** above the
+threshold that are the SAME physical fact, within a self-contained window.
+There is no press in v0 (see `zone.CrisisSpec.requires_press`): press corroboration
+(the 2+2 of PROTOCOL §7) is for the verticals with a disputed fact = v1.
 
-"Mismo hecho" lo deciden los predicados enchufables de `zone.py` por tipo de crisis.
-La ventana es AUTO-CONTENIDA (lapso entre las citas), no relativa a un reloj: por eso
-cualquier nodo reproduce la misma decisión en cualquier momento.
+"Same fact" is decided by the pluggable predicates in `zone.py` per crisis type.
+The window is SELF-CONTAINED (the span between the citations), not relative to a clock:
+that is why any node reproduces the same decision at any time.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ _SECONDS_PER_DAY = 86_400
 
 def _cluster(signals: Sequence[InstitutionalSignal], same_zone, same_window,
              criteria: Criteria) -> List[List[InstitutionalSignal]]:
-    """Agrupa señales que son el MISMO hecho físico. Orden estable => determinista."""
+    """Groups signals that are the SAME physical fact. Stable order => deterministic."""
     ordered = sorted(signals, key=lambda s: (s.event_time, s.source, s.lat_udeg, s.lon_udeg))
     clusters: List[List[InstitutionalSignal]] = []
     for s in ordered:
@@ -52,7 +52,7 @@ def _cluster(signals: Sequence[InstitutionalSignal], same_zone, same_window,
 
 
 def _bbox_polygon(cluster: Sequence[InstitutionalSignal]) -> Tuple[Tuple[int, int], ...]:
-    """Zona publicada v0: caja envolvente (entera) de los epicentros corroborados."""
+    """Published zone v0: (integer) bounding box of the corroborated epicenters."""
     lats = [s.lat_udeg for s in cluster]
     lons = [s.lon_udeg for s in cluster]
     mnla, mxla, mnlo, mxlo = min(lats), max(lats), min(lons), max(lons)
@@ -68,13 +68,13 @@ def _within_span(ref_times: Sequence[int], window_days: int) -> bool:
 def evaluate(signals: Sequence[InstitutionalSignal],
              press: Sequence[PressReport],
              criteria: Criteria) -> Tuple[EventProposal, ...]:
-    # `press` se reserva para las verticales que exijan prensa (v1); en v0 se ignora.
+    # `press` is reserved for the verticals that require press (v1); in v0 it is ignored.
     spec = spec_for(criteria.crisis_type)
     if not spec.point_level:
         raise NotImplementedError(
             "los tipos agregados (conflicto) usan evaluate_conflict, no evaluate")
 
-    # Umbral: solo fuentes institucionales del tipo pedido por encima de la severidad.
+    # Threshold: only institutional sources of the requested type above the severity.
     inst = [s for s in signals
             if s.crisis_type == criteria.crisis_type and s.severity >= criteria.min_severity]
 
@@ -85,11 +85,11 @@ def evaluate(signals: Sequence[InstitutionalSignal],
             for s in cluster
         )
 
-        # ≥2 fuentes institucionales INDEPENDIENTES (§2).
+        # ≥2 INDEPENDENT institutional sources (§2).
         if independent_group_count(cites) < criteria.min_independent_institutional:
             continue
 
-        # Ventana auto-contenida (sin reloj).
+        # Self-contained window (no clock).
         if not _within_span([s.event_time for s in cluster], criteria.window_days):
             continue
 
@@ -102,13 +102,13 @@ def evaluate(signals: Sequence[InstitutionalSignal],
             criteria_version=criteria.version,
         ))
 
-    # Orden de salida determinista.
+    # Deterministic output order.
     proposals.sort(key=lambda pr: (pr.zone, tuple(c.source for c in pr.sources_cited)))
     return tuple(proposals)
 
 
 def _box_polygon(box: Tuple[int, int, int, int]) -> Tuple[Tuple[int, int], ...]:
-    """Polígono cerrado (5 puntos) de una caja (min_lat,min_lon,max_lat,max_lon)."""
+    """Closed polygon (5 points) of a box (min_lat,min_lon,max_lat,max_lon)."""
     mnla, mnlo, mxla, mxlo = box
     return ((mnla, mnlo), (mnla, mxlo), (mxla, mxlo), (mxla, mnlo), (mnla, mnlo))
 
@@ -144,34 +144,34 @@ def _candidate(sig: InstitutionalSignal, cites: Tuple[SourceCitation, ...],
 
 @dataclass(frozen=True)
 class ConflictFindings:
-    """Salida del camino de conflicto: lo auto-corroborado (>=2 componentes) y lo que
-    solo PROPONE (1 componente, revisión humana)."""
-    proposals: Tuple[RegionEventProposal, ...]   # auto-corroborado: UCDP+OCHA => v2
-    candidates: Tuple[EventCandidate, ...]        # UCDP solo o OCHA solo => candidato
+    """Output of the conflict path: what is self-corroborated (>=2 components) and what
+    only PROPOSES (1 component, human review)."""
+    proposals: Tuple[RegionEventProposal, ...]   # self-corroborated: UCDP+OCHA => v2
+    candidates: Tuple[EventCandidate, ...]        # UCDP alone or OCHA alone => candidate
 
 
 def evaluate_conflict(signals: Sequence[InstitutionalSignal],
                       criteria: Criteria) -> ConflictFindings:
-    """Corrobora el conflicto por COMPONENTES independientes (UCDP coordenadas + OCHA región).
+    """Corroborates the conflict by independent COMPONENTS (UCDP coordinates + OCHA region).
 
-    Regla de independencia uniforme (§2): >=2 componentes => auto-corrobora. OCHA es un
-    chequeo de realidad PER-EVENTO, no un cluster: se une a cada evento de UCDP por separado
-    y NUNCA fusiona provincias distintas (preserva la precisión).
+    Uniform independence rule (§2): >=2 components => self-corroborates. OCHA is a
+    PER-EVENT reality check, not a cluster: it is joined to each UCDP event separately
+    and NEVER merges distinct provinces (it preserves precision).
 
-    Emparejamiento OCHA = "mismo país, ventana solapada" por IDENTIDAD de país (`country_iso`),
-    NO por geometría de cajas: las cajas rectangulares de países vecinos se solapan en la
-    frontera, así que el solape geométrico corroboraría falsamente un conflicto de un país
-    estable con el plan del vecino (rompiendo el filtro de "sin plan => no auto-corrobora").
+    OCHA matching = "same country, overlapping window" by country IDENTITY (`country_iso`),
+    NOT by box geometry: the rectangular boxes of neighbouring countries overlap at the
+    border, so the geometric overlap would falsely corroborate a conflict in a stable
+    country with the neighbour's plan (breaking the "no plan => no self-corroboration" filter).
 
-    La zona del evento es SIEMPRE la caja de coordenadas (UCDP), no la de región (regla de
-    zona-al-corroborar). Puro: sin red, sin reloj.
+    The event zone is ALWAYS the coordinate box (UCDP), not the region one (the
+    zone-at-corroboration rule). Pure: no network, no clock.
     """
     spec = spec_for(criteria.crisis_type)
     inst = [s for s in signals if s.crisis_type == criteria.crisis_type]
     aggregated = spec.aggregate(inst, criteria)
 
-    # Coordenadas (UCDP): pasan el umbral de muertos. Región (OCHA): pasan por EXISTENCIA
-    # (un plan activo ES la señal; el umbral de muertos no aplica a una caja de país).
+    # Coordinates (UCDP): they pass the death threshold. Region (OCHA): they pass by EXISTENCE
+    # (an active plan IS the signal; the death threshold does not apply to a country box).
     coord = [s for s in aggregated if not s.region_code and s.severity >= criteria.min_severity]
     region = [s for s in aggregated if s.region_code]
 
@@ -190,25 +190,25 @@ def evaluate_conflict(signals: Sequence[InstitutionalSignal],
         if components >= criteria.min_independent_institutional:
             for r in corrob:
                 used_region.add(id(r))
-            rc = min(r.region_code for r in corrob)              # corroborante determinista
+            rc = min(r.region_code for r in corrob)              # deterministic corroborator
             rtv = next(r.region_table_version for r in corrob if r.region_code == rc)
             proposals.append(RegionEventProposal(
                 schema_version=REGION_PROPOSAL_SCHEMA_VERSION,
                 crisis_type=criteria.crisis_type,
-                zone=_box_polygon(c.box()),                       # caja de COORDENADAS (fina)
+                zone=_box_polygon(c.box()),                       # COORDINATE box (fine)
                 threshold_severity=criteria.min_severity,
                 sources_cited=tuple(sorted(cites, key=lambda z: z.source)),
                 criteria_version=criteria.version,
                 region_code=rc,
                 region_table_version=rtv,
-                conflict_id=c.group_id,                           # identidad del conflicto (UCDP)
-                subregion=c.subregion,                            # provincia del evento (adm_1)
+                conflict_id=c.group_id,                           # conflict identity (UCDP)
+                subregion=c.subregion,                            # event province (adm_1)
             ))
         else:
             candidates.append(_candidate(c, cites, components, start, end, criteria,
                                          spec.requires_press))
 
-    # OCHA solo (plan activo en un país sin evento de UCDP) => propone (1 componente).
+    # OCHA alone (an active plan in a country with no UCDP event) => proposes (1 component).
     for r in region:
         if id(r) not in used_region:
             candidates.append(_candidate(r, (_cite(r),), 1, r.interval()[0], r.interval()[1],
@@ -222,8 +222,8 @@ def evaluate_conflict(signals: Sequence[InstitutionalSignal],
 def propose_candidates(signals: Sequence[InstitutionalSignal],
                        press: Sequence[PressReport],
                        criteria: Criteria) -> Tuple[EventCandidate, ...]:
-    """Compat: los CANDIDATOS del camino de conflicto (lo que PROPONE, no lo auto-corroborado).
+    """Compat: the CANDIDATES of the conflict path (what it PROPOSES, not the self-corroborated).
 
-    `press` queda reservado (invariante 5, v1); en conflicto OCHA sustituye a la prensa como
-    corroboración, así que no se consume aquí."""
+    `press` stays reserved (invariant 5, v1); in conflict OCHA replaces the press as
+    corroboration, so it is not consumed here."""
     return evaluate_conflict(signals, criteria).candidates

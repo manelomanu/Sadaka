@@ -1,11 +1,11 @@
-"""Adaptador FDSNWS-event (formato 'text'). Un adaptador, dos endpoints.
+"""FDSNWS-event adapter ('text' format). One adapter, two endpoints.
 
-El PARSEO es puro y testeable con fixtures guardados; solo `fetch_raw` toca la red.
-Cuantiza EN EL BORDE: coordenadas a micro-grados enteros y magnitud x10 entera, con
-`round` determinista — así el núcleo y el expediente nunca ven un float.
+PARSING is pure and testable with saved fixtures; only `fetch_raw` touches the network.
+It quantizes AT THE EDGE: coordinates to integer micro-degrees and magnitude x10 as an
+integer, with deterministic `round` — so the core and the dossier never see a float.
 
-Tiempos: `fromisoformat(...).replace(tzinfo=utc).timestamp()`. NUNCA `.timestamp()`
-ingenuo (usaría la TZ local). Los tiempos FDSNWS son UTC.
+Times: `fromisoformat(...).replace(tzinfo=utc).timestamp()`. NEVER a naive
+`.timestamp()` (it would use the local TZ). FDSNWS times are UTC.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from .allowlist import build_opener, check_allowed
 
 
 def content_hash_of(raw: bytes) -> str:
-    """sha256 del cuerpo crudo: el 'hash del contenido ese día' del §3b."""
+    """sha256 of the raw body: the 'hash of the content that day'."""
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -38,8 +38,8 @@ def _q_mag_x10(mag: str) -> int:
 
 
 def parse_text(raw: bytes, *, source: str, content_hash: str) -> List[InstitutionalSignal]:
-    """Parsea FDSNWS-event 'text' (pipe) por NOMBRE de columna (no por posición):
-    absorbe la columna extra EventType de GEOFON y los campos vacíos."""
+    """Parses FDSNWS-event 'text' (pipe) by column NAME (not by position):
+    it absorbs GEOFON's extra EventType column and empty fields."""
     header: Optional[List[str]] = None
     out: List[InstitutionalSignal] = []
     for line in raw.decode("utf-8").splitlines():
@@ -67,7 +67,7 @@ def parse_text(raw: bytes, *, source: str, content_hash: str) -> List[Institutio
             lon_udeg=_q_udeg(lon),
             severity=_q_mag_x10(mag),
             content_hash=content_hash,
-            derives_from=(),   # USGS y GEOFON son primarias (§2)
+            derives_from=(),   # USGS and GEOFON are primaries (§2)
         ))
     return out
 
@@ -88,8 +88,8 @@ def build_query_url(source: str, *, min_magnitude, start: str, end: str,
 
 def fetch_raw(url: str, *, allowed_hosts: FrozenSet[str] = ALLOWED_HOSTS,
               timeout: int = 30) -> bytes:
-    check_allowed(url, allowed_hosts)                 # valida la URL inicial
-    with build_opener(allowed_hosts).open(url, timeout=timeout) as resp:  # redirects validados
+    check_allowed(url, allowed_hosts)                 # validates the initial URL
+    with build_opener(allowed_hosts).open(url, timeout=timeout) as resp:  # validated redirects
         return resp.read()
 
 

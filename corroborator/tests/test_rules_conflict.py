@@ -1,9 +1,9 @@
-"""Conflicto v0 (UCDP): agregación pura + candidatos para revisión humana.
+"""Conflict v0 (UCDP): pure aggregation + candidates for human review.
 
-Verifica el MEOLLO ratificado: agrupar por (conflict_new_id, adm_1), caja = huella
-RECIENTE en-ventana, PARTIR por adm_1 en eventos distintos, umbral = suma de muertos,
-y "propone pero NO auto-corrobora" (UCDP solo = 1 componente; además exige prensa).
-Núcleo puro: sin red, sin reloj.
+It verifies the ratified CRUX: group by (conflict_new_id, adm_1), box = RECENT
+in-window footprint, SPLIT by adm_1 into distinct events, threshold = sum of deaths,
+and "proposes but does NOT self-corroborate" (UCDP alone = 1 component; it also requires press).
+Pure core: no network, no clock.
 """
 import pathlib
 from dataclasses import replace
@@ -24,65 +24,65 @@ def _incidents():
 
 def test_aggregate_groups_by_conflict_and_adm1():
     agg = conflict_aggregate(_incidents(), CRITERIA)
-    # 3 grupos (conflicto 309, partido por adm_1): West Kordofan, Wadi Fira, Blue Nile.
-    # El grupo de adm_1 vacío desaparece: lo quita el filtro de precisión en el borde.
+    # 3 groups (conflict 309, split by adm_1): West Kordofan, Wadi Fira, Blue Nile.
+    # The empty-adm_1 group disappears: the precision filter at the edge removes it.
     keys = {(s.group_id, s.subregion) for s in agg}
     assert ("309", "West Kordofan state") in keys
     assert ("309", "Wadi Fira province") in keys
     assert ("309", "Blue Nile state") in keys
     assert len(agg) == 3
-    assert all(s.subregion for s in agg)          # ningún grupo con adm_1 vacío
+    assert all(s.subregion for s in agg)          # no group with empty adm_1
 
 
 def test_west_kordofan_is_one_event_with_summed_deaths_and_recent_bbox():
     agg = {s.subregion: s for s in conflict_aggregate(_incidents(), CRITERIA)}
     wk = agg["West Kordofan state"]
-    assert wk.severity == 55                      # 42+4+5+4 (el where_prec=5 de 12 muertos cae)
-    assert wk.box() == (11_333_330, 27_350_000, 13_101_790, 29_226_030)   # bbox en-ventana
+    assert wk.severity == 55                      # 42+4+5+4 (the 12-death where_prec=5 one drops)
+    assert wk.box() == (11_333_330, 27_350_000, 13_101_790, 29_226_030)   # in-window bbox
     assert wk.interval() == (1_790_812_800, 1_792_627_200)                 # [min start, max end]
-    assert wk.lat_udeg == 12_217_560 and wk.lon_udeg == 28_288_015         # centro (entero)
+    assert wk.lat_udeg == 12_217_560 and wk.lon_udeg == 28_288_015         # center (integer)
 
 
 def test_adm1_split_yields_separate_candidates_not_one_country_box():
-    # Umbral bajo: cada adm_1 por encima del piso es un candidato DISTINTO (zona fina).
+    # Low threshold: each adm_1 above the floor is a DISTINCT candidate (fine zone).
     low = replace(CRITERIA, min_severity=1)
     cands = propose_candidates(_incidents(), [], low)
     subs = sorted(c.subregion for c in cands)
     assert "West Kordofan state" in subs
     assert "Blue Nile state" in subs
-    # Ninguna zona abarca el país entero: cada candidato es una caja de adm_1.
+    # No zone spans the whole country: each candidate is an adm_1 box.
     for c in cands:
         assert c.crisis_type == "conflict"
         assert len(c.zone) == 5
 
 
 def test_threshold_is_sum_of_deaths_in_window():
-    # Con el piso v0 (25), solo West Kordofan (67) supera; los adm_1 flojos caen.
+    # With the v0 floor (25), only West Kordofan (67) clears it; the weak adm_1s drop.
     cands = propose_candidates(_incidents(), [], CRITERIA)
     assert [c.subregion for c in cands] == ["West Kordofan state"]
     assert cands[0].total_severity == 55
 
 
 def test_proposes_but_does_not_auto_corroborate():
-    # UCDP solo => 1 componente independiente => propone, no auto-corrobora (necesita OCHA).
-    # El conflicto ya NO exige prensa: OCHA es el 2º componente (chequeo de realidad).
+    # UCDP alone => 1 independent component => proposes, does not self-corroborate (needs OCHA).
+    # Conflict NO longer requires press: OCHA is the 2nd component (reality check).
     cands = propose_candidates(_incidents(), [], CRITERIA)
     c = cands[0]
     assert c.independent_components == 1
     assert c.requires_press is False
     assert c.auto_corroborable is False
-    assert c.independence_version                 # el grafo versionado entra en el candidato
+    assert c.independence_version                 # the versioned graph enters the candidate
 
 
 def test_candidate_is_traceable_to_named_ucdp_conflict():
     c = propose_candidates(_incidents(), [], CRITERIA)[0]
-    assert c.conflict_id == "309"                 # id trazable (conflict_new_id)
-    assert c.label                                 # nombre humano (conflict_name) no vacío
+    assert c.conflict_id == "309"                 # traceable id (conflict_new_id)
+    assert c.label                                 # human name (conflict_name) non-empty
 
 
 def test_sustained_conflict_spanning_more_than_window_is_not_dropped():
-    # Incidentes del MISMO (conflicto, adm_1) repartidos en 40 días: es un conflicto
-    # SOSTENIDO, justo lo que queremos — no debe caer por "span > window_days".
+    # Incidents of the SAME (conflict, adm_1) spread over 40 days: it is a SUSTAINED
+    # conflict, exactly what we want — it must not drop because of "span > window_days".
     from corroborator.schemas import CONFLICT, InstitutionalSignal
     day = 86_400
     base = 1_790_000_000
@@ -91,16 +91,16 @@ def test_sustained_conflict_spanning_more_than_window_is_not_dropped():
                             lat_udeg=1_000_000, lon_udeg=2_000_000, severity=20,
                             content_hash="h", time_end=base + k * 10 * day,
                             group_id="900", label="Test war", subregion="Prov X", country="Z")
-        for k in range(5)                          # 0,10,20,30,40 días -> span 40d, suma 100
+        for k in range(5)                          # 0,10,20,30,40 days -> span 40d, sum 100
     ]
     cands = propose_candidates(inc, [], CRITERIA)
     assert len(cands) == 1
     assert cands[0].total_severity == 100
-    assert (cands[0].window_end - cands[0].window_start) == 40 * day   # ventana definitoria, no filtro
+    assert (cands[0].window_end - cands[0].window_start) == 40 * day   # definitional window, not a filter
 
 
 def test_pure_and_stable_under_input_reordering():
     inc = _incidents()
     a = propose_candidates(inc, [], CRITERIA)
     b = propose_candidates(list(reversed(inc)), [], CRITERIA)
-    assert a == b                                 # determinista (orden de salida estable)
+    assert a == b                                 # deterministic (stable output order)

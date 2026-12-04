@@ -1,13 +1,13 @@
-"""Expediente determinista. Invariante 2.
+"""Deterministic dossier. Invariant 2.
 
-Canonicaliza la `EventProposal` a bytes RFC 8785 (JCS) y la sella con sha256.
-Con nuestro conjunto de tipos (int / str ASCII en claves / bool / null / array /
-object, SIN floats), `json.dumps` ordenado por claves es equivalente a RFC 8785:
-las claves son ASCII, así que su orden por punto de código == orden por unidades
-UTF-16 que exige JCS. Se verifica que no entren floats ni claves no-ASCII.
+Canonicalizes the `EventProposal` to RFC 8785 (JCS) bytes and seals it with sha256.
+With our set of types (int / ASCII str in keys / bool / null / array / object,
+NO floats), key-sorted `json.dumps` is equivalent to RFC 8785: the keys are ASCII,
+so their code-point order == the UTF-16 code-unit order JCS requires. It is
+verified that no floats and no non-ASCII keys get in.
 
-Aquí termina la Fase A: bytes canónicos + digest. La FIRMA (clave Nostr) y la
-publicación son Fase B/C.
+Phase A ends here: canonical bytes + digest. The SIGNATURE (Nostr key) and
+publication are Phase B/C.
 """
 from __future__ import annotations
 
@@ -18,14 +18,14 @@ from typing import Any, Union
 
 from .schemas import Confirmation, EventProposal, RegionEventProposal
 
-# Fuente ÚNICA de canonicalización (núcleo). El borde NO debe tener otra: dos
-# canonicalizadores divergen y rompen la verificación entre nodos.
+# The SINGLE source of canonicalization (core). The edge must NOT have another: two
+# canonicalizers diverge and break verification between nodes.
 Canonical = Union[EventProposal, RegionEventProposal, Confirmation]
 
 
 def _plain(obj: Any) -> Any:
-    """Convierte a estructura simple y RECHAZA lo que rompería el determinismo."""
-    if isinstance(obj, bool):            # antes que int: bool es subclase de int
+    """Converts to a plain structure and REJECTS whatever would break determinism."""
+    if isinstance(obj, bool):            # before int: bool is a subclass of int
         return obj
     if isinstance(obj, int):
         return obj

@@ -1,4 +1,4 @@
-"""Regla de confirmación pura: tolerancia del predicado, match/reject, ambigüedad."""
+"""Pure confirmation rule: predicate tolerance, match/reject, ambiguity."""
 from corroborator.config import V0_EARTHQUAKE_CRITERIA as C
 from corroborator.confirmation import confirm, events_match
 from corroborator.schemas import (
@@ -14,7 +14,7 @@ _T = 1_782_600_000
 
 
 def _event(lat_udeg, lon_udeg, t=_T, *, version=C.version, ctype=EARTHQUAKE):
-    # bbox degenerada: el centro es el propio punto.
+    # degenerate bbox: the center is the point itself.
     cites = (SourceCitation("USGS", 70, t, "h" * 64, ()),
              SourceCitation("GEOFON", 70, t, "g" * 64, ()))
     return EventProposal(schema_version=1, crisis_type=ctype, zone=((lat_udeg, lon_udeg),),
@@ -49,7 +49,7 @@ def test_confirm_matches_own_event():
 
 def test_confirm_rejects_when_no_own_event_matches():
     own = [_event(0, 0, _T)]
-    incoming = _event(53_704_800, 157_992_800, _T)  # lejísimos de lo que yo corroboré
+    incoming = _event(53_704_800, 157_992_800, _T)  # very far from what I corroborated
     r = confirm(incoming, own, C)
     assert r.status == REJECTED and r.candidates == 0
 
@@ -61,10 +61,10 @@ def test_confirm_rejects_on_criteria_version_mismatch():
 
 
 def test_ambiguous_confirms_against_closest():
-    # Dos eventos propios separados (~150 km); la entrante casa con AMBOS, más cerca del 1º.
+    # Two separate own events (~150 km); the incoming one matches BOTH, closer to the 1st.
     e1 = _event(0, 0, _T)
     e2 = _event(0, _km_to_udeg(150), _T)
-    incoming = _event(0, _km_to_udeg(70), _T)  # 70 km de e1, 80 km de e2
+    incoming = _event(0, _km_to_udeg(70), _T)  # 70 km from e1, 80 km from e2
     r = confirm(incoming, [e1, e2], C)
     assert r.status == CONFIRMED and r.candidates == 2 and r.ambiguous
-    assert r.matched_point == (0, 0)  # el más cercano (e1)
+    assert r.matched_point == (0, 0)  # the closest (e1)

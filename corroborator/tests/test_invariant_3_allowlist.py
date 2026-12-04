@@ -1,4 +1,4 @@
-"""Invariante 3 — allowlist dura + redirect-hacia-fuera rechazado (adversarial)."""
+"""Invariant 3 — hard allowlist + off-list redirect rejected (adversarial)."""
 import email.message
 import urllib.request
 
@@ -23,11 +23,11 @@ def test_allows_listed_https_hosts():
 
 def test_rejects_offlist_and_ssrf_tricks():
     assert not is_allowed("https://evil.com/x", ALLOWED_HOSTS)
-    # subdominio engañoso: foo.evil.com NO es earthquake.usgs.gov
+    # deceptive subdomain: foo.evil.com is NOT earthquake.usgs.gov
     assert not is_allowed("https://earthquake.usgs.gov.evil.com/x", ALLOWED_HOSTS)
-    # truco de userinfo: el host real es evil.com
+    # userinfo trick: the real host is evil.com
     assert not is_allowed("https://earthquake.usgs.gov@evil.com/x", ALLOWED_HOSTS)
-    # degradación a http
+    # downgrade to http
     assert not is_allowed("http://earthquake.usgs.gov/x", ALLOWED_HOSTS)
 
 
@@ -37,7 +37,7 @@ def test_check_allowed_raises_cleanly_offlist():
 
 
 def _redirect(newurl):
-    """Invoca redirect_request del handler como lo haría urllib ante un 302."""
+    """Invokes the handler's redirect_request as urllib would on a 302."""
     handler = _AllowlistRedirectHandler(ALLOWED_HOSTS)
     req = urllib.request.Request(OK)
     return handler.redirect_request(req, fp=None, code=302, msg="Found",

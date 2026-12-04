@@ -1,15 +1,15 @@
-"""Especificación enchufable por tipo de crisis: predicados + si exige prensa.
+"""Pluggable specification per crisis type: predicates + whether it requires press.
 
-Condición de diseño dura (../DESIGN.md): añadir una vertical nueva (conflicto,
-hambre) NO debe requerir reescribir el núcleo; solo registrar aquí su `CrisisSpec`.
+Hard design condition (../DESIGN.md): adding a new vertical (conflict, hunger)
+must NOT require rewriting the core; only registering its `CrisisSpec` here.
 
-El requisito de prensa es **por tipo de crisis, no global** (resuelve el choque con
-§3b): un terremoto no es un hecho en disputa — USGS + GEOFON de acuerdo YA es el
-evento, y exigir prensa no añade nada. La corroboración por prensa (el 2+2 del §3b)
-existe para crisis donde el hecho se niega o se silencia (conflicto, hambre) = v1.
+The press requirement is **per crisis type, not global**: an earthquake is not a
+disputed fact — USGS + GEOFON in agreement is ALREADY the event, and requiring press
+adds nothing. Press corroboration (the 2+2 of PROTOCOL §7) exists for crises where
+the fact is denied or silenced (conflict, hunger) = v1.
 
-Todo es aritmética ENTERA: la decisión de agrupación es idéntica entre nodos
-(protege el invariante 2 y la re-evaluación), no solo los bytes del expediente.
+Everything is INTEGER arithmetic: the grouping decision is identical across nodes
+(it protects invariant 2 and re-evaluation), not just the dossier bytes.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from .schemas import Criteria, InstitutionalSignal, CONFLICT, EARTHQUAKE
 
 
 def _km_to_udeg(km: int) -> int:
-    """km -> micro-grados (aprox: 1 grado de latitud ~ 111 km). Entero."""
+    """km -> micro-degrees (approx: 1 degree of latitude ~ 111 km). Integer."""
     return km * 1_000_000 // 111
 
 
@@ -32,22 +32,21 @@ class TimePredicate(Protocol):
     def __call__(self, a: InstitutionalSignal, b: InstitutionalSignal, c: Criteria) -> bool: ...
 
 
-# --- Primitivas universales de emparejamiento (zona + ventana) --------------
-# Zona = CAJA (min_lat, min_lon, max_lat, max_lon) en µ° enteros.
-# Ventana = INTERVALO (inicio, fin) en segundos epoch enteros.
-# Todo ENTERO y determinista entre nodos: sin floats, sin polígonos, sin geocoding.
-# El terremoto es el caso DEGENERADO (caja-punto, intervalo-punto).
-#   Box      = (min_lat, min_lon, max_lat, max_lon)  en µ° enteros
-#   Interval = (inicio, fin)                          en segundos epoch enteros
+# --- Universal matching primitives (zone + window) ---------------------------
+# Zone = BOX (min_lat, min_lon, max_lat, max_lon) in integer µ°.
+# Window = INTERVAL (start, end) in integer epoch seconds.
+# All INTEGER and deterministic across nodes: no floats, no polygons, no geocoding.
+# The earthquake is the DEGENERATE case (point-box, point-interval).
+#   Box      = (min_lat, min_lon, max_lat, max_lon)  in integer µ°
+#   Interval = (start, end)                           in integer epoch seconds
 
 
 def boxes_within(a, b, km_tol: int) -> bool:
-    """¿Se solapan las cajas inflando el HUECO por la tolerancia (gap por-eje ≤ tol)?
+    """Do the boxes overlap after inflating the GAP by the tolerance (per-axis gap ≤ tol)?
 
-    La tolerancia se aplica UNA vez al hueco (equivale a inflar una caja por `tol` y
-    testear solape), NO a cada caja: así las cajas-punto dan |Δlat|≤t ∧ |Δlon|≤t, que
-    es EXACTAMENTE el emparejamiento sísmico de hoy. Para cajas grandes = solape de
-    regiones con holgura.
+    The tolerance is applied ONCE to the gap (equivalent to inflating one box by `tol` and
+    testing overlap), NOT to each box: that way point-boxes give |Δlat|≤t ∧ |Δlon|≤t, which
+    is EXACTLY today's seismic matching. For large boxes = region overlap with slack.
     """
     t = _km_to_udeg(km_tol)
     amnla, amnlo, amxla, amxlo = a
@@ -58,11 +57,11 @@ def boxes_within(a, b, km_tol: int) -> bool:
 
 
 def intervals_within(a, b, s_tol: int) -> bool:
-    """Solape de intervalos [inicio, fin] inflando el hueco por `s_tol`."""
+    """Overlap of [start, end] intervals after inflating the gap by `s_tol`."""
     return (a[0] - s_tol <= b[1]) and (b[0] - s_tol <= a[1])
 
 
-# Envoltorios degenerados (punto): el clustering de Fase B sigue IDÉNTICO.
+# Degenerate (point) wrappers: Phase B clustering stays IDENTICAL.
 def within_zone_points(lat_a: int, lon_a: int, lat_b: int, lon_b: int,
                        spatial_tol_km: int) -> bool:
     return boxes_within((lat_a, lon_a, lat_a, lon_a),
@@ -81,9 +80,9 @@ def earthquake_same_window(a: InstitutionalSignal, b: InstitutionalSignal, c: Cr
     return within_origin_window(a.event_time, b.event_time, c.temporal_tol_s)
 
 
-# --- Conflicto: predicados sobre CAJA+INTERVALO (no degenerados) -------------
-# Mismo código universal que el sismo: solo cambian las entradas (caja/intervalo en
-# vez de punto) y las tolerancias por-tipo. El sismo NO se toca.
+# --- Conflict: predicates over BOX+INTERVAL (non-degenerate) ----------------
+# The same universal code as the quake: only the inputs change (box/interval instead
+# of point) and the per-type tolerances. The quake is NOT touched.
 
 def conflict_same_zone(a: InstitutionalSignal, b: InstitutionalSignal, c: Criteria) -> bool:
     return boxes_within(a.box(), b.box(), c.spatial_tol_km)
@@ -93,11 +92,11 @@ def conflict_same_window(a: InstitutionalSignal, b: InstitutionalSignal, c: Crit
     return intervals_within(a.interval(), b.interval(), c.temporal_tol_s)
 
 
-# --- Agregación enchufable por tipo -----------------------------------------
-# Un `AggregateFn` pliega señales CRUDAS (incidentes punto) en señales de evento
-# (caja+intervalo). Vive en el NÚCLEO PURO (invariante 1: "agregación y umbral son
-# regla pura"); el borde solo cuantiza. El default es identidad (el sismo ya es
-# nivel-evento: cada seísmo es su propia señal, no se agrega).
+# --- Pluggable aggregation per type -----------------------------------------
+# An `AggregateFn` folds RAW signals (point incidents) into event signals
+# (box+interval). It lives in the PURE CORE (invariant 1: "aggregation and threshold are
+# a pure rule"); the edge only quantizes. The default is identity (the quake is already
+# event-level: each quake is its own signal, nothing is aggregated).
 
 AggregateFn = Callable[[Sequence[InstitutionalSignal], Criteria], List[InstitutionalSignal]]
 
@@ -107,18 +106,18 @@ def _identity_aggregate(signals: Sequence[InstitutionalSignal], c: Criteria) -> 
 
 
 def conflict_aggregate(signals: Sequence[InstitutionalSignal], c: Criteria) -> List[InstitutionalSignal]:
-    """Pliega incidentes de UCDP en eventos de conflicto, DETERMINISTA y puro.
+    """Folds UCDP incidents into conflict events, DETERMINISTIC and pure.
 
-    Clave de agrupación = (source, group_id=conflict_new_id, subregion=adm_1): la propia
-    fuente decide qué es "un conflicto" (sin radio arbitrario), y se PARTE por adm_1 para
-    que la zona sea fina (quien está "en la zona" cobra; una caja-país dejaría cobrar a
-    cualquiera del país). La caja es la huella RECIENTE: sale solo de los incidentes que
-    el borde ya filtró a la ventana. `severity` = suma de muertos `best`. Se agrupa por
-    fuente para NO sumar entre fuentes distintas (la corroboración cruzada UCDP+OCHA es
-    otro paso, el incremento siguiente).
+    Grouping key = (source, group_id=conflict_new_id, subregion=adm_1): the source itself
+    decides what "a conflict" is (no arbitrary radius), and it is SPLIT by adm_1 so the
+    zone is fine (whoever is "in the zone" gets paid; a country-box would let anyone in
+    the country claim). The box is the RECENT footprint: it comes only from the incidents
+    the edge already filtered to the window. `severity` = sum of `best` deaths. It is grouped
+    by source so as NOT to sum across distinct sources (the UCDP+OCHA cross-corroboration is
+    another step, the next increment).
 
-    Residual declarado: si un adm_1 es enorme, la caja hereda ese tamaño (UCDP no da nada
-    más fino de forma propia; afinar más necesitaría la tabla región->bbox, que es de OCHA).
+    Declared residual: if an adm_1 is huge, the box inherits that size (UCDP gives nothing
+    finer on its own; refining further would need the region->bbox table, which is OCHA's).
     """
     groups: Dict[tuple, List[InstitutionalSignal]] = {}
     for s in signals:
@@ -128,9 +127,9 @@ def conflict_aggregate(signals: Sequence[InstitutionalSignal], c: Criteria) -> L
     for key in sorted(groups):
         members = groups[key]
         source, group_id, subregion = key
-        # Caja = UNIÓN de las cajas de los miembros (`.box()`): para incidentes UCDP es
-        # punto -> bbox de puntos (igual que antes); para una señal OCHA ya traída con su
-        # caja de país (de la tabla), PRESERVA esa caja en vez de recomputarla de un centroide.
+        # Box = UNION of the members' boxes (`.box()`): for UCDP incidents it is
+        # point -> bbox of points (as before); for an OCHA signal already brought with its
+        # country box (from the table), it PRESERVES that box instead of recomputing it from a centroid.
         boxes = [m.box() for m in members]
         lat_min = min(b[0] for b in boxes)
         lon_min = min(b[1] for b in boxes)
@@ -142,10 +141,10 @@ def conflict_aggregate(signals: Sequence[InstitutionalSignal], c: Criteria) -> L
             source=source,
             crisis_type=members[0].crisis_type,
             event_time=t_start,
-            lat_udeg=(lat_min + lat_max) // 2,       # punto repr. = centro de caja (entero)
+            lat_udeg=(lat_min + lat_max) // 2,       # repr. point = box center (integer)
             lon_udeg=(lon_min + lon_max) // 2,
-            severity=sum(m.severity for m in members),   # UCDP: suma de muertos; OCHA: nº de planes
-            content_hash=members[0].content_hash,         # mismo fichero => mismo hash
+            severity=sum(m.severity for m in members),   # UCDP: sum of deaths; OCHA: number of plans
+            content_hash=members[0].content_hash,         # same file => same hash
             derives_from=members[0].derives_from,
             time_end=t_end,
             group_id=group_id,
@@ -165,19 +164,19 @@ def conflict_aggregate(signals: Sequence[InstitutionalSignal], c: Criteria) -> L
 class CrisisSpec:
     same_zone: ZonePredicate
     same_window: TimePredicate
-    requires_press: bool   # §3b: hecho disputado exige prensa (invariante 5). Conflicto: False
-                           # desde OCHA — OCHA es el 2º componente institucional que hace de
-                           # chequeo independiente de realidad, el papel que iba a hacer la prensa.
-    aggregate: AggregateFn = _identity_aggregate   # pliega incidentes->evento (identidad = sismo)
-    point_level: bool = True   # True = nivel-evento (sismo); False = agregado (conflicto)
+    requires_press: bool   # a disputed fact requires press (invariant 5). Conflict: False
+                           # since OCHA — OCHA is the 2nd institutional component acting as the
+                           # independent reality check, the role the press was going to play.
+    aggregate: AggregateFn = _identity_aggregate   # folds incidents->event (identity = quake)
+    point_level: bool = True   # True = event-level (quake); False = aggregated (conflict)
 
 
-# Registro enchufable por tipo de crisis.
+# Pluggable registry per crisis type.
 REGISTRY: Dict[str, CrisisSpec] = {
     EARTHQUAKE: CrisisSpec(earthquake_same_zone, earthquake_same_window, requires_press=False),
-    # Conflicto: caja+intervalo, agrega incidentes de UCDP; NO exige prensa — OCHA (plan
-    # humanitario activo) es el 2º componente independiente. UCDP solo = 1 componente =>
-    # propone; UCDP+OCHA = 2 componentes => auto-corrobora (EventProposal v2 de región).
+    # Conflict: box+interval, aggregates UCDP incidents; does NOT require press — OCHA (active
+    # humanitarian plan) is the 2nd independent component. UCDP alone = 1 component =>
+    # proposes; UCDP+OCHA = 2 components => self-corroborates (region EventProposal v2).
     CONFLICT: CrisisSpec(conflict_same_zone, conflict_same_window,
                          requires_press=False, aggregate=conflict_aggregate, point_level=False),
 }

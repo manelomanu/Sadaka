@@ -1,9 +1,9 @@
-"""Confirmación cross-node de conflicto (v2): un segundo nodo re-deriva de SUS fuentes.
+"""Cross-node conflict confirmation (v2): a second node re-derives from ITS sources.
 
-Un nodo confirma la RegionEventProposal v2 de otro SOLO si su propia re-derivación
-independiente (fetch UCDP+OCHA, ventana inyectada) produce un evento de >=2 componentes
-que casa por identidad (mismo país + solape de caja UCDP + ventana). Rechazo ESTRICTO si
-solo alcanza 1 componente.
+A node confirms another's RegionEventProposal v2 ONLY if its own independent
+re-derivation (UCDP+OCHA fetch, injected window) produces an event of >=2 components
+that matches by identity (same country + UCDP box overlap + window). STRICT rejection if
+it only reaches 1 component.
 """
 import json
 import pathlib
@@ -37,7 +37,7 @@ def _a_conflict_proposal_raw():
     return canonical_bytes(props[0])
 
 
-# --- Stubs de fetch (allowlist propio) — devuelven los fixtures con la ventana dada ---
+# --- Fetch stubs (own allowlist) — they return the fixtures with the given window ---
 def _ucdp_stub(dataset_file, *, window_start, window_end):
     return parse_csv(UCDP_RAW, content_hash=uh(UCDP_RAW),
                      window_start=window_start, window_end=window_end)
@@ -66,22 +66,22 @@ def test_second_node_with_same_fetch_confirms():
 
 
 def test_node_without_ocha_plan_rejects_strict():
-    # Ve el conflicto en UCDP pero NO el plan OCHA => 1 componente => no es propuesta propia
-    # => rechazo estricto (un CONFIRMED exige reproducir los >=2 componentes).
+    # It sees the conflict in UCDP but NOT the OCHA plan => 1 component => not an own proposal
+    # => strict rejection (a CONFIRMED requires reproducing the >=2 components).
     r = _confirm(_a_conflict_proposal_raw(), ocha_fetch=_ocha_empty)
     assert r.status == REJECTED
 
 
 def test_mendacious_zone_does_not_force_confirm():
     d = json.loads(_a_conflict_proposal_raw())
-    d["zone"] = [[0, 0]]                       # miente: provincia donde no corroboré nada
+    d["zone"] = [[0, 0]]                       # lies: a province where I corroborated nothing
     r = _confirm(json.dumps(d).encode())
     assert r.status == REJECTED
 
 
 def test_mendacious_country_rejected():
     d = json.loads(_a_conflict_proposal_raw())
-    d["region_code"] = "YEM"                   # miente el país (mi evento Sudán no casa YEM)
+    d["region_code"] = "YEM"                   # lies about the country (my Sudan event does not match YEM)
     r = _confirm(json.dumps(d).encode())
     assert r.status == REJECTED
 
@@ -93,7 +93,7 @@ def test_criteria_version_mismatch_rejected():
     assert r.status == REJECTED
 
 
-# --- Regresión: el agujero cross-event que cierra este incremento ------------
+# --- Regression: the cross-event hole this increment closes -------------------
 def _ocha_sdn():
     box = REGION_BBOX_TABLE["SDN"]
     return InstitutionalSignal(
@@ -107,20 +107,20 @@ def _ocha_sdn():
 
 
 def test_sibling_conflict_in_same_province_does_not_confirm():
-    """EL agujero: un nodo que derivó un conflicto HERMANO (otro conflict_id, misma
-    provincia/país/caja) NO debe confirmar la propuesta del conflicto objetivo."""
+    """THE hole: a node that derived a SIBLING conflict (another conflict_id, same
+    province/country/box) must NOT confirm the target conflict's proposal."""
     ucdp = parse_csv(UCDP_RAW, content_hash=uh(UCDP_RAW),
                      window_start=WIN[0], window_end=WIN[1])
-    wk = [s for s in ucdp if s.subregion == "West Kordofan state"]   # conflicto real 309
+    wk = [s for s in ucdp if s.subregion == "West Kordofan state"]   # real conflict 309
     assert wk
-    # Propuesta OBJETIVO: conflicto 309 en West Kordofan (+ OCHA Sudán).
+    # TARGET proposal: conflict 309 in West Kordofan (+ OCHA Sudan).
     target = evaluate_conflict(wk + [_ocha_sdn()], CC).proposals
     assert target and target[0].conflict_id == "309"
-    # Nodo que SOLO vio un conflicto HERMANO 777 en la MISMA provincia (misma caja).
+    # A node that ONLY saw a SIBLING conflict 777 in the SAME province (same box).
     sibling = [replace(s, group_id="777") for s in wk]
     own = evaluate_conflict(sibling + [_ocha_sdn()], CC).proposals
     assert own and own[0].conflict_id == "777"
-    # Antes (match por país+caja) confirmaba; ahora la identidad por-conflicto RECHAZA.
+    # Before (match by country+box) it confirmed; now the per-conflict identity REJECTS.
     assert confirm_conflict(target[0], own, CC).status == REJECTED
-    # Sanity: el conflicto CORRECTO (own = 309) sí confirma.
+    # Sanity: the CORRECT conflict (own = 309) does confirm.
     assert confirm_conflict(target[0], target, CC).status == CONFIRMED

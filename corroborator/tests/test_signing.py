@@ -1,4 +1,4 @@
-"""Derivación de identidad y firma tras la interfaz fina."""
+"""Identity derivation and signing behind the thin interface."""
 import secrets
 
 from corroborator.sources import _bip340

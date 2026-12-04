@@ -1,15 +1,14 @@
-"""Eventos Nostr (NIP-01). BORDE: envuelve/firma el contenido CANÓNICO del núcleo.
+"""Nostr events (NIP-01). EDGE: wraps/signs the core's CANONICAL content.
 
-El `content` firmado son los bytes JCS del núcleo (fuente única: `dossier`). El id de
-NIP-01 NO es JCS: es sha256 de la serialización propia de NIP-01 del array
-[0, pubkey, created_at, kind, tags, content] — sin espacios, posicional, y con solo
-estos escapes en las cadenas: \\n \\" \\\\ \\r \\t \\b \\f. Son DOS serializaciones
-distintas (JCS para el payload, NIP-01 para el id); aquí se implementa la de NIP-01.
+The signed `content` is the core's JCS bytes (single source: `dossier`). The NIP-01
+id is NOT JCS: it is sha256 of NIP-01's own serialization of the array
+[0, pubkey, created_at, kind, tags, content] — no spaces, positional, and with only
+these escapes in strings: \\n \\" \\\\ \\r \\t \\b \\f. They are TWO distinct
+serializations (JCS for the payload, NIP-01 for the id); the NIP-01 one is implemented here.
 
-Eventos REGULARES (append-only): Propuesta y Confirmación con kinds distintos para que
-un consumidor pueda suscribirse por tipo. Los tags son pistas de índice/filtrado; un
-lector casa Propuesta↔Confirmación por el predicado de proximidad de Fase C, NUNCA por
-igualdad de tag.
+REGULAR (append-only) events: Proposal and Confirmation with distinct kinds so that
+a consumer can subscribe by type. Tags are index/filter hints; a reader matches
+Proposal↔Confirmation by the Phase C proximity predicate, NEVER by tag equality.
 """
 from __future__ import annotations
 
@@ -22,13 +21,13 @@ from corroborator.schemas import Confirmation, EventProposal, RegionEventProposa
 from . import _bip340
 from .signing import Signer
 
-# Kinds (rango regular 1000–9999, provisionales; se fijan en el checkpoint).
+# Kinds (regular range 1000–9999, provisional; fixed at the checkpoint).
 KIND_PROPOSAL = 1314
 KIND_CONFIRMATION = 1315
 
 
 def _escape(s: str) -> str:
-    """Escape de cadenas de NIP-01: SOLO estos caracteres, nada más."""
+    """NIP-01 string escaping: ONLY these characters, nothing else."""
     out: List[str] = []
     for ch in s:
         if ch == '"':
@@ -74,8 +73,8 @@ def build_event(signer: Signer, *, kind: int, tags: List[List[str]],
 
 
 def verify_event(evt: Dict) -> bool:
-    """Verifica id (serialización NIP-01) + firma schnorr. Autentica AL AUTOR;
-    NO dice que el contenido sea verdad (eso lo decide la confirmación de Fase C)."""
+    """Verifies id (NIP-01 serialization) + schnorr signature. It authenticates THE AUTHOR;
+    it does NOT say the content is true (that is decided by the Phase C confirmation)."""
     try:
         ser = _serialize_for_id(evt["pubkey"], evt["created_at"], evt["kind"],
                                 evt["tags"], evt["content"])
@@ -90,8 +89,8 @@ def verify_event(evt: Dict) -> bool:
 
 def proposal_event(proposal: Union[EventProposal, RegionEventProposal], signer: Signer,
                    *, created_at: int) -> Dict:
-    # Mismo kind para v1 y v2 (append-only); `sv` como pista de índice para suscribir por
-    # versión. El contrato real va en el `content` (schema_version), nunca en el tag.
+    # Same kind for v1 and v2 (append-only); `sv` as an index hint to subscribe by
+    # version. The real contract goes in the `content` (schema_version), never in the tag.
     return build_event(
         signer, kind=KIND_PROPOSAL, created_at=created_at,
         tags=[["t", proposal.crisis_type], ["v", proposal.criteria_version],
@@ -103,7 +102,7 @@ def proposal_event(proposal: Union[EventProposal, RegionEventProposal], signer: 
 def confirmation_event(conf: Confirmation, signer: Signer, *, created_at: int,
                        proposal_event_id: str = "", proposer_pubkey: str = "") -> Dict:
     tags = [["t", conf.crisis_type], ["v", conf.criteria_version]]
-    if proposal_event_id:   # puntero NO-autoritativo a la propuesta (hilo/descubrimiento)
+    if proposal_event_id:   # NON-authoritative pointer to the proposal (thread/discovery)
         tags.append(["e", proposal_event_id])
     if proposer_pubkey:
         tags.append(["p", proposer_pubkey])

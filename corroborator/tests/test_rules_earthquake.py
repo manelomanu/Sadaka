@@ -1,7 +1,7 @@
-"""Reglas sísmicas v0 (solo institucional) + discriminador §2 (independencia).
+"""v0 seismic rules (institutional only) + §2 discriminator (independence).
 
-v0: terremoto = ≥2 primarias independientes del mismo hecho. La prensa NO interviene
-(es v1), así que se pasa a `evaluate` pero se ignora: las propuestas v0 no llevan
+v0: earthquake = ≥2 independent primaries of the same fact. The press does NOT take
+part (it is v1), so it is passed to `evaluate` but ignored: v0 proposals carry no
 `press_cited`.
 """
 from corroborator.schemas import PROPOSAL_SCHEMA_VERSION
@@ -18,22 +18,22 @@ def test_two_independent_sources_make_a_proposal():
     assert {c.source for c in p.sources_cited} == {"USGS", "GEOFON"}
     assert p.criteria_version == fx.CRITERIA.version
     assert p.threshold_severity == fx.CRITERIA.min_severity
-    # El expediente v0 NO tiene campo de prensa.
+    # The v0 dossier has NO press field.
     assert not hasattr(p, "press_cited")
-    # Polígono: 5 puntos (caja cerrada), todo entero.
+    # Polygon: 5 points (closed box), all integer.
     assert len(p.zone) == 5
     assert all(isinstance(v, int) for pt in p.zone for v in pt)
 
 
 def test_proposal_emitted_without_any_press():
-    # Prueba clave del corte v0: sin NINGUNA prensa, el terremoto igualmente emite.
-    # (Si la prensa siguiera siendo obligatoria, Fase B nacería muerta.)
+    # Key test of the v0 cut: with NO press at all, the earthquake still emits.
+    # (If press were still mandatory, Phase B would be born dead.)
     props = evaluate([fx.USGS, fx.GEOFON], [], fx.CRITERIA)
     assert len(props) == 1
 
 
 def test_aggregator_alone_is_not_independent():
-    # USGS + GDACS(recomputa de USGS) => una sola fuente independiente => sin propuesta.
+    # USGS + GDACS(recomputes from USGS) => a single independent source => no proposal.
     assert evaluate([fx.USGS, fx.GDACS], fx.PRESS, fx.CRITERIA) == ()
 
 

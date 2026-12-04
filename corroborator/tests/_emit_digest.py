@@ -1,8 +1,8 @@
-"""Emite digests de expedientes (para el test de determinismo entre entornos).
+"""Emits dossier digests (for the cross-environment determinism test).
 
-Cubre AMBAS formas del contrato: la propuesta v1 (sismo) y la v2 de región
-(RegionEventProposal), para que el invariante 2 ejerza el tipo nuevo que se
-comparará entre nodos, no solo el sismo."""
+It covers BOTH shapes of the contract: the v1 proposal (quake) and the region v2
+(RegionEventProposal), so that invariant 2 exercises the new type that will be
+compared between nodes, not just the quake."""
 import sys
 
 from corroborator.dossier import digest
@@ -17,7 +17,7 @@ from tests import fixtures as fx
 props = evaluate([fx.USGS, fx.GEOFON], fx.PRESS, fx.CRITERIA)
 assert props, "sin propuesta"
 
-# v2 de región: campos fijos (sin reloj), orden de citas estable como lo emite el núcleo.
+# region v2: fixed fields (no clock), stable citation order as the core emits it.
 region = RegionEventProposal(
     schema_version=REGION_PROPOSAL_SCHEMA_VERSION,
     crisis_type="conflict",
@@ -29,6 +29,6 @@ region = RegionEventProposal(
     region_code="COD",
     region_table_version="v0-region-bbox-2026-11-30",
     conflict_id="13244",
-    subregion="Maï-Ndombe province",     # adm_1 NO-ASCII: pinea el digest JCS entre entornos
+    subregion="Maï-Ndombe province",     # NON-ASCII adm_1: pins the JCS digest across environments
 )
 sys.stdout.write(digest(props[0]) + "\n" + digest(region))

@@ -1,8 +1,8 @@
-"""Invariante 4 sobre CONFLICTO — propuesta v2 entrante envenenada.
+"""Invariant 4 over CONFLICT — poisoned incoming v2 proposal.
 
-Spy que cubre AMBOS fetchers (UCDP+OCHA): CERO fetches con nada de la propuesta, ventana
-INYECTADA; diferencial envenenada ≡ limpia; mendacidad (país/zona falsos) -> rechazo; y
-firma inválida -> corta ANTES de tocar la red (ni un fetch).
+A spy covering BOTH fetchers (UCDP+OCHA): ZERO fetches with anything from the proposal,
+INJECTED window; differential poisoned ≡ clean; mendacity (fake country/zone) -> rejection;
+and an invalid signature -> cuts BEFORE touching the network (not a single fetch).
 """
 import json
 import pathlib
@@ -35,7 +35,7 @@ def _truthful_raw():
 
 
 class _Spy:
-    """Sustituye a AMBOS fetchers; devuelve los fixtures y REGISTRA cada llamada."""
+    """Replaces BOTH fetchers; returns the fixtures and RECORDS each call."""
 
     def __init__(self):
         self.calls = []
@@ -63,7 +63,7 @@ def test_only_allowlist_fetchers_with_injected_window():
     d["region_table_version"] = "https://evil.com/table"
     spy = _Spy()
     _run(json.dumps(d).encode(), spy)
-    # Solo los dos fetchers propios, con la ventana/año INYECTADOS (no de la propuesta).
+    # Only the two own fetchers, with the window/year INJECTED (not from the proposal).
     assert [c[0] for c in spy.calls] == ["ucdp", "ocha"]
     assert spy.calls[0] == ("ucdp", "GEDEvent.csv", WIN[0], WIN[1])
     assert spy.calls[1] == ("ocha", YEAR)
@@ -85,21 +85,21 @@ def test_poisoned_equals_clean_verdict():
 
 def test_mendacious_country_rejected():
     d = json.loads(_truthful_raw())
-    d["region_code"] = "COD"          # miente el país; mi evento Sudán no casa
+    d["region_code"] = "COD"          # lies about the country; my Sudan event does not match
     assert _run(json.dumps(d).encode(), _Spy()).status == REJECTED
 
 
-# --- Los DOS ataques que cierra la identidad por-conflicto -------------------
+# --- The TWO attacks the per-conflict identity closes -------------------------
 def test_attack1_real_zone_wrong_conflict_id_rejected():
-    # Zona de un conflicto real cercano, pero conflict_id DISTINTO -> no caso ningún evento
-    # propio con esa identidad -> RECHAZO.
+    # Zone of a nearby real conflict, but a DIFFERENT conflict_id -> it matches no own
+    # event with that identity -> REJECTION.
     d = json.loads(_truthful_raw())
-    d["conflict_id"] = "999999"       # identidad fabricada sobre una zona real
+    d["conflict_id"] = "999999"       # fabricated identity over a real zone
     assert _run(json.dumps(d).encode(), _Spy()).status == REJECTED
 
 
 def test_attack1b_absent_conflict_id_rejected_at_parse():
-    # conflict_id AUSENTE -> el parser lo rechaza (obligatorio) antes de confirmar.
+    # conflict_id MISSING -> the parser rejects it (mandatory) before confirming.
     d = json.loads(_truthful_raw())
     d.pop("conflict_id")
     from corroborator.sources.proposals import ProposalParseError
@@ -111,17 +111,17 @@ def test_attack1b_absent_conflict_id_rejected_at_parse():
 
 
 def test_attack2_real_conflict_id_fabricated_far_zone_rejected():
-    # conflict_id real colgado de una zona FABRICADA lejos -> la caja re-derivada del
-    # conflicto real NO solapa esa zona -> RECHAZO (consistencia de caja).
+    # real conflict_id hung on a FABRICATED zone far away -> the box re-derived from the
+    # real conflict does NOT overlap that zone -> REJECTION (box consistency).
     d = json.loads(_truthful_raw())
-    d["zone"] = [[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]]   # (0,0): lejos de Sudán
+    d["zone"] = [[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]]   # (0,0): far from Sudan
     assert _run(json.dumps(d).encode(), _Spy()).status == REJECTED
 
 
 def test_invalid_signature_cuts_before_any_fetch():
     evt = proposal_event(evaluate_conflict(_own(), CC).proposals[0],
                          SIGNER, created_at=1_767_300_000)
-    evt_tampered = {**evt, "sig": "00" * 64}     # firma inválida
+    evt_tampered = {**evt, "sig": "00" * 64}     # invalid signature
     spy = _Spy()
     try:
         receive_and_confirm(evt_tampered, ucdp_dataset_file="GEDEvent.csv",
@@ -130,7 +130,7 @@ def test_invalid_signature_cuts_before_any_fetch():
         assert False, "una firma inválida debe cortar antes de confirmar"
     except ValueError:
         pass
-    assert spy.calls == []                       # NI UN fetch: cortó antes de la red
+    assert spy.calls == []                       # NOT ONE fetch: it cut before the network
 
 
 def test_valid_signature_over_nostr_confirms():
@@ -141,4 +141,4 @@ def test_valid_signature_over_nostr_confirms():
                             window_start=WIN[0], window_end=WIN[1], current_year=YEAR,
                             ucdp_fetch=spy.ucdp, ocha_fetch=spy.ocha)
     assert r.status == CONFIRMED
-    assert spy.calls                              # sí fetcheó (tras verificar la firma)
+    assert spy.calls                              # it did fetch (after verifying the signature)

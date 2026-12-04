@@ -1,8 +1,8 @@
-"""Bump v2 (RegionEventProposal): aditivo, wire-safe, v1 intacto.
+"""v2 bump (RegionEventProposal): additive, wire-safe, v1 intact.
 
-Verifica el round-trip v2, que v1 sigue parseando (discriminación por schema_version),
-que el canonicalizador único sella la v2, y que el transporte Nostr la envuelve/verifica.
-El allowlist incluye el host de OCHA.
+It verifies the v2 round-trip, that v1 still parses (discrimination by schema_version),
+that the single canonicalizer seals the v2, and that the Nostr transport wraps/verifies it.
+The allowlist includes OCHA's host.
 """
 import json
 
@@ -55,13 +55,13 @@ def test_v2_unknown_fields_ignored_not_obeyed():
 
 
 def test_v1_still_parses_after_bump():
-    # Un evento v1 (sismo/UCDP-punto) SIGUE siendo válido tras el bump (discriminador).
+    # A v1 event (quake/UCDP-point) is STILL valid after the bump (discriminator).
     d = json.loads(canonical_bytes(V2))
     d["schema_version"] = PROPOSAL_SCHEMA_VERSION           # 1
     d.pop("region_code"); d.pop("region_table_version")
     parsed = parse_incoming_proposal(json.dumps(d).encode())
     assert parsed.schema_version == 1
-    assert not hasattr(parsed, "region_code")              # v1 no lleva campos de región
+    assert not hasattr(parsed, "region_code")              # v1 carries no region fields
 
 
 def test_unknown_schema_version_still_rejected():
@@ -75,8 +75,8 @@ def test_unknown_schema_version_still_rejected():
 
 
 def test_conflict_id_is_required_missing_or_empty_rejected():
-    # La identidad por-conflicto es OBLIGATORIA: faltar o ir vacía reabriría el agujero del
-    # match-solo-por-caja, así que el parser DEBE rechazar.
+    # The per-conflict identity is MANDATORY: missing or empty would reopen the
+    # match-by-box-only hole, so the parser MUST reject.
     for mutate in (lambda d: d.pop("conflict_id"),
                    lambda d: d.update(conflict_id=""),
                    lambda d: d.pop("subregion"),
@@ -93,9 +93,9 @@ def test_conflict_id_is_required_missing_or_empty_rejected():
 def test_v2_wraps_and_verifies_over_nostr():
     evt = proposal_event(V2, SIGNER, created_at=1_767_300_000)
     assert evt["kind"] == KIND_PROPOSAL
-    assert ["sv", "2"] in evt["tags"]                      # pista de índice por versión
+    assert ["sv", "2"] in evt["tags"]                      # index hint by version
     assert evt["content"].encode("utf-8") == canonical_bytes(V2)
-    assert verify_event(evt)                               # id NIP-01 + schnorr verdes
+    assert verify_event(evt)                               # NIP-01 id + schnorr green
 
 
 def test_ocha_host_allowlisted():

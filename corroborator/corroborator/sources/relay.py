@@ -1,9 +1,9 @@
-"""Transporte Nostr sobre relays. BORDE. Inyectable (como el `fetch` de Fase C).
+"""Nostr transport over relays. EDGE. Injectable (like the Phase C `fetch`).
 
-El import de `websocket` (websocket-client) es PEREZOSO, dentro de los métodos: así
-importar este módulo —y la suite de tests— no exige la dependencia, y las pruebas de
-pureza del núcleo no se ven afectadas. Varios relays, ninguno de confianza: se publica
-a varios y se lee de varios (replicación).
+The import of `websocket` (websocket-client) is LAZY, inside the methods: that way
+importing this module —and the test suite— does not require the dependency, and the
+core purity tests are not affected. Several relays, none trusted: it publishes
+to several and reads from several (replication).
 """
 from __future__ import annotations
 
@@ -17,23 +17,23 @@ class Transport(Protocol):
 
 
 class WebsocketTransport:
-    """Cliente mínimo sobre websocket-client (dep opcional, import perezoso)."""
+    """Minimal client over websocket-client (optional dep, lazy import)."""
 
     def __init__(self, timeout: int = 10) -> None:
         self.timeout = timeout
 
     def publish(self, relays: Sequence[str], event: Dict) -> None:
-        import websocket  # perezoso: solo aquí
+        import websocket  # lazy: only here
         for url in relays:
             ws = websocket.create_connection(url, timeout=self.timeout)
             try:
                 ws.send(json.dumps(["EVENT", event]))
-                ws.recv()  # OK/NOTICE del relay
+                ws.recv()  # OK/NOTICE from the relay
             finally:
                 ws.close()
 
     def fetch(self, relays: Sequence[str], filters: Dict) -> List[Dict]:
-        import websocket  # perezoso
+        import websocket  # lazy
         seen: Dict[str, Dict] = {}
         for url in relays:
             ws = websocket.create_connection(url, timeout=self.timeout)

@@ -1,6 +1,6 @@
-"""Parseo del adaptador FDSNWS 'text' sobre fixtures REALES (capturados 29-11-2026).
+"""Parsing of the FDSNWS 'text' adapter over REAL fixtures (captured 2026-11-29).
 
-Ejercita el parseo offline (sin red): tipos, cuantización entera y el hash del día.
+It exercises offline parsing (no network): types, integer quantization and the day's hash.
 """
 import pathlib
 
@@ -21,14 +21,14 @@ def test_parses_all_events_as_typed_signals():
             assert s.source == source
             assert s.crisis_type == EARTHQUAKE
             assert s.derives_from == ()
-            # todo entero, nada de floats
+            # all integer, no floats
             assert isinstance(s.event_time, int) and s.event_time > 0
             assert isinstance(s.lat_udeg, int) and isinstance(s.lon_udeg, int)
-            assert isinstance(s.severity, int) and s.severity >= 65  # el fixture es >=M6.5
+            assert isinstance(s.severity, int) and s.severity >= 65  # the fixture is >=M6.5
 
 
 def test_quantization_of_the_kamchatka_event():
-    # Mismo hecho físico visto por las dos fuentes (primera línea de cada fixture).
+    # The same physical fact seen by the two sources (first line of each fixture).
     usgs = parse_text(USGS_RAW, source="USGS", content_hash="x")[0]
     geofon = parse_text(GEOFON_RAW, source="GEOFON", content_hash="x")[0]
     # USGS 53.7048 / 157.9928 / M6.7 ; GEOFON 53.743 / 157.978 / M6.66

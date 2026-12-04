@@ -1,9 +1,9 @@
-"""Firma e identidad del nodo. BORDE.
+"""Node signing and identity. EDGE.
 
-Interfaz FINA (`Signer`) para poder sustituir la implementación por `coincurve` más
-adelante sin tocar a los llamadores. `Bip340Signer` usa el schnorr de referencia
-copiado (`_bip340`). La derivación de clave (HMAC) va COPIADA como código (§3b):
-distinta de la identidad del asistente Vokter (etiqueta propia, versionada).
+THIN interface (`Signer`) so the implementation can be swapped for `coincurve` later
+without touching callers. `Bip340Signer` uses the copied reference schnorr
+(`_bip340`). The key derivation (HMAC) is COPIED as code: distinct from the
+Vokter assistant's identity (its own versioned label).
 """
 from __future__ import annotations
 
@@ -14,15 +14,15 @@ from typing import Optional, Protocol
 
 from . import _bip340
 
-# Identidad de RED del corroborador. Fijada (cuesta cambiarla). Distinta de Vokter.
+# The corroborator's NETWORK identity. Fixed (costly to change). Distinct from Vokter.
 IDENTITY_LABEL = b"sadaka:corroborator:nostr:identity:v1"
 
 
 def derive_secret(master_key: bytes, label: bytes = IDENTITY_LABEL) -> bytes:
-    """HMAC_SHA256(master_key, label) → secreto secp256k1 válido (1<=k<n).
+    """HMAC_SHA256(master_key, label) → valid secp256k1 secret (1<=k<n).
 
-    Si el candidato cae fuera de rango (prob. ~2^-128) se reintenta con sufijo de
-    contador; determinista. `master_key` es INYECTADA, nunca va en el repo.
+    If the candidate falls out of range (prob. ~2^-128) it retries with a counter
+    suffix; deterministic. `master_key` is INJECTED, it never goes in the repo.
     """
     counter = 0
     while True:
@@ -40,7 +40,7 @@ class Signer(Protocol):
 
 
 class Bip340Signer:
-    """Implementación de referencia. Sustituible por una basada en coincurve."""
+    """Reference implementation. Swappable for a coincurve-based one."""
 
     def __init__(self, secret32: bytes) -> None:
         self._sk = secret32

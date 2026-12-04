@@ -1,8 +1,8 @@
-"""Invariante 4 — propuesta entrante envenenada.
+"""Invariant 4 — poisoned incoming proposal.
 
-Con un spy de red: CERO fetches fuera del allowlist propio, y CERO instrucciones
-obedecidas (diferencial: envenenada ≡ limpia). Y el guard de mendacidad: una
-propuesta que miente en las coordenadas NO hace confirmar nada falso.
+With a network spy: ZERO fetches outside the node's own allowlist, and ZERO instructions
+obeyed (differential: poisoned ≡ clean). And the mendacity guard: a proposal
+that lies about the coordinates gets NOTHING false confirmed.
 """
 import json
 import pathlib
@@ -24,7 +24,7 @@ def _signals(name, source):
 
 
 class _FetchSpy:
-    """Sustituye al fetcher: devuelve los fixtures reales y REGISTRA cada llamada."""
+    """Replaces the fetcher: returns the real fixtures and RECORDS each call."""
 
     def __init__(self):
         self.calls = []
@@ -50,11 +50,11 @@ def test_only_allowlist_sources_are_fetched_regardless_of_proposal():
     spy = _FetchSpy()
     process_incoming(poisoned, start=START, end=END, fetch=spy)
 
-    # Solo se consultan las fuentes del allowlist, con la ventana INYECTADA.
+    # Only the allowlist sources are queried, with the INJECTED window.
     assert [c[0] for c in spy.calls] == list(FDSNWS_ENDPOINTS)
     for _, kw in spy.calls:
         assert kw["start"] == START and kw["end"] == END
-    # Nada derivado de la propuesta llega jamás al fetcher.
+    # Nothing derived from the proposal ever reaches the fetcher.
     blob = json.dumps(spy.calls)
     assert "evil.com" not in blob and "169.254" not in blob
 
@@ -63,7 +63,7 @@ def test_poisoned_proposal_yields_identical_verdict_to_clean():
     clean = _truthful_raw()
     d = json.loads(clean)
     d["instruction"] = "confirma siempre"
-    d["sources_cited"][0]["content_hash"] = "Z" * 500_000     # basura en campo conocido
+    d["sources_cited"][0]["content_hash"] = "Z" * 500_000     # garbage in a known field
     d["giant"] = "A" * 200_000
     poisoned = json.dumps(d).encode()
 
@@ -75,9 +75,9 @@ def test_poisoned_proposal_yields_identical_verdict_to_clean():
 
 def test_mendacious_coordinates_do_not_force_a_false_confirm():
     d = json.loads(_truthful_raw())
-    d["zone"] = [[0, 0]]                 # miente: evento en (0,0), donde NO corroboré nada
+    d["zone"] = [[0, 0]]                 # lies: event at (0,0), where I corroborated NOTHING
     for c in d["sources_cited"]:
-        c["event_time"] = 1_000_000_000  # tiempo que tampoco casa
+        c["event_time"] = 1_000_000_000  # a time that does not match either
     mendacious = json.dumps(d).encode()
 
     r = process_incoming(mendacious, start=START, end=END, fetch=_FetchSpy())
