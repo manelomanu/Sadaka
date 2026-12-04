@@ -110,7 +110,7 @@ function parseAuthList(seq) {
       case TAG.bootPatchLevel: out.bootPatchLevel = small(inner); break;
       case TAG.rootOfTrust: {
         const r = children(inner.value);
-        if (r.length < 3) throw new Error('RootOfTrust incompleto');
+        if (r.length < 3) throw new Error('RootOfTrust incomplete');
         if (r[1].tag !== 1 || r[1].value.length !== 1 || (r[1].value[0] !== 0x00 && r[1].value[0] !== 0xff)) throw new Error('RootOfTrust: malformed deviceLocked');
         const state = small(r[2]);
         if (!(state in BOOT_STATE)) throw new Error('RootOfTrust: unknown boot state');
@@ -143,7 +143,7 @@ function parseAuthList(seq) {
 export function parseKeyDescription(der) {
   const seq = tlv(der, 0);
   const f = children(seq.value);
-  if (f.length < 8) throw new Error('KeyDescription incompleto');
+  if (f.length < 8) throw new Error('KeyDescription incomplete');
   const lvl = (t) => { const v = small(t); if (!(v in SECURITY_LEVEL)) throw new Error('unknown security level'); return SECURITY_LEVEL[v]; };
   return {
     attestationVersion: small(f[0]),

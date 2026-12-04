@@ -1,14 +1,14 @@
 # Corroborator — event detector node (Sadaka)
 
 > New Python subsystem. It is the **detector node** for Phases 2–3 of Sadaka's
-> governance (see `../sadaka-v2-diseno.md` §1b and §3b): parallel R&D,
+> governance (see `../PROTOCOL.md` §3 and §7): parallel R&D,
 > **not** the launch mechanism (at launch, events are curated by Bilal by hand).
 > It reads bounded public sources, applies **public criteria in code** and emits
 > a **signed event proposal published to Nostr**.
 >
 > **There are no guardians.** The guardian model in `CENSORSHIP.md` and the
 > TS `adjudicator/` belongs to the earlier design, now retired. The corroborator's
-> output is a proposal (§3b) that feeds event creation: at launch Bilal curates it;
+> output is a proposal (PROTOCOL §7) that feeds event creation: at launch Bilal curates it;
 > later, several federated detector AIs confirm (k-of-n).
 
 ## Charter (what v0 validates and what it doesn't)
@@ -47,14 +47,14 @@ pattern will be copied later (not a dependency).
 
 ## The rule to open an event — press PER crisis TYPE (decision 2026-11-29)
 
-§3b defines the "2 + 2" rule (institutional **and** press). Resolution: **the press
+The event rule started as "2 + 2" (institutional **and** press; see PROTOCOL §7). Resolution: **the press
 requirement is per crisis type, not global.**
 
 - **Earthquake (v0): institutional only** — ≥2 independent primaries (§2) of the same
   fact. An earthquake is not a disputed fact: USGS + GEOFON in agreement is ALREADY the
   event; requiring press adds nothing. (And requiring it would leave Phase B dead: with
   no press fetcher, `evaluate()` would never emit.)
-- **Conflict / hunger (v1): institutional + press** — the full 2+2 of §3b. Press
+- **Conflict / hunger (v1): institutional + press** — the full 2+2. Press
   corroboration exists for the crises where the fact is **denied or silenced**, which
   is exactly where the system's deep value lies.
 
@@ -131,8 +131,8 @@ All integer and deterministic: no floats, no polygons, no geocoding.
 
 ## Proposal format — interop contract (`schema_version`)
 
-The dossier carries a `schema_version` (v0 = **1**). v0 fields = exactly §3b without
-press: `schema_version`, `crisis_type`, `zone` (polygon), `threshold_severity` (threshold
+The dossier carries a `schema_version` (v0 = **1**). v0 fields = the event proposal
+without press: `schema_version`, `crisis_type`, `zone` (polygon), `threshold_severity` (threshold
 met), `sources_cited` (with `content_hash`), `criteria_version`.
 
 v1 adds `press_cited` **additively** (a new field, bumps `schema_version`) for the
@@ -150,8 +150,8 @@ core imports nothing from there. **Direction: edge → core, never the reverse.*
   Integer quantization at the edge (micro-degrees, mag×10) with deterministic `round`;
   UTC times via `fromisoformat(...).replace(tzinfo=utc)`.
 - **`content_hash`** = sha256 of the raw body per fetch (the "hash of the content that
-  day" from §3b). Two nodes seal their own fetch → distinct hashes by design (§3b:
-  per-node proposals + confirmation layer), not a violation of invariant 2.
+  day"). Two nodes seal their own fetch → distinct hashes by design
+  (per-node proposals + confirmation layer, PROTOCOL §7), not a violation of invariant 2.
 - **Real-data test (2026-11-29):** USGS and GEOFON independently report the same 4 recent
   quakes (Kamchatka, Vanuatu, Timor, Peru); the machinery corroborates them → 4
   proposals, each with the two primaries.
@@ -489,6 +489,6 @@ Subsystem independent of the TS `adjudicator/`.
   ops.
 - **EventType in USGS `text`:** it doesn't carry that column (earthquake assumed); if types are
   mixed one would pass `eventtype` in the query or filter by catalog.
-- The full list of 20–30 allowlist sites (`sadaka-fuentes-eventos.md`) = v1.
+- The full list of 20–30 allowlist sites = v1.
 - Caveat to validate live with more volume: overlap/drift between USGS/GEOFON catalogs over long
   windows (in the recent sample the top 4 events matched).

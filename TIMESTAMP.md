@@ -6,11 +6,11 @@ Design document. **AUDIT** layer, not the payment path. Companion to DISTRIBUTIO
 
 ## 1. What it solves and what it doesn't
 
-Solves: an independent, permanent **proof-of-existence-by-date** of each split round, verifiable against Bitcoin even if Sadaka, the oracles and the calendars disappear. It is the trustless audit artifact of the "verifiable split / fraud = leakage" story (REVIEW F2 / decision #40, DISTRIBUTION §8).
+Solves: an independent, permanent **proof-of-existence-by-date** of each split round, verifiable against Bitcoin even if Sadaka, the oracles and the calendars disappear. It is the trustless audit artifact of the "verifiable split / fraud = leakage" story (DISTRIBUTION §8).
 
 Does NOT solve: it doesn't make true what it seals (*garbage in, garbage anchored* → zero help to the humanity / uniqueness / location pillars), it isn't real-time (confirms in hours → async, never a payment gate), and on its own it doesn't prove order or non-equivocation (that's own logic, §3).
 
-## 2. Hard decision: salt + chaining from the FIRST datum (decision #42)
+## 2. Hard decision: salt + chaining from the FIRST datum
 
 These are **retroactive** properties: they can't be added later without losing them. Therefore, from the first real pilot datum:
 
@@ -55,5 +55,5 @@ Alpha, one maintainer, no external audit → **NOT a critical dependency**. The 
 
 ## Sources
 
-- Technical evaluation of Timestamp Bot (OpenTimestamps) and its analysis for Sadaka (project).
+- Timestamp Bot (sovereign OpenTimestamps anchoring) — https://github.com/manelomanu/timestamp-bot
 - OpenTimestamps — official clients and calendar servers.

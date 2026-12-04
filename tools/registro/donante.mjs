@@ -62,7 +62,7 @@ for (const ev of uniq) {
     row.key = createHash('sha256').update(t.pubkey).digest('hex').slice(0, 16);
     row.cobro = t.cobro || '-';
     row.instant = t.instant_ms;
-  } catch (e) { row.problems.push('ilegible: ' + e.message); }
+  } catch (e) { row.problems.push('unreadable: ' + e.message); }
   row.ok = row.problems.length === 0;
   rows.push(row);
 }
@@ -85,7 +85,7 @@ pay.forEach((r) => console.log(`  ${r.cobro}`));
 // --- Payment v1: direct promise, non-custodial (pagos.mjs). YOUR wallet pays over NWC; this tool touches no funds. ---
 if (totalSats > 0 && pay.length > 0) {
   const { porCabeza, sobra } = repartir(totalSats, pay.length);
-  console.log(`\nReparto total\u00f7N: ${totalSats} sats \u00f7 ${pay.length} = ${porCabeza} sats each` + (sobra ? ` (sobran ${sobra}, unassigned in v1)` : ''));
+  console.log(`\nSplit total\u00f7N: ${totalSats} sats \u00f7 ${pay.length} = ${porCabeza} sats each` + (sobra ? ` (${sobra} left over, unassigned in v1)` : ''));
   if (porCabeza <= 0) { console.log('Nothing to pay: the total is less than the number of verified people.'); process.exit(0); }
   if (!ejecutar) {
     console.log('\nSIMULATION. To really pay from YOUR wallet, repeat with --nwc="..." --pagar.');

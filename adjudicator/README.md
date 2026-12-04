@@ -4,6 +4,12 @@ Reference implementation of the Sadaka protocol's **adjudicator** (see `../PROTO
 Node + TypeScript, HTTP API, SQLite persistence. A **real** service, built in parallel to
 the demo.
 
+> **Legacy — earlier design.** This service implements the previous, guardian-based
+> model (m-of-n guardians, a paying adjudicator). The current v2 protocol has **no
+> guardians and no intermediary payer** (see `../PROTOCOL.md`). It is kept as a reference
+> implementation and is not part of the v2 payment path. Section numbers cited below
+> (§2, §4–§8) refer to the earlier protocol draft, not to the current `PROTOCOL.md`.
+
 > **The PWA does NOT connect to this service yet.** The PWA still uses its *mocked*
 > adjudicator (`../src/lib/mocks.js`). This is the real piece, isolated, ready to wire up
 > later.

@@ -16,7 +16,7 @@ const files = readdirSync(dir).filter((f) => f.endsWith('.json'));
 let ok = 0;
 for (const f of files) {
   let r;
-  try { r = JSON.parse(readFileSync(join(dir, f), 'utf8')); } catch { console.log(`❓ ${f}: ilegible`); continue; }
+  try { r = JSON.parse(readFileSync(join(dir, f), 'utf8')); } catch { console.log(`❓ ${f}: unreadable`); continue; }
   if (r.app !== 'sadaka-chiptest') { console.log(`❓ ${f}: not a chip-test result`); continue; }
   const head = `${r.fabricante} ${r.modelo} · Android ${r.android} (parche ${r.parche})`;
   if (!r.cadena_pem) { console.log(`❌ ${head}\n     - could not create the key: ${(r.errores || '').trim()}`); continue; }

@@ -5,7 +5,7 @@
 ## 1. Deciding that there is a Sadaka event
 The most centralized point, which is why it opens in phases (a dial, not a switch; PROTOCOL.md §3):
 - **At first, the founder curates every event by hand.** A conscious decision: well-documented but underfunded crises (Sudan, Congo, Yemen). Never "the AI unleashes payments on its own".
-- **Hard rule**: ≥2 independent institutional sources (see sadaka-fuentes-eventos in the Project). The press does **not** create events; it corroborates, and only in disputed crises (per-crisis-type parameter).
+- **Hard rule**: ≥2 independent institutional sources. The press does **not** create events; it corroborates, and only in disputed crises (per-crisis-type parameter).
 - Later, several AIs run by distinct operators propose; humans confirm; later still, confirmation by node consensus. Permanent brakes always remain: donors and oracles are in the money loop.
 
 ## 2. The detector (corroborator)

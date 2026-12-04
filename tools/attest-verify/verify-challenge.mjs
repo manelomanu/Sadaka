@@ -183,7 +183,7 @@ export async function verifyChallenge(dir, { online = false } = {}) {
   const rows = csv.trim().split('\n').slice(1).map((l) => l.split(',').map(Number));
   const span = rows.length ? rows[rows.length - 1][0] - rows[0][0] : 0;
   const hz = span > 0 ? (rows.length / (span / 1000)) : 0;
-  notes.push(`muestras: ${rows.length}, ${hz.toFixed(0)} Hz`);
+  notes.push(`samples: ${rows.length}, ${hz.toFixed(0)} Hz`);
   let prevT = 0;
   for (const e of t.events) {
     const win = rows.filter(([ms]) => ms > e.t_ms - LIMITS.holdMs && ms <= e.t_ms && ms >= prevT);
@@ -215,7 +215,7 @@ export async function verifyChallenge(dir, { online = false } = {}) {
       const lo = Math.max(...pre.times.map((x) => x.mid - x.radi));   // it started after this
       const hi = Math.min(...post.times.map((x) => x.mid + x.radi));  // it ended before this
       const inst = t.instant_ms / 1000;
-      notes.push(`window proven by third parties: from ${(lo - inst).toFixed(0)} s a +${(hi - inst).toFixed(0)} s from the instant (${(hi - lo).toFixed(0)} s)`);
+      notes.push(`window proven by third parties: from ${(lo - inst).toFixed(0)} s to +${(hi - inst).toFixed(0)} s from the instant (${(hi - lo).toFixed(0)} s)`);
       notes.push(`servers: ${pre.times.map((x) => x.server).join(', ')} | ${post.times.map((x) => x.server).join(', ')}; version ${pre.times[0].ver?.toString(16)}`);
       if (lo < inst - 15) problems.push('the proven start time is too far before the instant');
       // end = gesture windows + final location (≤8 s) + final fingerprint + sealing; 90 s of slack for the fingerprint
