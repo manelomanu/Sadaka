@@ -39,13 +39,31 @@ const body = (pkt) => pkt.subarray(0, 8).toString('latin1') === 'ROUGHTIM' ? pkt
 
 // Verifies a response: signatures (delegation + response), Merkle tree with our request, MIDP in [MINT,MAXT].
 export function verifyRtEntry(e) {
+  // Everything in `e` comes from an untrusted record: any malformed field is a rejection,
+  // never an exception or an unbounded loop.
+  try { return verifyRtEntryUnsafe(e); }
+  catch (err) { return { ok: false, problems: [`malformed time response (${err.message})`] }; }
+}
+
+const MAX_MERKLE_DEPTH = 32;
+const need = (buf, len, what) => { if (!Buffer.isBuffer(buf) || buf.length !== len) throw new Error(`${what}: bad length`); return buf; };
+
+function verifyRtEntryUnsafe(e) {
   const problems = [];
-  const pubB64 = RT_SERVERS[e.server];
+  const pubB64 = Object.hasOwn(RT_SERVERS, e.server) ? RT_SERVERS[e.server] : null;
   if (!pubB64 || pubB64 !== e.pubkey) return { ok: false, problems: [`unknown server or changed key: ${e.server}`] };
+  if (typeof e.request !== 'string' || typeof e.response !== 'string' || e.request.length > 8192 || e.response.length > 8192) throw new Error('request/response');
   const req = Buffer.from(e.request, 'base64'), resp = Buffer.from(e.response, 'base64');
   const reqMsg = parseMsg(body(req));
   const top = parseMsg(body(resp));
   const srep = parseMsg(top.SREP), cert = parseMsg(top.CERT), dele = parseMsg(cert.DELE);
+  need(cert.SIG, 64, 'CERT.SIG'); need(top.SIG, 64, 'SIG'); need(dele.PUBK, 32, 'PUBK');
+  need(dele.MINT, 8, 'MINT'); need(dele.MAXT, 8, 'MAXT'); need(srep.MIDP, 8, 'MIDP'); need(srep.RADI, 4, 'RADI');
+  need(reqMsg.NONC, reqMsg.NONC?.length === 64 ? 64 : 32, 'NONC');
+  if (!Buffer.isBuffer(srep.ROOT) || (srep.ROOT.length !== 32 && srep.ROOT.length !== 64)) throw new Error('ROOT: bad length');
+  const pathLen = top.PATH ? top.PATH.length : 0;
+  if (pathLen % srep.ROOT.length !== 0 || pathLen / srep.ROOT.length > MAX_MERKLE_DEPTH) throw new Error('PATH: bad length');
+  if (top.INDX) need(top.INDX, 4, 'INDX');
   const ctx = (list) => list.map((s) => Buffer.from(s + '\0', 'latin1'));
   const deleOk = ctx(['Roughtime v1 delegation signature', 'RoughTime v1 delegation signature', 'RoughTime v1 delegation signature--'])
     .some((c) => cverify(null, Buffer.concat([c, cert.DELE]), ed(Buffer.from(pubB64, 'base64')), cert.SIG));
@@ -53,6 +71,8 @@ export function verifyRtEntry(e) {
   const srepOk = ctx(['Roughtime v1 response signature', 'RoughTime v1 response signature'])
     .some((c) => cverify(null, Buffer.concat([c, top.SREP]), ed(dele.PUBK), top.SIG));
   if (!srepOk) problems.push('invalid response signature');
+  // Unsigned data is not worth any more work.
+  if (problems.length) return { ok: false, problems };
   if (top.NONC && !top.NONC.equals(reqMsg.NONC)) problems.push('the response does not correspond to our nonce');
   // Merkle: the leaf may be the whole request (RFC), the message or the nonce (old drafts)
   const H = srep.ROOT.length === 64 ? H64 : H32, hl = srep.ROOT.length;
@@ -79,14 +99,19 @@ export function verifyRtEntry(e) {
 }
 
 // Verifies a chain of queries: chained nonces (and bound to `bind` if given), signatures and time order.
+const MAX_RT_ENTRIES = 16;
 export function verifyRtChain(arr, bind) {
   const problems = [], times = [], discarded = [];
+  if (!Array.isArray(arr) || arr.length > MAX_RT_ENTRIES) return { problems: ['malformed list of time responses'], times, discarded };
   let prev = null;
   for (const e of arr) {
-    const rand = Buffer.from(e.rand, 'base64');
-    const expected = prev ? H32(prev, rand) : bind ? H32(bind, rand) : rand;
-    const nonce = parseMsg(body(Buffer.from(e.request, 'base64'))).NONC;
-    if (!nonce.equals(expected)) problems.push(`${e.server}: nonce not chained`);
+    let nonce = null, expected = null;
+    try {
+      const rand = Buffer.from(e.rand, 'base64');
+      expected = prev ? H32(prev, rand) : bind ? H32(bind, rand) : rand;
+      nonce = parseMsg(body(Buffer.from(e.request, 'base64'))).NONC;
+    } catch { /* handled below */ }
+    if (!nonce || !expected || !nonce.equals(expected)) { problems.push(`${String(e?.server).slice(0, 32)}: nonce not chained`); continue; }
     if (!e.response) continue;
     prev = Buffer.from(e.response, 'base64'); // the phone chains with any response received
     const r = verifyRtEntry(e);
@@ -123,10 +148,58 @@ const holds = (name, x, y, z, v = 1) => v >= 3
   ? (name === 'IZQUIERDA' ? x > 4.5 : name === 'DERECHA' ? x < -4.5 : y > 6)
   : (name === 'IZQUIERDA' ? x > 6 : name === 'DERECHA' ? x < -6 : name === 'DE PIE' ? y > 7 : z > 8);
 
-export async function verifyChallenge(dir, { online = false } = {}) {
+// Shape of the signed record. A missing or non-numeric field must be a problem: in JS a
+// comparison against `undefined` is silently false, which would let the check pass.
+export function checkTranscriptShape(t, { minVersion = 1 } = {}) {
+  const problems = [];
+  const int = (x) => Number.isSafeInteger(x);
+  if (!t || typeof t !== 'object') return ['record is not an object'];
+  const v = t.v === undefined ? 1 : t.v; // the first records carried no version field
+  if (!int(v) || v < 1) problems.push('bad record version');
+  else if (v < minVersion) problems.push(`record version ${v} is older than the minimum accepted (${minVersion})`);
+  for (const k of ['instant_ms', 'late_ms', 'duration_ms']) if (!int(t[k])) problems.push(`field ${k} missing or not an integer`);
+  for (const k of ['pubkey', 'block_hash', 'start_sig']) if (typeof t[k] !== 'string') problems.push(`field ${k} missing`);
+  if (!Array.isArray(t.gestures) || !Array.isArray(t.events) || t.events.length > 16) problems.push('gestures/events missing');
+  else for (const e of t.events) {
+    if (!e || typeof e !== 'object' || typeof e.gesture !== 'string' || !int(e.t_ms)) { problems.push('malformed gesture event'); break; }
+    if (v >= 3 && (!int(e.slot) || !int(e.abs_ms) || !Array.isArray(e.touches) || e.touches.length > 10)) { problems.push('malformed gesture event'); break; }
+  }
+  if (v >= 3 && (!int(t.slot_base_ms) || !int(t.slot_ms) || !Array.isArray(t.diags))) problems.push('gesture windows missing');
+  if (v >= 4) for (const k of ['loc_inicio', 'loc_final']) {
+    const L = t[k];
+    if (L && (typeof L !== 'object' || !int(L.hora_ms) || typeof L.resultado !== 'string')) problems.push(`malformed location (${k})`);
+  }
+  return problems;
+}
+
+// One lookup per block, shared by all the records of an event.
+const blockCache = new Map();
+async function fetchBlock(hash) {
+  if (!blockCache.has(hash)) {
+    blockCache.set(hash, (async () => {
+      const res = await fetch(`https://mempool.space/api/block/${hash}`, { signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const b = await res.json();
+      if (!Number.isSafeInteger(b.height) || !Number.isSafeInteger(b.timestamp) || b.id !== hash) throw new Error('unexpected answer');
+      return b;
+    })());
+  }
+  return blockCache.get(hash);
+}
+
+/**
+ * @param {string} dir  folder with chain.pem, transcript.json, end_sig.b64 [, samples.csv, rt_post.json]
+ * @param {object} opts
+ *   online: check the block against a block explorer
+ *   strictBlock: with `online`, failing to check the block is a problem (not a note)
+ *   minVersion: oldest record version accepted (older ones prove much less)
+ */
+export async function verifyChallenge(dir, { online = false, strictBlock = false, minVersion = 1 } = {}) {
   const problems = [], notes = [];
   const txt = readFileSync(join(dir, 'transcript.json'), 'utf8');
   const t = JSON.parse(txt);
+  const shape = checkTranscriptShape(t, { minVersion });
+  if (shape.length) return { ok: false, problems: shape, notes, summary: {} };
   const endSig = Buffer.from(readFileSync(join(dir, 'end_sig.b64'), 'utf8').trim(), 'base64');
   const csvPath = join(dir, 'samples.csv');
   const csv = existsSync(csvPath) ? readFileSync(csvPath, 'utf8') : null;
@@ -205,7 +278,7 @@ export async function verifyChallenge(dir, { online = false } = {}) {
     const pre = verifyRtChain(t.rt_pre || [], null);
     const postPath = join(dir, 'rt_post.json');
     const post = existsSync(postPath)
-      ? verifyRtChain(JSON.parse(readFileSync(postPath, 'utf8')), H32(endSig, Buffer.from(txt, 'utf8')))
+      ? verifyRtChain(JSON.parse(readFileSync(postPath, 'utf8')) ?? [], H32(endSig, Buffer.from(txt, 'utf8')))
       : { problems: ['rt_post.json is missing'], times: [] };
     problems.push(...pre.problems.map((p) => 'before: ' + p), ...post.problems.map((p) => 'after: ' + p));
     for (const [w, c] of [['before', pre], ['after', post]]) if (c.discarded.length) notes.push(`${w}: response discarded from ${c.discarded.join('; ')}`);
@@ -246,12 +319,16 @@ export async function verifyChallenge(dir, { online = false } = {}) {
   if (!/^0{8,}[0-9a-f]{56}$/.test(t.block_hash) || t.block_hash.length !== 64) problems.push('block hash with an odd format');
   if (online) {
     try {
-      const b = await (await fetch(`https://mempool.space/api/block/${t.block_hash}`)).json();
+      if (!/^[0-9a-f]{64}$/.test(t.block_hash)) throw new Error('bad hash');
+      const b = await fetchBlock(t.block_hash);
       if (String(b.height) !== String(t.block_height)) problems.push('the block height does not match');
       const ageS = t.instant_ms / 1000 - b.timestamp;
       notes.push(`block mined ${(ageS / 60).toFixed(1)} min before the instant`);
       if (ageS < -7200 || ageS > 3 * 3600) problems.push('the instant does not fit the block time');
-    } catch (e) { notes.push('could not query the block: ' + e.message); }
+    } catch (e) {
+      // When money depends on it, "could not check" must not count as "checked".
+      (strictBlock ? problems : notes).push('could not query the block: ' + e.message);
+    }
   } else notes.push('block not queried (use --online)');
 
   return { ok: problems.length === 0, problems, notes, summary: { block: t.block_height, gestures: t.gestures, late_ms: t.late_ms, duration_ms: t.duration_ms } };

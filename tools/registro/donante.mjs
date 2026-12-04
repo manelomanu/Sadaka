@@ -1,17 +1,18 @@
 // Donor tool: downloads an event's records from Nostr, verifies each one without trusting anyone,
 // removes duplicates (one phone = one payout) and lists whom to pay.
 // usage: node donante.mjs [--event=prueba] [--instante=HH:MM:SS] [--online]
-//      payment v1 (non-custodial): [--total=<sats>] [--nwc="nostr+walletconnect://..."] [--pagar]
+//      payment v1 (non-custodial): [--total=<sats>] [--pagar]   with the wallet's NWC string in the SADAKA_NWC
+//      environment variable (or --nwc="nostr+walletconnect://..."). Paying requires --instante.
 // The event fixes its instant (the same for everyone). Only challenges done at it count: that way a phone
 // cannot reinstall the app and do another challenge later. Without --instante: the instants seen are listed.
-import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { SimplePool } from 'nostr-tools/pool';
 import { verifyEvent } from 'nostr-tools/pure';
-import { RELAYS, KIND, eventTag, arg, BOOT_KEYS_B64 } from './common.mjs';
+import { RELAYS, KIND, eventTag, arg, BOOT_KEYS_B64, APP_PACKAGE, APP_SIGNATURE_DIGESTS_B64, APP_MIN_VERSION, MIN_RECORD_VERSION, REVOCATION_URL } from './common.mjs';
 import { verifyAttestation, splitPem } from '../attest-verify/verify.mjs';
 import { verifyChallenge } from '../attest-verify/verify-challenge.mjs';
 import { repartir, resolverCobro, nwcPagar } from './pagos.mjs';
@@ -19,7 +20,10 @@ import { repartir, resolverCobro, nwcPagar } from './pagos.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const roots = JSON.parse(readFileSync(join(here, '../attest-verify/roots.json'), 'utf8'));
 const event = arg('event', 'prueba'); const online = process.argv.includes('--online');
-const totalSats = Number(arg('total', '0')); const nwc = arg('nwc'); const ejecutar = process.argv.includes('--pagar');
+const totalSats = Number(arg('total', '0')); const ejecutar = process.argv.includes('--pagar');
+// The NWC string is a spending credential: prefer the SADAKA_NWC environment variable, so it
+// does not end up in the shell history or in the process list. --nwc still works.
+const nwc = arg('nwc') ?? process.env.SADAKA_NWC;
 const inst = arg('instante'); // Madrid local time, today's date: HH:MM:SS
 const madrid = (ms) => ({
   hora: new Date(ms).toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour12: false }),
@@ -27,6 +31,20 @@ const madrid = (ms) => ({
 });
 const norm = (h) => h.split(':').map((x) => x.padStart(2, '0')).concat(['00']).slice(0, 3).join(':');
 const instantMs = inst ? norm(inst) : null; // compared as text with the challenge's Madrid time
+
+// Google's revocation list: leaked attestation keys let anyone fabricate "phones" in
+// software. Without the list the records are still shown, but nothing is paid.
+let revoked = null;
+try {
+  const res = await fetch(REVOCATION_URL, { cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const list = await res.json();
+  if (!list || typeof list.entries !== 'object' || list.entries === null) throw new Error('unexpected format');
+  revoked = list;
+  console.log(`Revocation list: ${Object.keys(list.entries).length} revoked or suspended certificates`);
+} catch (e) {
+  console.log(`⚠️  Could not download the revocation list (${e.message}): records are checked WITHOUT it and nothing will be paid.`);
+}
 
 const pool = new SimplePool();
 const evs = await pool.querySync(RELAYS, { kinds: [KIND], '#t': [eventTag(event)] });
@@ -37,21 +55,23 @@ console.log(`Event "${event}": ${uniq.length} records found on Nostr\n`);
 const rows = [];
 for (const ev of uniq) {
   const row = { nostr: ev.id.slice(0, 12), problems: [] };
+  let d = null;
   try {
     if (!verifyEvent(ev)) throw new Error('badly signed Nostr event');
     const c = JSON.parse(ev.content);
     const t = JSON.parse(c.transcript);
-    const d = mkdtempSync(join(tmpdir(), 'sadaka-'));
+    d = mkdtempSync(join(tmpdir(), 'sadaka-'));
     writeFileSync(join(d, 'chain.pem'), c.chain_pem);
     writeFileSync(join(d, 'transcript.json'), c.transcript);
     writeFileSync(join(d, 'end_sig.b64'), c.end_sig);
     writeFileSync(join(d, 'rt_post.json'), JSON.stringify(c.rt_post));
     // 1) the phone: authentic chip, our app, verified boot, mandatory fingerprint
-    const a = verifyAttestation(c.chain_pem, { roots, at: new Date(t.instant_ms),
-      policy: { packageName: 'org.sadaka.probe', requireBiometric: true, allowedBootKeysB64: BOOT_KEYS_B64 } });
+    const a = verifyAttestation(c.chain_pem, { roots, revoked, at: new Date(t.instant_ms),
+      policy: { packageName: APP_PACKAGE, signatureDigestsB64: APP_SIGNATURE_DIGESTS_B64, minAppVersion: APP_MIN_VERSION,
+        requireBiometric: true, biometricOnly: true, requireAuthPerUse: true, allowedBootKeysB64: BOOT_KEYS_B64 } });
     row.problems.push(...a.problems.map((p) => 'chip: ' + p));
     // 2) the challenge: person, time, gestures, location
-    const r = await verifyChallenge(d, { online });
+    const r = await verifyChallenge(d, { online: online || ejecutar, strictBlock: ejecutar, minVersion: MIN_RECORD_VERSION });
     row.problems.push(...r.problems);
     // 3) whom to pay
     if (!t.cobro) row.problems.push('no payout address');
@@ -63,6 +83,7 @@ for (const ev of uniq) {
     row.cobro = t.cobro || '-';
     row.instant = t.instant_ms;
   } catch (e) { row.problems.push('unreadable: ' + e.message); }
+  finally { if (d) try { rmSync(d, { recursive: true, force: true }); } catch {} }
   row.ok = row.problems.length === 0;
   rows.push(row);
 }
@@ -92,11 +113,29 @@ if (totalSats > 0 && pay.length > 0) {
     console.log('(Non-custodial: your own wallet pays over NWC; this tool touches no funds. Test on signet / small amounts.)');
     process.exit(0);
   }
-  if (!nwc) { console.log('\nMissing --nwc="<Nostr Wallet Connect string of your wallet>" to pay.'); process.exit(1); }
+  if (!nwc) { console.log('\nMissing the Nostr Wallet Connect string of your wallet: set SADAKA_NWC (or pass --nwc="...").'); process.exit(1); }
+  // Paying is refused unless every safeguard is in place.
+  const blockers = [];
+  if (instantMs === null) blockers.push('the event instant is not set (--instante=HH:MM:SS): without it a phone could repeat the challenge');
+  if (!revoked) blockers.push("Google's revocation list could not be downloaded");
+  if (!APP_SIGNATURE_DIGESTS_B64.length) blockers.push('no app signature is configured (APP_SIGNATURE_DIGESTS_B64 in common.mjs)');
+  if (blockers.length) {
+    console.log('\nNOT PAYING:'); blockers.forEach((b) => console.log('  - ' + b));
+    process.exit(1);
+  }
+  // Records already paid in a previous run (a lost wallet reply or a second run must not pay twice).
+  const paidBefore = new Set();
+  for (const f of readdirSync(here).filter((f) => f.startsWith(`comprobantes-${event}-`) && f.endsWith('.json'))) {
+    try { for (const c of JSON.parse(readFileSync(join(here, f), 'utf8')).comprobantes || []) if (c.preimage) paidBefore.add(`${c.nostr}|${c.cobro}`); } catch {}
+  }
   console.log(`\nPaying ${porCabeza} sats each from your wallet (NWC)…`);
   const msats = porCabeza * 1000;
   let okN = 0; const comprobantes = [];
   for (const r of pay) {
+    if (paidBefore.has(`${r.nostr}|${r.cobro}`)) {
+      console.log(`  \u23ed  ${r.cobro}  already paid in a previous run`);
+      okN++; continue;
+    }
     try {
       const dest = await resolverCobro(r.cobro, msats);
       const res = await nwcPagar(nwc, { ...dest, amountMsats: msats });

@@ -226,11 +226,22 @@ export function checkPolicy(kd, policy) {
   if (!app) problems.push('there is no record of which app created the key');
   else {
     if (policy.packageName && !(app.packages.length === 1 && app.packages[0].name === policy.packageName)) problems.push(`unexpected app: ${app.packages.map((p) => p.name).join(', ')}`);
-    if (policy.signatureDigestB64 && !(app.signatures.length === 1 && app.signatures[0] === policy.signatureDigestB64)) problems.push('the app signature is not the Sadaka one');
+    // Package names are not reserved on Android: anyone can build an app with ours. What
+    // identifies the app is the digest of its signing certificate. Exactly one signer, and
+    // it must be one of the accepted digests.
+    const digests = [...(policy.signatureDigestsB64 || []), ...(policy.signatureDigestB64 ? [policy.signatureDigestB64] : [])];
+    if (digests.length && !(app.signatures.length === 1 && digests.includes(app.signatures[0]))) problems.push('the app signature is not the Sadaka one');
+    if (policy.minAppVersion != null) {
+      let v = null;
+      try { v = app.packages.length === 1 ? BigInt(app.packages[0].version) : null; } catch { v = null; }
+      if (v === null || v < BigInt(policy.minAppVersion)) problems.push(`app version too old (${app.packages.map((p) => p.version).join(', ')})`);
+    }
   }
   if (policy.requireBiometric) {
     if (hw.noAuthRequired) problems.push('the key can be used without authentication');
     else if (!((hw.userAuthType ?? 0) & AUTH_FINGERPRINT)) problems.push('the key does not require biometrics');
+    // biometricOnly: no PIN/password fallback (userAuthType must be exactly "biometric").
+    else if (policy.biometricOnly && hw.userAuthType !== AUTH_FINGERPRINT) problems.push('the key also accepts PIN/password, not only biometrics');
     if (policy.requireAuthPerUse && (hw.authTimeout ?? 0) > 0) problems.push('the key does not require biometrics on every use');
   }
   if (policy.minOsPatchLevel && (hw.osPatchLevel ?? 0) < policy.minOsPatchLevel) problems.push(`old security patch (${hw.osPatchLevel})`);

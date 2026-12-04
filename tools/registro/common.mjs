@@ -22,4 +22,22 @@ export const GRAPHENEOS_BOOT_KEYS_HEX = [
   '3efe5392be3ac38afb894d13de639e521675e62571a8a9b3ef9fc8c44fd17fa1', // Pixel 7
 ];
 export const BOOT_KEYS_B64 = GRAPHENEOS_BOOT_KEYS_HEX.map((h) => Buffer.from(h, 'hex').toString('base64'));
+
+// --- What counts as "our app" and "a current record" -------------------------------
+// Android package names are not reserved: anyone can build an app called like ours and a
+// genuine phone will attest it. What identifies the app is the SHA-256 digest of its
+// signing certificate (base64, exactly as the chip reports it). Without this check the
+// whole proof (person, two hands, location) can be fabricated by a home-made app.
+//
+// NOTE: the digest below is the DEVELOPMENT build key used in the prototype tests.
+// Replace it with the release key (kept off the laptop) before any real event.
+export const APP_PACKAGE = 'org.sadaka.probe';
+export const APP_SIGNATURE_DIGESTS_B64 = ['x/pq6fjUBfICIhrGdkcUfRuoAuBlhFcqOGegMJAhjTc='];
+export const APP_MIN_VERSION = 1;      // versionCode attested by the chip
+// Older record versions prove much less (v1: no independent time, no two-finger check, no
+// location), so they are not accepted for payment.
+export const MIN_RECORD_VERSION = 4;
+// Google's list of revoked attestation certificates (leaked or compromised keys).
+export const REVOCATION_URL = 'https://android.googleapis.com/attestation/status';
+
 export const arg = (k, d) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split('=').slice(1).join('=') ?? d;

@@ -29,6 +29,8 @@ export const MAGIC = Buffer.from("ROUGHTIM", "ascii");
 const CAB = MAGIC.length + 4;        // TCP header: magic (8) + uint32 (4)
 const MAX_PAYLOAD = 4096;            // Roughtime packets are small
 const TIMEOUT_UDP_MS = 5000;
+const MAX_CONEXIONES = 64;           // per listening port: a public (onion) relay must not run out of sockets
+const INACTIVIDAD_MS = 120_000;      // idle connections are closed (a challenge keeps one open for under a minute)
 
 // Wraps a payload in a TCP frame.
 export function enmarcar(payload) {
@@ -86,7 +88,7 @@ function manejarConexion(socket, upstream, timeoutMs, log) {
         }
         const len = buf.readUInt32LE(MAGIC.length);
         if (len > MAX_PAYLOAD) {
-          log(`longitud ${len} > max ${MAX_PAYLOAD}, cierro`);
+          log(`length ${len} > max ${MAX_PAYLOAD}, closing`);
           socket.destroy();
           return;
         }
@@ -114,8 +116,10 @@ function manejarConexion(socket, upstream, timeoutMs, log) {
 export function montarServidor(puerto, upstream, { bind = "127.0.0.1", timeoutMs = TIMEOUT_UDP_MS, log = () => {} } = {}) {
   const servidor = net.createServer((socket) => {
     socket.setNoDelay(true);
+    socket.setTimeout(INACTIVIDAD_MS, () => socket.destroy());
     manejarConexion(socket, upstream, timeoutMs, log);
   });
+  servidor.maxConnections = MAX_CONEXIONES; // extra connections are refused by Node
   servidor.listen(puerto, bind);
   return servidor;
 }
