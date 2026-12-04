@@ -1,27 +1,25 @@
 # Sadaka
 
-**Direct crisis aid over Bitcoin Lightning, as a protocol** — satoshis travel from donors to affected people with no intermediary, no custody, no pooled funds. Non-custodial, censorship-resistant, publicly verifiable. Spanish docs below. ("Ong Killer" is only the internal codename.)
+**Direct crisis aid over Bitcoin Lightning, as a protocol** — satoshis travel from donors to the people affected by a crisis, with no intermediary, no custody, no pooled funds. Nobody at Sadaka operates anything or touches the money. Complementary to NGOs (faster and more direct), not an "NGO killer". ("Ong Killer" is only the internal codename.)
 
-Ayuda directa en crisis con Bitcoin Lightning, como **protocolo**: los satoshis viajan de donantes a afectados **sin intermediarios, sin custodia, sin bote**. Nadie de Sadaka opera nada ni toca dinero. Complementario a las ONG (más rápido y directo), no "NGO killer".
+## The three proofs (tested on real phones, Nov 2026)
+1. **Authentic device** — chip attestation (StrongBox/TEE, fingerprint on every use), GrapheneOS supported, Google revocation list.
+2. **A present person** — a synchronized physical challenge (two hands per phone), with time proven by Roughtime (RFC 10049) and gestures derived from a Bitcoin block.
+3. **Location** — verdict computed on the phone itself; the raw data never leaves the device.
 
-## Las tres pruebas (probadas en móviles reales, nov 2026)
-1. **Móvil auténtico** — atestación del chip (StrongBox/TEE, huella en cada uso), GrapheneOS admitido, lista de revocación de Google.
-2. **Persona** — reto físico sincronizado (dos manos por móvil), con hora probada por Roughtime (RFC 10049) y gestos derivados de un bloque de Bitcoin.
-3. **Ubicación** — veredicto calculado en el propio móvil; los datos crudos no salen del teléfono.
+The record is published to Nostr, anchored to Bitcoin (OpenTimestamps), and any donor verifies it without trusting anyone. Non-custodial payment, equal split (total ÷ number of verified recipients).
 
-El registro se publica en Nostr, se ancla en Bitcoin (OpenTimestamps) y cualquier donante lo verifica sin fiarse de nadie. Pago no custodial, reparto igualitario (total ÷ nº de verificados).
+## Status
+Prototype tested on real phones (Pixel + GrapheneOS). **Pre-mainnet**: on signet / small tests, pending a security audit before mainnet. Research in progress, not a finished product.
 
-## Estado
-Prototipo probado en móviles reales (Pixel + GrapheneOS). **Pre-mainnet**: en signet / pruebas pequeñas, pendiente de auditoría de seguridad antes de mainnet. Investigación en curso, no un producto terminado.
+## Where things are
+- **PROTOCOL.md** — canonical design. Start here.
+- **LOCATION / UNIQUENESS / PAYMENT / DISTRIBUTION / CENSORSHIP / FRAUD-METRIC / TIMESTAMP** — detail by topic.
+- **tools/** — tested prototype (challenge app, chip test, verifiers, publishing / donor tool).
+- **corroborator/** — event detector (parallel R&D; see `corroborator/DESIGN.md`).
+- **adjudicator/** — adjudicator for the censorship-resistance flow (demo).
+- **src/**, **public/** — demonstration PWA.
+- **AUTORIA.md** + **autoria/** — prototype authorship, sealed with OpenTimestamps.
 
-## Dónde está qué
-- **PROTOCOL.md** — diseño canónico. Empieza aquí.
-- **LOCATION / UNIQUENESS / PAYMENT / DISTRIBUTION / CENSORSHIP / FRAUD-METRIC / TIMESTAMP** — detalle por tema.
-- **tools/** — prototipo probado (app del reto, prueba del chip, verificadores, publicación / herramienta del donante).
-- **corroborator/** — detector de eventos (I+D en paralelo; ver `corroborator/DESIGN.md`).
-- **adjudicator/** — adjudicador del flujo de resistencia a censura (demo).
-- **src/**, **public/** — PWA de demostración.
-- **AUTORIA.md** + **autoria/** — autoría del prototipo, sellada con OpenTimestamps.
-
-## Licencia
-AGPL-3.0-or-later. Ver LICENSE.
+## License
+AGPL-3.0-or-later. See LICENSE.

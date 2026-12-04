@@ -1,17 +1,17 @@
-# FRAUD-METRIC.md — Detección de eventos y fraude (v2)
+# FRAUD-METRIC.md — Event and fraud detection (v2)
 
-> Vigente. El modelo anterior (una métrica de fraude server-side con caps) queda superado. Dos cosas distintas: (1) decidir que hay un evento, (2) acotar el multi-cobro.
+> Current. The earlier model (a single server-side fraud metric with caps) is superseded. Two distinct things: (1) deciding that there is an event, (2) bounding multi-claiming.
 
-## 1. Decidir que hay un evento Sadaka
-El punto más centralizado, por eso se abre por fases (dial, no interruptor; PROTOCOL.md §3):
-- **Al principio, el fundador cura a mano todos los eventos.** Decisión consciente: crisis bien documentadas pero desfinanciadas (Sudán, Congo, Yemen). Nunca "la IA desata pagos sola".
-- **Regla dura**: ≥2 fuentes institucionales independientes (ver sadaka-fuentes-eventos en el Proyecto). La prensa **no** crea eventos; corrobora, y solo en crisis disputadas (parámetro por tipo de crisis).
-- Más adelante, varias IA ejecutadas por operadores distintos proponen; humanos confirman; más tarde, confirmación por consenso de nodos. Siempre quedan frenos permanentes: donantes y oráculos están en el bucle del dinero.
+## 1. Deciding that there is a Sadaka event
+The most centralized point, which is why it opens in phases (a dial, not a switch; PROTOCOL.md §3):
+- **At first, the founder curates every event by hand.** A conscious decision: well-documented but underfunded crises (Sudan, Congo, Yemen). Never "the AI unleashes payments on its own".
+- **Hard rule**: ≥2 independent institutional sources (see sadaka-fuentes-eventos in the Project). The press does **not** create events; it corroborates, and only in disputed crises (per-crisis-type parameter).
+- Later, several AIs run by distinct operators propose; humans confirm; later still, confirmation by node consensus. Permanent brakes always remain: donors and oracles are in the money loop.
 
-## 2. El detector (corroborador)
-Nodo **independiente** que corrobora, no un cerebro central. Patrón: **"el modelo extrae, las reglas deciden"** — un LLM saca campos de la fuente, código determinista decide. Independencia por derivación de producto (dos fuentes del mismo boletín no cuentan como dos). Canonicalización RFC 8785 (JCS) con enteros, sin floats; salida versionada (schema_version). Código abierto y determinista: cualquiera reproduce el veredicto. Ver `corroborator/DESIGN.md`.
+## 2. The detector (corroborator)
+An **independent** node that corroborates, not a central brain. Pattern: **"the model extracts, the rules decide"** — an LLM pulls fields from the source, deterministic code decides. Independence by product derivation (two sources from the same bulletin don't count as two). RFC 8785 (JCS) canonicalization with integers, no floats; versioned output (schema_version). Open and deterministic code: anyone reproduces the verdict. See `corroborator/DESIGN.md`.
 
-Límite declarado: crisis silenciadas (p. ej. uigures) generan menos señal institucional. Sadaka no lo resuelve solo; por eso el humano cura al principio y la cobertura crece con las fases.
+Declared limit: silenced crises (e.g. Uyghurs) generate less institutional signal. Sadaka doesn't solve it alone; that's why the human curates at first and coverage grows with the phases.
 
-## 3. Acotar el multi-cobro
-No una "métrica de fraude" central, sino las propias pruebas: un móvil un reto, dos manos por móvil, solo el instante anunciado (UNIQUENESS.md). El reparto **total ÷ N** quita el premio a inflar cuentas (más cuentas = menos por cuenta). Residual aceptado: granja con cuerpos reales en la zona; medible en el piloto.
+## 3. Bounding multi-claiming
+Not a central "fraud metric", but the proofs themselves: one phone one challenge, two hands per phone, only the announced instant (UNIQUENESS.md). The **total ÷ N** split removes the prize for inflating accounts (more accounts = less per account). Accepted residual: a farm with real bodies in the zone; measurable in the pilot.

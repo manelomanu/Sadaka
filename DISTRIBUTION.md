@@ -1,9 +1,9 @@
-# DISTRIBUTION.md — Reparto y distribución (v2)
+# DISTRIBUTION.md — Split and distribution (v2)
 
-> Vigente. Sustituye al modelo anterior (veda + donantes conceden-y-se-van + ejecutor por snapshot).
+> Current. Supersedes the earlier model (blackout + donors grant-and-leave + executor by snapshot).
 
-## Reparto del dinero
-Ver PAYMENT.md: candados por donante, **total ÷ nº de verificados a partes iguales**, oráculos k de n, devolución con plazo. Sin ejecutor, sin pagador con permisos, sin bote. Orden dentro de cada reparto (para el suelo mínimo) sorteado con el hash de un bloque.
+## Splitting the money
+See PAYMENT.md: per-donor locks, **total ÷ number of verified recipients in equal parts**, k-of-n oracles, timelocked refund. No executor, no payer with permissions, no pooled funds. Order within each split (for the minimum floor) drawn with a block hash.
 
-## Distribución de la app
-Varios canales a la vez, **siempre firmada con la misma clave** (la prueba de "app auténtica" va ligada a la firma, no a la tienda): Zapstore, F-Droid, Obtainium/APK directo, Google Play mientras dure. Aurora Store NO es independiente (descarga de Google Play). Compilaciones reproducibles para que cualquiera verifique el binario. En GrapheneOS, al instalar/reinstalar se apaga el permiso **Network** de la app: la app debe detectarlo y explicar cómo activarlo. Para repartir APK usar la de "Generate APKs"/`assembleDebug`; la del botón de ejecutar está marcada test-only y no se instala.
+## App distribution
+Several channels at once, **always signed with the same key** (the "authentic app" proof is tied to the signature, not the store): Zapstore, F-Droid, Obtainium/direct APK, Google Play while it lasts. Aurora Store is NOT independent (it downloads from Google Play). Reproducible builds so anyone can verify the binary. On GrapheneOS, installing/reinstalling turns off the app's **Network** permission: the app must detect it and explain how to enable it. To distribute an APK use the "Generate APKs"/`assembleDebug` one; the run-button one is marked test-only and won't install.

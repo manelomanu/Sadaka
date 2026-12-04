@@ -1,13 +1,13 @@
 # LOCATION.md — Proof of location (v2)
 
-> Vigente. El modelo anterior (3 capas con retardo de red + OSNMA + caps, verificación server-side) queda superado por el **veredicto calculado en el móvil**. Ver PROTOCOL.md §5.
+> Current. The earlier model (3 layers with network latency + OSNMA + caps, server-side verification) is superseded by the **verdict computed on the phone**. See PROTOCOL.md §5.
 
-El **móvil es el verificador**. Los datos crudos (coordenadas) **no salen del teléfono**: la app auténtica calcula en local y publica solo el veredicto firmado con la clave del chip, más un hash con sal de los datos crudos (por si el afectado quiere enseñarlos en una auditoría).
+The **phone is the verifier**. The raw data (coordinates) **never leaves the device**: the authentic app computes locally and publishes only the verdict signed with the chip key, plus a salted hash of the raw data (in case the affected person wants to show it in an audit).
 
-Comprobaciones, al inicio y al final del reto (GPS encendido durante todo el reto, espera máx. 8 s):
-- **GPS dentro de la zona** del evento.
-- **GPS no simulado** (Android lo marca; quitar la marca exige root, y un móvil con root no pasa la atestación del chip).
-- **GPS coincide con la ubicación por red** (celdas/wifi), pero no al milímetro con la misma precisión (coincidencia exacta = suplantación).
-- **Operador móvil del país** de la zona.
+Checks, at the start and end of the challenge (GPS on throughout the challenge, max 8s wait):
+- **GPS inside the event zone.**
+- **GPS not mocked** (Android flags it; removing the flag requires root, and a rooted phone fails chip attestation).
+- **GPS agrees with network location** (cells/wifi), but not to the millimeter with identical precision (an exact match = spoofing).
+- **Mobile operator of the zone's country.**
 
-Probado (nov 2026): caso honesto DENTRO; app de GPS falso RECHAZADA dentro y fuera de la zona (la marca de simulado la caza). Límite: bajo techo el GPS no coge señal → hay que salir a cielo abierto unos minutos (decisión de producto). Un emisor de radio que falsee el GPS no engaña a la ubicación por red (sale de las wifi reales). Bluetooth entre móviles cercanos = extra opcional (prueba cercanía, no lugar).
+Tested (Nov 2026): honest case INSIDE; fake-GPS app REJECTED inside and outside the zone (the mock flag catches it). Limit: indoors GPS gets no signal → you must go outdoors for a few minutes (product decision). A radio transmitter that spoofs GPS does not fool the network location (it comes from real wifi). Bluetooth between nearby phones = optional extra (proves proximity, not place).

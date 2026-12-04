@@ -1,59 +1,59 @@
-# Timestamping / anclaje en Bitcoin — Sadaka
+# Timestamping / Bitcoin anchoring — Sadaka
 
-> **v2:** capa de auditoría vigente. Los firmantes k-de-n que antes se llamaban "guardianes" son ahora los **oráculos** del reparto (PAYMENT.md). "MIT" → ahora AGPL-3.0 prevista. El resto del diseño de anclaje se mantiene.
+> **v2:** current audit layer. The k-of-n signers formerly called "guardians" are now the **oracles** of the split (PAYMENT.md). "MIT" → now AGPL-3.0 planned. The rest of the anchoring design stands.
 
-Documento de diseño. Capa de **AUDITORÍA**, no del camino de pago. Compañero de DISTRIBUTION.md, UNIQUENESS.md, LOCATION.md. Basado en la evaluación de Timestamp Bot (OpenTimestamps) y su análisis.
+Design document. **AUDIT** layer, not the payment path. Companion to DISTRIBUTION.md, UNIQUENESS.md, LOCATION.md. Based on the Timestamp Bot (OpenTimestamps) evaluation and its analysis.
 
-## 1. Qué resuelve y qué no
+## 1. What it solves and what it doesn't
 
-Resuelve: prueba de **existencia-por-fecha** independiente y permanente de cada ronda de reparto, verificable contra Bitcoin aunque Sadaka, los oráculos y los calendarios desaparezcan. Es el artefacto de auditoría trustless del relato "reparto verificable / fraude = fuga" (REVIEW F2 / decisión #40, DISTRIBUTION §8).
+Solves: an independent, permanent **proof-of-existence-by-date** of each split round, verifiable against Bitcoin even if Sadaka, the oracles and the calendars disappear. It is the trustless audit artifact of the "verifiable split / fraud = leakage" story (REVIEW F2 / decision #40, DISTRIBUTION §8).
 
-NO resuelve: no hace verdad lo que sella (*garbage in, garbage anchored* → cero ayuda a los pilares de humanidad / unicidad / ubicación), no es tiempo real (confirma en horas → async, nunca gate del pago), y por sí solo no prueba orden ni no-equivocación (eso es lógica propia, §3).
+Does NOT solve: it doesn't make true what it seals (*garbage in, garbage anchored* → zero help to the humanity / uniqueness / location pillars), it isn't real-time (confirms in hours → async, never a payment gate), and on its own it doesn't prove order or non-equivocation (that's own logic, §3).
 
-## 2. Decisión dura: sal + encadenado desde el PRIMER dato (decisión #42)
+## 2. Hard decision: salt + chaining from the FIRST datum (decision #42)
 
-Son propiedades **retroactivas**: no se pueden añadir después sin perderlas. Por tanto, desde el primer dato real del piloto:
+These are **retroactive** properties: they can't be added later without losing them. Therefore, from the first real pilot datum:
 
-- Cada ítem auditable se compromete como hoja `= H(sal ‖ tipo ‖ dato)`, con **sal aleatoria ≥128 bits** guardada fuera de cadena. Sin sal, los datos de baja entropía (nullifier, liveness sí/no, ubicación aproximada) son fuerza-bruteables y las ramas de Merkle filtran hermanos.
-- Las rondas se **encadenan**: `R_n = H(R_{n-1} ‖ raíz_ronda ‖ n_hojas ‖ blockhash_reciente)`. El hash de bloque reciente da la cota inferior ("no antes del bloque Y").
+- Each auditable item is committed as a leaf `= H(salt ‖ type ‖ data)`, with **random salt ≥128 bits** kept off-chain. Without salt, low-entropy data (nullifier, liveness yes/no, approximate location) is brute-forceable and the Merkle branches leak siblings.
+- Rounds are **chained**: `R_n = H(R_{n-1} ‖ round_root ‖ n_leaves ‖ recent_blockhash)`. The recent block hash gives the lower bound ("not before block Y").
 
-El anclaje OTS en sí puede enchufarse más tarde; la sal y el encadenado **no**.
+The OTS anchoring itself can be plugged in later; the salt and the chaining **cannot**.
 
-## 3. El grueso de la garantía ya lo tenemos (Nostr + oráculos)
+## 3. The bulk of the guarantee is already ours (Nostr + oracles)
 
-Orden, no-equivocación y compromiso inmediato NO los da Bitcoin: los dan los **oráculos firmando `R_n` k-de-n** y publicándola en **Nostr**. Bitcoin solo añade el sello "existía antes de la fecha X, comprobable sin nosotros, para siempre".
+Order, non-equivocation and immediate commitment are NOT given by Bitcoin: they are given by the **oracles signing `R_n` k-of-n** and publishing it to **Nostr**. Bitcoin only adds the seal "it existed before date X, checkable without us, forever".
 
-- Inmediato / gratis / ya existe: oráculos k-de-n firman `R_n` → compromiso inmediato (funciona offline / malla local); publicación Nostr → anti-equivocación pública.
-- Diferido / barato / único: anclaje OTS de `R_n` → prueba de existencia permanente e independiente.
+- Immediate / free / already exists: oracles k-of-n sign `R_n` → immediate commitment (works offline / local mesh); Nostr publication → public anti-equivocation.
+- Deferred / cheap / unique: OTS anchoring of `R_n` → permanent, independent proof of existence.
 
-## 4. Flujo (por ronda)
+## 4. Flow (per round)
 
-1. Por ítem: `hoja = H(sal ‖ tipo ‖ dato)`. Tipos: liveness, nullifier, ubicación, firma de oráculo, payment_proof, snapshot de la ronda.
-2. Cierre de ronda: Merkle de hojas + `n_hojas`; `R_n = H(R_{n-1} ‖ raíz_ronda ‖ n_hojas ‖ blockhash_reciente)`.
-3. Los oráculos firman `R_n` k-de-n.
-4. Publicar `R_n` + firmas como evento Nostr.
-5. Anclar `R_n` con **transacción propia** desde el nodo/cartera de Sadaka (anclaje soberano, Fase 2 del Timestamp Bot — §6); los calendarios públicos quedan como respaldo opcional. Guardar el `.ots`; upgrade al confirmar; archivar con la cabecera de bloque; verificar con nodo propio. Por economía se **ancla por lotes en cadencia** (una tx por tanda de rondas): el encadenado (§2) mantiene cada ronda intermedia ordenada y probable sin tx propia.
-6. Completitud: comprometer `n_hojas` + snapshot completo para poder probar "estos fueron TODOS los pagos de la ronda".
+1. Per item: `leaf = H(salt ‖ type ‖ data)`. Types: liveness, nullifier, location, oracle signature, payment_proof, round snapshot.
+2. Round close: Merkle of leaves + `n_leaves`; `R_n = H(R_{n-1} ‖ round_root ‖ n_leaves ‖ recent_blockhash)`.
+3. The oracles sign `R_n` k-of-n.
+4. Publish `R_n` + signatures as a Nostr event.
+5. Anchor `R_n` with an **own transaction** from Sadaka's node/wallet (sovereign anchoring, Timestamp Bot Phase 2 — §6); public calendars remain an optional fallback. Keep the `.ots`; upgrade on confirmation; archive with the block header; verify with an own node. For economy it is **anchored in batches on a cadence** (one tx per batch of rounds): the chaining (§2) keeps each intermediate round ordered and provable without its own tx.
+6. Completeness: commit `n_leaves` + full snapshot to be able to prove "these were ALL the round's payments".
 
-## 5. Verificación
+## 5. Verification
 
-Un verificador externo necesita solo: el dato, su sal, la rama de Merkle hasta `R_n`, la cadena de raíces y el `.ots`. Nada depende de Sadaka ni de un tercero para seguir siendo válido. Estados: válido / inválido / pendiente / **NO verificable** (un fallo de red nunca se presenta como prueba falsa).
+An external verifier needs only: the datum, its salt, the Merkle branch up to `R_n`, the chain of roots and the `.ots`. Nothing depends on Sadaka or a third party to stay valid. States: valid / invalid / pending / **NOT verifiable** (a network failure is never presented as a false proof).
 
-## 6. Sobre el producto Timestamp Bot
+## 6. About the Timestamp Bot product
 
-Alpha, un mantenedor, sin auditoría externa → **NO dependencia crítica**. Primitiva de anclaje = **OpenTimestamps maduro** (clientes Python / JS / Rust). De Timestamp Bot se adopta como referencia: el **bundle autocontenido** (manifiesto + JWS + `.ots` + cabecera de bloque), la distinción **válido / no-verificable**, y el **verificador estático** en navegador. El árbol por ronda + encadenado + firmas de oráculos es lógica propia de Sadaka (ellos no la ofrecen).
+Alpha, one maintainer, no external audit → **NOT a critical dependency**. The anchoring primitive = **mature OpenTimestamps** (Python / JS / Rust clients). From Timestamp Bot we adopt as reference: the **self-contained bundle** (manifest + JWS + `.ots` + block header), the **valid / not-verifiable** distinction, and the **static in-browser verifier**. The per-round tree + chaining + oracle signatures is Sadaka's own logic (they don't offer it).
 
-**Fase 2 hecha y probada (30-11-2026):** el Timestamp Bot ya ancla con **transacción propia**, sin depender de calendarios de terceros, y las pruebas las valida el **cliente oficial de OpenTimestamps sin modificar**. Probado de punta a punta en **signet**: ronda real con ítems públicos y privados, anclaje confirmado en bloque y prueba de un ítem concreto validada hasta Bitcoin. Repo: https://github.com/manelomanu/timestamp-bot . Esto es el anclaje soberano que la capa de auditoría necesitaba: nadie puede negarse a sellar ni desaparecer con tu calendario, y sigue siendo trustless e interoperable. **El nodo bitcoind/signet que Bilal levantó es el nodo de anclaje de esta capa** — ahí queda asignado su propósito.
+**Phase 2 done and tested (2026-11-30):** the Timestamp Bot already anchors with an **own transaction**, without depending on third-party calendars, and the proofs are validated by the **unmodified official OpenTimestamps client**. Tested end-to-end on **signet**: a real round with public and private items, anchoring confirmed in a block and a specific item's proof validated down to Bitcoin. Repo: https://github.com/manelomanu/timestamp-bot . This is the sovereign anchoring the audit layer needed: no one can refuse to seal or vanish with your calendar, and it stays trustless and interoperable. **The bitcoind/signet node Bilal set up is the anchoring node for this layer** — that's where its purpose is assigned.
 
-**Fase 4 hecha y probada (30-11-2026):** calendario propio compatible con OpenTimestamps, **servible por Tor (.onion)**; el cliente oficial sin modificar sella, actualiza y verifica a través de una .onion real, anclando con transacción propia. Esto da a la capa de auditoría de Sadaka anclaje **soberano y por Tor**, sin depender de calendarios de terceros. **Aviso de integración:** `javascript-opentimestamps` NO soporta proxy SOCKS; para consumir por .onion hay que envolver el cliente con `torsocks` (nuestra `tools/registro/sellar.mjs` es Node → le aplica). Ver `docs/CALENDARIO.md §9` del Timestamp Bot. Sigue en **signet**; la cartera necesita **auditoría** antes de mainnet con dinero real.
+**Phase 4 done and tested (2026-11-30):** an own calendar compatible with OpenTimestamps, **serveable over Tor (.onion)**; the unmodified official client seals, upgrades and verifies through a real .onion, anchoring with an own transaction. This gives Sadaka's audit layer **sovereign, Tor-served** anchoring, without depending on third-party calendars. **Integration note:** `javascript-opentimestamps` does NOT support a SOCKS proxy; to consume over .onion you must wrap the client with `torsocks` (our `tools/registro/sellar.mjs` is Node → it applies). See Timestamp Bot's `docs/CALENDARIO.md §9`. Still on **signet**; the wallet needs an **audit** before mainnet with real money.
 
-## 7. Residual honesto
+## 7. Honest residual
 
-- OTS no es sello cualificado eIDAS: sin presunción de exactitud; no venderlo como prueba legal.
-- Latencia de confirmación en horas; el anclaje prueba la fecha de **anclaje**, no la de creación (la cota inferior del blockhash reciente acota la ventana real).
-- Dependencia de calendarios públicos: **resuelta (Fase 2)** con anclaje de transacción propia; los calendarios quedan como respaldo opcional. Coste: una comisión de tx por tanda de anclaje (despreciable por ítem al anclar por lotes); en mainnet, cartera caliente con fondos mínimos y control de comisión (RBF/CPFP). Plan B si algún nodo filtra OP_RETURN: compromiso dentro de una tx normal.
+- OTS is not an eIDAS qualified timestamp: no presumption of accuracy; don't sell it as legal proof.
+- Confirmation latency in hours; the anchoring proves the **anchoring** date, not the creation date (the recent-blockhash lower bound bounds the real window).
+- Dependence on public calendars: **solved (Phase 2)** with own-transaction anchoring; calendars remain an optional fallback. Cost: one tx fee per anchoring batch (negligible per item when anchored in batches); on mainnet, a hot wallet with minimal funds and fee control (RBF/CPFP). Plan B if some node filters OP_RETURN: commit inside a normal tx.
 
-## Fuentes
+## Sources
 
-- Evaluación técnica de Timestamp Bot (OpenTimestamps) y su análisis para Sadaka (proyecto).
-- OpenTimestamps — clientes oficiales y servidores de calendario.
+- Technical evaluation of Timestamp Bot (OpenTimestamps) and its analysis for Sadaka (project).
+- OpenTimestamps — official clients and calendar servers.

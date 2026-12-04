@@ -1,15 +1,15 @@
-# PAYMENT.md — Pagos (v2)
+# PAYMENT.md — Payments (v2)
 
-> Vigente. Sustituye al modelo anterior (orquestación multi-donante por NWC + ejecutor + Cashu del desplegador). Ver PROTOCOL.md §6.
+> Current. Supersedes the earlier model (multi-donor orchestration via NWC + executor + the deployer's Cashu). See PROTOCOL.md §6.
 
-**No custodial, sin bote, reparto igualitario.** Nadie guarda el dinero: un multifirma donde "las IA custodian las donaciones" sería custodia (recrearía el bote y el intermediario, y haría a Sadaka custodio legal).
+**Non-custodial, no pooled funds, equal split.** Nobody holds the money: a multisig where "the AIs custody the donations" would be custody (it would recreate the pot and the intermediary, and make Sadaka a legal custodian).
 
-- Cada donante **bloquea** sats en un **candado individual** (LNURLcash/DLC) con dos salidas únicas: **pagar** según la regla pública del evento, o **devolución** automática al donante pasado un plazo. "Todas las donaciones" = suma de candados, no un bote.
-- **Regla de reparto: total recaudado ÷ nº de verificados, a partes iguales.** Elimina el "verificado que no cobra": todos reciben algo.
-- **Oráculos k de n**: ejecutan el verificador abierto y determinista; solo pueden firmar pagos que cumplan la fórmula, no redirigir nada. Si no firman, el dinero vuelve al donante (peor caso aceptable: nunca "alguien se lo queda").
-- **Suelo mínimo** (parámetro): si total/N < mínimo útil, se paga el mínimo por orden sorteado con el hash de un bloque y el resto espera más donaciones.
-- Dirección de cobro del afectado firmada en el registro: Lightning address u oferta **BOLT12**, cartera de **autocustodia** (decisión #36). Primer pago real: 27-11-2026.
+- Each donor **locks** sats in an **individual lock** (LNURLcash/DLC) with two exits only: **pay** per the event's public rule, or an automatic **refund** to the donor after a timelock. "All the donations" = the sum of locks, not a pot.
+- **Split rule: total raised ÷ number of verified recipients, in equal parts.** Removes the "verified but unpaid" case: everyone receives something.
+- **k-of-n oracles**: they run the open and deterministic verifier; they can only sign payments that satisfy the formula, not redirect anything. If they don't sign, the money returns to the donor (acceptable worst case: never "someone keeps it").
+- **Minimum floor** (parameter): if total/N < useful minimum, the minimum is paid in an order drawn with a block hash and the rest waits for more donations.
+- The affected person's payout address signed in the record: Lightning address or **BOLT12** offer, **self-custodial** wallet (decision #36). First real payment: 2026-11-27.
 
-**LNURLcash** (capa de compromiso del donante, en estudio): su autor lo ve viable ("como un DLC; el verificador es el oráculo"). k de n vía **MuSig2** (una hoja Taproot por subconjunto de k oráculos) o **FROST** (umbral nativo). Pendiente: confirmar que el contrato puede expresar "total ÷ N", no solo "paga a quien firme el oráculo". (Corrección respecto al doc viejo: LNURLcash **no** está rechazado; en v2 es la vía preferida de compromiso del donante.)
+**LNURLcash** (donor commitment layer, under study): its author considers it viable ("like a DLC; the verifier is the oracle"). k-of-n via **MuSig2** (one Taproot leaf per subset of k oracles) or **FROST** (native threshold). Pending: confirm the contract can express "total ÷ N", not just "pay whoever the oracle signs". (Correction vs the old doc: LNURLcash is **not** rejected; in v2 it is the preferred donor-commitment path.)
 
-Carteras con BOLT12 (nov 2026): Phoenix sí (primer cobro abre canal, ~1 % + minería). Breez SDK recibe en su versión Liquid. Spark/WoS sin confirmar.
+Wallets with BOLT12 (Nov 2026): Phoenix yes (first receipt opens a channel, ~1% + mining). Breez SDK receives in its Liquid version. Spark/WoS unconfirmed.

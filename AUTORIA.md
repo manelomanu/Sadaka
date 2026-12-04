@@ -1,21 +1,21 @@
-# Autoría
+# Authorship
 
-**Sadaka** (proyecto "Ong Killer") — protocolo de ayuda directa en crisis con Bitcoin Lightning, sin intermediarios.
+**Sadaka** (project "Ong Killer") — a protocol for direct crisis aid over Bitcoin Lightning, with no intermediaries.
 
-Idea, diseño y dirección del proyecto: **Manel Ruiz Planas ("Bilal")**, Cataluña / Formentera, España.
+Idea, design and project direction: **Manel Ruiz Planas ("Bilal")**, Catalonia / Formentera, Spain.
 
-© 2026 Manel Ruiz Planas. Todos los derechos reservados, hasta que se publique con una licencia explícita.
+© 2026 Manel Ruiz Planas. Licensed under AGPL-3.0-or-later (see LICENSE).
 
-## Prueba de autoría y fecha
+## Proof of authorship and date
 
-Cada hito importante del repositorio se sella en la blockchain de Bitcoin con OpenTimestamps
-(carpeta `autoria/`): un manifiesto con el identificador del commit y el hash SHA-256 de todo el
-código en ese commit, más su archivo `.ots`. Cualquiera puede comprobar con `ots verify` que ese
-código existía en esa fecha.
+Each important repository milestone is sealed on the Bitcoin blockchain with OpenTimestamps
+(the `autoria/` folder): a manifest with the commit identifier and the SHA-256 hash of all the
+code at that commit, plus its `.ots` file. Anyone can check with `ots verify` that that
+code existed on that date.
 
-## Hitos
+## Milestones
 
-- 2026-11-27 — Primer prototipo de extremo a extremo en móviles reales: atestación del chip
-  (Pixel 10a y 8a con GrapheneOS), reto sincronizado a compás con dos manos, hora probada por
-  servidores Roughtime, veredicto de ubicación calculado en el móvil, publicación en Nostr con
-  anclaje en Bitcoin, y verificación independiente del donante.
+- 2026-11-27 — First end-to-end prototype on real phones: chip attestation
+  (Pixel 10a and 8a with GrapheneOS), a synchronized two-handed challenge in time, time proven by
+  Roughtime servers, a location verdict computed on the phone, publication to Nostr with
+  anchoring to Bitcoin, and independent donor verification.

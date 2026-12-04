@@ -1,82 +1,82 @@
-# PROTOCOL.md — Sadaka v2 (diseño canónico)
+# PROTOCOL.md — Sadaka v2 (canonical design)
 
-> Documento vigente del protocolo. Sustituye al modelo anterior (guardianes / desplegador / grant / PWA), que queda como histórico en el resto de `.md` de la raíz. Lo marcado **(probado)** funciona en el prototipo de `tools/` (nov 2026); lo demás es diseño razonado.
+> Current protocol document. Supersedes the earlier model (guardians / deployer / grant / PWA), which remains as historical in the other root `.md` files. Items marked **(tested)** work in the `tools/` prototype (Nov 2026); the rest is reasoned design.
 
-## 1. Qué es
+## 1. What it is
 
-Un **protocolo**: satoshis que viajan de donantes a afectados por una crisis, **sin guardianes, sin desplegador, sin pagador intermedio y sin bote**. Nadie de Sadaka opera nada ni toca dinero. Posicionamiento complementario a las ONG (más rápido y directo), no "NGO killer".
+A **protocol**: satoshis that travel from donors to people affected by a crisis, **with no guardians, no deployer, no intermediary payer and no pooled funds**. Nobody at Sadaka operates anything or touches the money. Positioned as complementary to NGOs (faster and more direct), not an "NGO killer".
 
-## 2. Supuestos y límites declarados
+## 2. Assumptions and declared limits
 
-- Internet y torres de telefonía en pie; sin conectividad, Sadaka espera.
-- **No es primera respuesta, es reconstrucción.** El momento de entrada se decide por condiciones de preparación (desastre agudo: semanas, pasado el rescate y recuperada la infraestructura; crisis lenta: cualquier ventana durante la fase), nunca a las 48 h. Y no es un evento sino **varios recurrentes** a lo largo de la recuperación (coordinación humana + crecimiento orgánico por boca a boca). Lo fija el fundador.
-- El afectado tiene un Android decente (Android 11+): chip con atestación, huella, bootloader bloqueado.
-- Sin base de datos biométrica, sin humano por persona.
-- Para cobrar hay que salir a cielo abierto unos minutos (GPS obligatorio; la red solo confirma).
-- **Fuera, como límites, no como fallos:** pantallas rotas en esquinas, no poder usar las dos manos, coacción, y la persecución por regímenes o grupos armados (supresión total). Sadaka es software, no un servicio de protección.
+- Internet and cell towers standing; with no connectivity, Sadaka waits.
+- **Not first response, but reconstruction.** Entry timing is decided by readiness conditions (acute disaster: weeks, once rescue is over and infrastructure has recovered; slow crisis: any window during the phase), never at 48h. And it is not a single event but **several recurring ones** across the recovery (human coordination + organic word-of-mouth growth). The founder sets it.
+- The affected person has a decent Android (Android 11+): chip with attestation, fingerprint, locked bootloader.
+- No biometric database, no one-human-per-person registry.
+- To claim you must go outdoors for a few minutes (GPS mandatory; the network only confirms).
+- **Out of scope, as limits, not failures:** screens cracked at the corners, inability to use both hands, coercion, and persecution by regimes or armed groups (total suppression). Sadaka is software, not a protection service.
 
-## 3. Gobernanza: dial, no interruptor
+## 3. Governance: a dial, not a switch
 
-Resistente a la censura, **no** máquina autónoma imparable: los humanos nunca salen del bucle del dinero. **Frenos permanentes:** los donantes son la válvula final (nada se mueve sin que financien); los oráculos k de n (sin su firma no hay pago, el dinero vuelve al donante); criterios y fuentes versionados y públicos. **Fases:** (1) Curada — Bilal decide los eventos a mano, con criterios públicos y expediente; (2) Asistida — el detector sugiere, humanos aprueban; (3) Federada — operadores independientes, k de n. Alcance realista: el medio enorme de crisis documentadas pero desfinanciadas; la supresión total queda fuera.
+Censorship-resistant, **not** an unstoppable autonomous machine: humans never leave the money loop. **Permanent brakes:** donors are the final valve (nothing moves unless they fund it); the k-of-n oracles (no payment without their signature, and the money returns to the donor); versioned, public criteria and sources. **Phases:** (1) Curated — Bilal decides the events by hand, with public criteria and a dossier; (2) Assisted — the detector proposes, humans approve; (3) Federated — independent operators, k-of-n. Realistic scope: the huge middle of well-documented but underfunded crises; total suppression is out of scope.
 
-## 4. El flujo
+## 4. The flow
 
-1. **Evento.** En el lanzamiento lo cura Bilal; en la fase madura lo propone el detector y lo confirman varios (§7). Se publica en Nostr: zona, instante del reto (igual para todos), parámetros de reparto y expediente de fuentes.
-2. **Compromiso del donante.** Bloquea sats en un candado individual (§6): pagar según la regla, o devolución con plazo.
-3. **Inscripción.** Cada móvil crea una clave en su chip ligada a la huella y fija su dirección de cobro.
-4. **Reto sincronizado** en el instante anunciado (§5). Estándar: un único instante por evento.
-5. **Registro público.** Registros firmados a Nostr (todos a la vez al cerrar) y anclados en Bitcoin (OpenTimestamps).
-6. **Pago.** La herramienta del donante / los oráculos verifican sin fiarse de nadie, aplican "un móvil, un cobro" y pagan según la regla.
-7. **Comprobantes.** Cada pago publica el suyo; cualquiera suma el total.
+1. **Event.** At launch Bilal curates it; in the mature phase the detector proposes it and several confirm (§7). Published to Nostr: zone, challenge instant (same for everyone), split parameters and the source dossier.
+2. **Donor commitment.** Locks sats in an individual lock (§6): pay per the rule, or a timelocked refund.
+3. **Enrolment.** Each phone creates a key in its chip bound to the fingerprint and sets its payout address.
+4. **Synchronized challenge** at the announced instant (§5). Standard: a single instant per event.
+5. **Public record.** Signed records to Nostr (all at once at close) and anchored to Bitcoin (OpenTimestamps).
+6. **Payment.** The donor tool / the oracles verify without trusting anyone, apply "one phone, one payout" and pay per the rule.
+7. **Receipts.** Each payment publishes its own; anyone can sum the total.
 
-Primero se verifica, después se paga.
+Verify first, pay second.
 
-## 5. Las tres pruebas (probadas)
+## 5. The three proofs (tested)
 
-### Móvil auténtico
-Clave en StrongBox/TEE, huella en cada uso. El certificado encadena hasta una raíz de Google y declara hardware seguro, arranque verificado, bootloader bloqueado, app (paquete + firma). GrapheneOS admitido por lista de claves de arranque (Pixel 10a y 8a). Lista de revocación de Google comprobada en vivo (un chip revocado se rechaza). Los certificados caducan en ~2 semanas → se validan en la fecha del reto (anclada en Bitcoin).
+### Authentic device
+Key in StrongBox/TEE, fingerprint on every use. The certificate chains up to a Google root and declares secure hardware, verified boot, locked bootloader, app (package + signature). GrapheneOS supported via a list of boot keys (Pixel 10a and 8a). Google revocation list checked live (a revoked chip is rejected). Certificates expire in ~2 weeks → they are validated at the challenge date (anchored to Bitcoin).
 
-### Persona — reto sincronizado (v3)
-Huella al inicio y al final. 5 gestos a compás (ventana de 6 s cada uno, misma hora en todos los móviles). Cada gesto = inclinar (izquierda/derecha/de pie) + dos dedos en dos círculos en esquinas opuestas → dos manos por móvil → **una persona no puede con dos móviles**. Exactamente dos dedos, posados tras aparecer los círculos. Gestos derivados del hash de un bloque de Bitcoin + la clave del móvil. Se guardan los datos del acelerómetro (el registro firma su hash) y se mide el temblor.
+### Person — synchronized challenge (v3)
+Fingerprint at start and end. 5 gestures in time (a 6s window each, same time on every phone). Each gesture = tilt (left/right/upright) + two fingers in two circles in opposite corners → two hands per phone → **one person cannot do two phones**. Exactly two fingers, placed after the circles appear. Gestures derived from the hash of a Bitcoin block + the phone's key. Accelerometer data is stored (the record signs its hash) and the hand tremor is measured.
 
-### Hora — sin fiarse del reloj del móvil
-Servidores **Roughtime** (RFC 10049): hora firmada por terceros. Se consulta antes (la huella de inicio firma las respuestas) y después (con un número sacado de la firma final). 2 válidos antes y 2 después. Servidores: Cloudflare, int08h, roughtime.se, time.txryan.com.
+### Time — without trusting the phone clock
+**Roughtime** servers (RFC 10049): time signed by third parties. Queried before (the opening fingerprint signs the responses) and after (with a number taken from the final signature). 2 valid before and 2 after. Servers: Cloudflare, int08h, roughtime.se, time.txryan.com.
 
-### Ubicación — veredicto calculado en el móvil
-Los datos crudos no salen del teléfono. Se comprueba al inicio y al final: GPS dentro de la zona, GPS y red no simulados, GPS y ubicación por red coincidentes (pero no al milímetro), operador del país. Se publica el veredicto + hash con sal.
+### Location — verdict computed on the phone
+Raw data never leaves the phone. Checked at start and end: GPS inside the zone, GPS and network not mocked, GPS and network location agreeing (but not to the millimeter), operator of the zone's country. The verdict + a salted hash are published.
 
-### Unicidad — un cuerpo, un instante
-Un móvil hace un reto a la vez; una persona maneja un móvil. Solo cuentan los retos del instante anunciado → reinstalar la app (otra clave, otra huella de móvil) no da doble cobro. La huella del móvil (certificado intermedio) ayuda a quitar repetidos, no es la base. Alternativa lista si el piloto lo pide: varios instantes con mayoría de la misma clave (2 de 3).
+### Uniqueness — one body, one instant
+One phone does one challenge at a time; one person handles one phone. Only challenges at the announced instant count → reinstalling the app (another key, another device fingerprint) gives no double payout. The device fingerprint (intermediate certificate) helps remove duplicates, it is not the basis. Alternative ready if the pilot calls for it: several instants with a majority from the same key (2 of 3).
 
-## 6. Pagos
+## 6. Payments
 
-No custodial, reparto igualitario con candados. Cada donante **bloquea** sats en un candado (LNURLcash/DLC) con dos salidas: pagar según la regla, o devolución con plazo. **Regla: total ÷ nº de verificados, a partes iguales** (elimina el "verificado que no cobra"). Los **oráculos k de n**, que ejecutan el verificador abierto y determinista, solo firman pagos que cumplan la fórmula; si no firman, vuelve al donante. Dirección de cobro anónima firmada en el registro (Lightning address u oferta BOLT12; autocustodia). Suelo mínimo por persona = parámetro. Primer pago real: 27-11-2026. Pendiente con el autor de LNURLcash: que el contrato exprese "total ÷ N"; k de n vía MuSig2 (hojas Taproot por subconjunto) o FROST.
+Non-custodial, equal split with locks. Each donor **locks** sats in a lock (LNURLcash/DLC) with two exits: pay per the rule, or a timelocked refund. **Rule: total ÷ number of verified recipients, in equal parts** (removes the "verified but unpaid" case). The **k-of-n oracles**, running the open and deterministic verifier, only sign payments that satisfy the formula; if they don't sign, it returns to the donor. Anonymous payout address signed in the record (Lightning address or BOLT12 offer; self-custody). Minimum floor per person = parameter. First real payment: 2026-11-27. Pending with the LNURLcash author: that the contract express "total ÷ N"; k-of-n via MuSig2 (Taproot leaves per subset) or FROST.
 
-## 7. Cómo nace un evento (detector)
+## 7. How an event is born (detector)
 
-Es la automatización (Fases 2–3) de lo que al principio cura Bilal. Problema del oráculo: no se elimina, se reparte. **Tres capas:** proponer (IA detective que lee una lista cerrada de fuentes institucionales, criterios públicos, "el modelo extrae, las reglas deciden"), confirmar (varias IA independientes), activar (los donantes). **Regla:** ≥2 fuentes institucionales **independientes** sobre el umbral (independencia por derivación de producto: un agregador que recomputa a otra no cuenta; GDACS recomputa de USGS → agregador para sismos). La prensa corrobora **solo en crisis disputadas** (conflicto, hambre), como parámetro por tipo. Zona = la más pequeña que señalan las fuentes, con tope de población. Implementación: `corroborator/` (ver `corroborator/DESIGN.md`); v0 = terremotos USGS+GEOFON, sin LLM; expediente determinista versionado. Idioma Vokter↔Sadaka: tres eventos Nostr firmados (propuesta, confirmación, apertura).
+This is the automation (Phases 2–3) of what Bilal curates at first. The oracle problem: not eliminated, distributed. **Three layers:** propose (a detective AI that reads a closed list of institutional sources, public criteria, "the model extracts, the rules decide"), confirm (several independent AIs), activate (the donors). **Rule:** ≥2 **independent** institutional sources above threshold (independence by product derivation: an aggregator that recomputes another doesn't count; GDACS recomputes from USGS → aggregator for quakes). The press corroborates **only in disputed crises** (conflict, hunger), as a per-type parameter. Zone = the smallest the sources point to, with a population cap. Implementation: `corroborator/` (see `corroborator/DESIGN.md`); v0 = earthquakes USGS+GEOFON, no LLM; deterministic versioned dossier. Vokter↔Sadaka language: three signed Nostr events (proposal, confirmation, opening).
 
-## 8. Privacidad
+## 8. Privacy
 
-Prioridad: ladrones y exposición innecesaria; la persecución estatal queda como límite. Medidas: dirección de cobro anónima (mejor BOLT12 de un solo uso con rutas ciegas); **Tor** en la app (pendiente: Roughtime va por UDP y Tor no lo transporta); no guardar coordenadas crudas y borrar el registro al cobrar; publicar todos los registros a la vez (anonimato de multitud). Certificado del chip: riesgo a corto plazo acotado; a largo plazo, prueba de conocimiento cero (Longfellow ZK). Ver CENSORSHIP.md.
+Priority: thieves and unnecessary exposure; state persecution is a declared limit. Measures: anonymous payout address (preferably one-use BOLT12 with blinded routes); **Tor** in the app (pending: Roughtime runs over UDP and Tor doesn't transport it); don't store raw coordinates and delete the record on payment; publish all records at once (crowd anonymity). Chip certificate: short-term risk bounded; long-term, a zero-knowledge proof (Longfellow ZK). See CENSORSHIP.md.
 
-## 9. En qué descansa todo
+## 9. What everything rests on
 
-1. Los certificados de los chips (claves filtradas de fabricantes → tapado con la lista de revocación de Google).
-2. La clave de firma de la app (compilaciones reproducibles).
-3. Granja con cuerpos reales en la zona (cuesta del orden del propio pago).
-4. Quien crea los eventos: en el lanzamiento Bilal, de forma transparente; luego el detector federado.
+1. The chip certificates (leaked manufacturer keys → covered with the Google revocation list).
+2. The app signing key (reproducible builds).
+3. A farm with real bodies in the zone (costs on the order of the payment itself).
+4. Who creates the events: at launch Bilal, transparently; later the federated detector.
 
-## 10. Prototipo (probado el 27-11-2026, en `tools/`)
+## 10. Prototype (tested 2026-11-27, in `tools/`)
 
-`android-probe` (app de reto, Kotlin), `chip-test` (APK de prueba del chip), `attest-verify` (verificadores), `registro` (Nostr + OpenTimestamps + herramienta del donante). Móviles: Pixel 10a y 8a con GrapheneOS.
+`android-probe` (challenge app, Kotlin), `chip-test` (chip-test APK), `attest-verify` (verifiers), `registro` (Nostr + OpenTimestamps + donor tool). Phones: Pixel 10a and 8a with GrapheneOS.
 
-Ataques probados y bloqueados: móvil en la mesa; reloj atrasado 5 min (Roughtime); dos móviles una persona (gestos v3); app de GPS falso dentro y fuera; generar otra clave en el mismo móvil; reinstalar para otra huella; cambiar un byte del registro. (El ataque de dos móviles con gestos v2 **se consiguió** → se rediseñó a v3.)
+Attacks tested and blocked: phone on the table; clock set back 5 min (Roughtime); two phones one person (v3 gestures); fake-GPS app inside and outside; generating another key on the same phone; reinstalling for another fingerprint; changing one byte of the record. (The two-phone attack with v2 gestures **succeeded** → redesigned to v3.)
 
-## 11. Abierto
+## 11. Open
 
-Móviles baratos (probar con voluntarios); prueba con dos personas reales en el mismo instante; Tor + Roughtime sin UDP; borrado de datos en el móvil; BOLT12 de un solo uso; ZK a largo plazo; legal (sanciones, marca); confirmar "total ÷ N" con LNURLcash; parámetros de evento (suelo mínimo, tope de población, periodo de comprobación); detector (Fase B en marcha).
+Cheap phones (test with volunteers); test with two real people at the same instant; Tor + Roughtime without UDP; on-device data deletion; one-use BOLT12; ZK long-term; legal (sanctions, trademark); confirm "total ÷ N" with LNURLcash; event parameters (minimum floor, population cap, checking period); detector (Phase B underway).
 
-## Referencias
+## References
 
-Atestación Android: https://developer.android.com/privacy-and-security/security-key-attestation · android/keyattestation · GrapheneOS claves de arranque: https://grapheneos.org/install/cli · RFC 10049 Roughtime · Idena (proof-of-person) · ReliefWeb (OCHA).
+Android attestation: https://developer.android.com/privacy-and-security/security-key-attestation · android/keyattestation · GrapheneOS boot keys: https://grapheneos.org/install/cli · RFC 10049 Roughtime · Idena (proof-of-person) · ReliefWeb (OCHA).
