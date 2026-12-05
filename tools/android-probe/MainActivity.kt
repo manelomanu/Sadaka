@@ -161,7 +161,12 @@ class MainActivity : Activity(), SensorEventListener {
         top.addView(payto)
         top.addView(eventField)
         top.addView(b1); top.addView(b2); top.addView(b3); top.addView(b4); top.addView(b5); top.addView(b6)
-        big = TextView(this).apply { textSize = 26f; setPadding(0, 24, 0, 24) }
+        // Fixed height, always: this text is right above the circles, and the circles take
+        // whatever space is left. If the text grew by a line (an instruction is longer than
+        // "aguanta…"), the circles moved under the person's thumbs mid-challenge, and a thumb
+        // that had not moved was suddenly outside its circle (first test with a real person,
+        // 2026-12-05). Four lines fit the longest message; the text never changes the layout.
+        big = TextView(this).apply { textSize = 26f; setPadding(0, 24, 0, 24); minLines = 4; maxLines = 4 }
         out = TextView(this).apply { textSize = 12f; setTextIsSelectable(true) }
         scroll = ScrollView(this).apply { addView(out) }
         target = TargetView(this).apply { visibility = View.GONE }
@@ -870,7 +875,7 @@ class MainActivity : Activity(), SensorEventListener {
             log("Puedes levantar uno un momento para recolocarte; lo que no vale es soltar los dos a la vez más de ${Challenge.CONTACT_GRACE_MS / 1000.0} s (así nadie puede dejar este móvil y hacer lo mismo en otro).")
             return
         }
-        if (tAbs < slotBase) { say("Coge el móvil con las dos manos\ny pon los pulgares en la pantalla\nEmpieza en ${(slotBase - tAbs + 999) / 1000} s"); return }
+        if (tAbs < slotBase) { say("Sujeta con las dos manos\nPulgares en la pantalla\nEmpieza en ${(slotBase - tAbs + 999) / 1000} s"); return }
         val idx = ((tAbs - slotBase) / slotMs).toInt()
         if (idx > step || idx >= gestures.size) {
             val name = gestures.getOrNull(step) ?: "?"
@@ -884,7 +889,7 @@ class MainActivity : Activity(), SensorEventListener {
             return
         }
         // Between gestures the thumbs stay down: the message must not invite letting go.
-        if (idx < step) { say("✓ Hecho\nSIN SOLTAR, espera el siguiente"); return }
+        if (idx < step) { say("✓ Hecho\nNo sueltes"); return }
         if (shownSlot != idx) {
             shownSlot = idx; holdSince = 0; lastHeld = 0
             sawTilt = false; sawThumbs = false
@@ -906,7 +911,7 @@ class MainActivity : Activity(), SensorEventListener {
             if (holdSince != 0L && elapsed - lastHeld > Challenge.HOLD_GAP_MS) holdSince = 0
             if (holdSince == 0L) {
                 val reponer = idx == 0 && target.twoDown() && !target.held(true)
-                say("${idx + 1}/${gestures.size}  " + (if (reponer) "Levanta los pulgares y vuelve a ponerlos en los círculos" else "Pulgares en los círculos (deslízalos, sin soltar)") + "\n${Challenge.instruction(gestures[idx])}")
+                say("${idx + 1}/${gestures.size}  " + (if (reponer) "Levanta y vuelve a poner los pulgares" else "Pulgares en los círculos") + "\n${Challenge.instruction(gestures[idx])}")
             }
             return
         }
