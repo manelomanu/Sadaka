@@ -554,7 +554,7 @@ class MainActivity : Activity(), SensorEventListener {
         Thread {
             val found = HashMap<String, Opening>()
             var reached = 0
-            val filter = JSONObject().put("kinds", JSONArray().put(30078))
+            val filter = JSONObject().put("kinds", JSONArray().put(SadakaConfig.KIND))
                 .put("authors", JSONArray(SadakaConfig.OPERATOR_PUBKEYS))
                 .put("#d", JSONArray().put("sadaka-open:$name"))
             val req = JSONArray().put("REQ").put("open").put(filter).toString()
@@ -1026,7 +1026,7 @@ class MainActivity : Activity(), SensorEventListener {
                 .put("end_sig", files[2].readText().trim()).put("rt_post", JSONArray(files[3].readText())).toString()
             val who = hex(sha256(t.getString("pubkey").toByteArray())).take(16)
             val tags = listOf(listOf("d", "sadaka:$event:$who"), listOf("t", "sadaka-claim"), listOf("t", "sadaka-event-$event"))
-            val made = Nostr.signedEvent(rand32(), System.currentTimeMillis() / 1000, 30078, tags, content)
+            val made = Nostr.signedEvent(rand32(), System.currentTimeMillis() / 1000, SadakaConfig.KIND, tags, content)
             saved.writeText(made)
             made
         }
@@ -1167,7 +1167,7 @@ data class Opening(
             val tags = ArrayList<List<String>>()
             for (i in 0 until tj.length()) { val t = tj.getJSONArray(i); tags.add((0 until t.length()).map { k -> t.getString(k) }) }
             val content = ev.getString("content")
-            val signed = pubkey in SadakaConfig.OPERATOR_PUBKEYS && kind == 30078 &&
+            val signed = pubkey in SadakaConfig.OPERATOR_PUBKEYS && kind == SadakaConfig.KIND &&
                 tags.any { it.size >= 2 && it[0] == "d" && it[1] == "sadaka-open:$name" } &&
                 Nostr.checkEvent(ev.getString("id"), pubkey, ev.getLong("created_at"), kind, tags, content, ev.getString("sig"))
             if (!signed) null

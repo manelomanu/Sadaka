@@ -4,7 +4,23 @@
 const DEFAULT_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://offchain.pub'];
 const envRelays = (process.env.SADAKA_RELAYS || '').split(',').map((r) => r.trim()).filter((r) => /^wss?:\/\/[^\s]+$/.test(r));
 export const RELAYS = envRelays.length ? [...new Set(envRelays)] : DEFAULT_RELAYS;
-export const KIND = 30078; // NIP-78: application data
+// The Nostr kind of everything this protocol publishes: openings, closings and records, told
+// apart by their tags. It is a REGULAR kind (1000..9999 in NIP-01), so relays keep every event and
+// nobody can replace one.
+//
+// It used to be 30078 (NIP-78, application data), which is ADDRESSABLE: an author can publish
+// another event with the same kind and `d` tag, and relays drop the first one. For an opening —
+// a commitment to an instant and a zone that donors check records against — that is a hole: the
+// operator could change the terms after the fact and a donor would see one valid opening, the new
+// one, with nothing public to contradict it. The OTS seal does not help, because that file is the
+// operator's. On a regular kind both openings stay on the relays and pickOpening() refuses to
+// accept either, which turns an invisible swap into a loud failure. The same goes for records:
+// nobody can make one vanish after a closing has listed it.
+//
+// The number is not load-bearing (filters also match our tags, and everything is signature- and
+// content-checked), but a quiet one keeps queries small. Relay support was measured, not assumed:
+// `node probar-kind.mjs --kind=2178`.
+export const KIND = 2178;
 export const eventTag = (ev) => `sadaka-event-${ev}`;
 // Boot keys accepted in addition to factory boot: GrapheneOS (grapheneos.org/install/cli).
 export const GRAPHENEOS_BOOT_KEYS_HEX = [
@@ -46,7 +62,8 @@ export const APP_SIGNATURE_DIGESTS_B64 = ['VHQzcGfux1mDU50DDDKQeQ6zMwA+yvv1wopyy
 //   3: event opening, checked time, three-axis gestures
 //   4: both thumbs never leaving the screen, no external pointing devices, no split screen,
 //      time on the monotonic clock. First versionCode with a reproducible build (HUELLAS.md).
-export const APP_MIN_VERSION = 4;
+//   5: openings, closings and records on a regular Nostr kind, which nobody can rewrite (see KIND)
+export const APP_MIN_VERSION = 5;
 // Older record versions prove much less (v1: no independent time, no two-finger check, no
 // location), so they are not accepted for payment.
 export const MIN_RECORD_VERSION = 7; // v5: signed event opening; v6: gestures on three axes; v7: gestures held for most of their window

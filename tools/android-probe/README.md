@@ -22,6 +22,10 @@ the rules of the challenge are in five Java files, with no Android dependency.
 
 - The event (instant and zone) comes from an **opening signed by an operator key** compiled into
   the app (`SadakaConfig.kt`); the relays only carry it. The app no longer picks its own zone or instant.
+- Everything is published on a **regular Nostr kind** (`SadakaConfig.KIND`), which relays keep and
+  nobody can replace. On the addressable kind this prototype started with, the operator could have
+  published a second opening and the relays would have dropped the first, changing the instant or
+  the zone of an event after the fact with nothing public to show it.
 - Every Roughtime answer is **checked on the phone** before its time is used, and a time counts
   only if **two servers agree**.
 - The challenge is refused while **USB or wireless debugging** is on, and a touch counts only if it

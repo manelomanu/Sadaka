@@ -5,7 +5,7 @@
 // the donor tool reads it to check that every record was made for THIS event, at ITS instant,
 // against ITS zone.
 //
-// Format (content of a kind-30078 event, tags ['d', 'sadaka-open:<event>'], ['t', 'sadaka-open']):
+// Format (content of a kind-2178 event, tags ['d', 'sadaka-open:<event>'], ['t', 'sadaka-open']):
 //   { "v": 1, "type": "sadaka-open", "event": "<name>", "instant_ms": <ms, a multiple of 15 s>,
 //     "zone": { "lat_min_udeg", "lat_max_udeg", "lon_min_udeg", "lon_max_udeg" }   (integers, millionths of a degree)
 //     "country": "<two-letter code of the phone network, lower case>" or "" (no check) }

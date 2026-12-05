@@ -12,7 +12,7 @@
 // reports it), and it is the trust the pilot's curated phase already assumes. The k-of-n oracles
 // replace it later.
 //
-// Format (content of a kind-30078 event, tags ['d','sadaka-close:<event>'], ['t','sadaka-close']):
+// Format (content of a kind-2178 event, tags ['d','sadaka-close:<event>'], ['t','sadaka-close']):
 //   { "v": 1, "type": "sadaka-close", "event": "<name>", "opening_id": "<64 hex>",
 //     "closed_at_ms": <ms>, "records": ["<64 hex>", ...] }
 import { verifyEvent } from 'nostr-tools/pure';

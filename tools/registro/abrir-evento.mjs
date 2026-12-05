@@ -79,6 +79,12 @@ console.log(`Zone:     ${nums[0]}..${nums[1]} N, ${nums[2]}..${nums[3]} E  (abou
 console.log(`Country:  ${content.country || '(not checked)'}`);
 console.log(`Operator: ${pub}`);
 
+// On a regular Nostr kind nothing published can be replaced or taken back (see KIND in
+// common.mjs). That is what stops an operator changing the terms of an event after the fact, and
+// it also means a typo here cannot be fixed: a second, different opening makes BOTH invalid and
+// every record of the event unpayable. The way out of a mistake is another event name.
+console.log('\nOnce published, this cannot be changed or taken back. Check the instant and the zone:');
+console.log('a second, different opening of this event would make every record of it unpayable.');
 if (!process.argv.includes('--publicar')) { console.log('\nNot published (add --publicar).'); process.exit(0); }
 
 const pool = newPool();

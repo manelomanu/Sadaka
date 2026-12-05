@@ -1,5 +1,6 @@
 // Self-test of the donor tool's rules that need no network:  node selftest.mjs
 import { applyPayoutRules } from './payout-rules.mjs';
+import { KIND } from './common.mjs';
 import { fetchAllRecords, looksLikeRecord } from './nostr-fetch.mjs';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -150,7 +151,7 @@ check(looksLikeRecord({ id: 'a', created_at: 1, content: '{"v":1}' }) && !looksL
   const body = (over = {}) => ({ v: 1, type: 'sadaka-open', event: 'riada-1', instant_ms: 1_800_000_000_000 - (1_800_000_000_000 % 15_000),
     zone: { lat_min_udeg: 39_300_000, lat_max_udeg: 39_500_000, lon_min_udeg: -500_000, lon_max_udeg: -300_000 }, country: 'es', ...over });
   const mkOpen = (content, sk = opSk, name = 'riada-1', t = 1_799_990_000) =>
-    finalizeEvent({ kind: 30078, created_at: t, tags: [['d', openingD(name)], ['t', OPENING_TAG]], content: typeof content === 'string' ? content : JSON.stringify(content) }, sk);
+    finalizeEvent({ kind: KIND, created_at: t, tags: [['d', openingD(name)], ['t', OPENING_TAG]], content: typeof content === 'string' ? content : JSON.stringify(content) }, sk);
   const one = mkOpen(body());
   const r = parseOpening(one, 'riada-1', [op]);
   check(r.ok && r.opening.id === one.id && r.opening.instantMs === body().instant_ms && r.opening.zone.lon_min_udeg === -500_000 && r.opening.country === 'es', 'opening: a well-formed one signed by the operator is accepted');
@@ -183,7 +184,7 @@ check(looksLikeRecord({ id: 'a', created_at: 1, content: '{"v":1}' }) && !looksL
   const openingId = 'ab'.repeat(32);
   const body = (over = {}) => ({ v: 1, type: 'sadaka-close', event: 'riada-1', opening_id: openingId, closed_at_ms: 1_800_000_100_000, records: [id(1), id(2), id(3)], ...over });
   const mk = (content, sk = opSk, name = 'riada-1', t = 1_800_000_200) =>
-    finalizeEvent({ kind: 30078, created_at: t, tags: [['d', closingD(name)], ['t', CLOSING_TAG]], content: typeof content === 'string' ? content : JSON.stringify(content) }, sk);
+    finalizeEvent({ kind: KIND, created_at: t, tags: [['d', closingD(name)], ['t', CLOSING_TAG]], content: typeof content === 'string' ? content : JSON.stringify(content) }, sk);
   const opening = { id: openingId };
   const one = mk(body());
   const r = parseClosing(one, 'riada-1', [op]);
@@ -243,14 +244,14 @@ check(looksLikeRecord({ id: 'a', created_at: 1, content: '{"v":1}' }) && !looksL
 
 // ---------- the real client against a relay inside this process ----------
 // (connections to 127.0.0.1 only; nothing leaves the machine)
-const mkEvent = (i, t, tag) => finalizeEvent({ kind: 30078, created_at: t, tags: [['d', 'x' + i], ['t', tag]], content: '{"n":' + i + '}' }, generateSecretKey());
+const mkEvent = (i, t, tag) => finalizeEvent({ kind: KIND, created_at: t, tags: [['d', 'x' + i], ['t', tag]], content: '{"n":' + i + '}' }, generateSecretKey());
 {
   const relay = await startTestRelay({ maxPerQuery: 40 });
   const down = await startTestRelay(); const downUrl = down.url; await down.close(); // a port where nobody listens any more
   for (let i = 0; i < 150; i++) relay.add(mkEvent(i, 1_700_000_000 + i, 'ev-a'));
   for (let i = 0; i < 5; i++) relay.add(mkEvent(1000 + i, 1_700_000_500 + i, 'ev-b'));
   const pool = newPool();
-  const { events, stats } = await fetchAllRecords(pool, [downUrl, relay.url], { kinds: [30078], '#t': ['ev-a'] },
+  const { events, stats } = await fetchAllRecords(pool, [downUrl, relay.url], { kinds: [KIND], '#t': ['ev-a'] },
     { pageSize: 500, connect: (r) => pool.ensureRelay(r, { connectionTimeout: 3000 }) });
   pool.close([relay.url]);
   check(events.length === 150, `real client: all 150 records of the event arrive from a relay that returns 40 at a time (got ${events.length})`);
@@ -260,7 +261,7 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: 30078, created_at: t, tags:
   // A relay that accepts the connection and then says nothing (it never finishes the handshake).
   const mute = createTcpServer(() => {}); await new Promise((r) => mute.listen(0, '127.0.0.1', r));
   const pool2 = newPool();
-  const slow = await fetchAllRecords(pool2, [`ws://127.0.0.1:${mute.address().port}`, relay.url], { kinds: [30078], '#t': ['ev-b'] },
+  const slow = await fetchAllRecords(pool2, [`ws://127.0.0.1:${mute.address().port}`, relay.url], { kinds: [KIND], '#t': ['ev-b'] },
     { connect: (r) => pool2.ensureRelay(r, { connectionTimeout: 700 }) });
   await new Promise((r) => setTimeout(r, 300)); // an unhandled error would surface here
   pool2.close([relay.url]); mute.close();
@@ -458,6 +459,20 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: 30078, created_at: t, tags:
   check(code === APP_MIN_VERSION, `versions: the app's versionCode (${code}) is the minimum the donor accepts (${APP_MIN_VERSION}); an older build must not pass`);
   check(Number(/\.put\("v", (\d+)\)\s+\.put\("event", o\.event\)\s+\.put\("opening_id"/.exec(kt)?.[1]) === MAX_RECORD_VERSION && MIN_RECORD_VERSION === MAX_RECORD_VERSION, 'versions: the record version the app writes is the one the donor requires');
   check(Number(/HOLD_MS = (\d+)/.exec(java)?.[1]) === HOLD_MS_V7, 'versions: the hold time in the app is the one the verifier requires');
+  // The app and the tools must publish and look on the SAME kind: if they drift, the app writes
+  // records where no donor is looking and the event comes out empty, with nothing to point at.
+  const cfg = readFileSync(new URL(src + 'SadakaConfig.kt', import.meta.url), 'utf8');
+  const appKind = Number(/const val KIND = (\d+)/.exec(cfg)?.[1]);
+  check(appKind === KIND, `versions: the app publishes on the kind the donor reads (app ${appKind}, tools ${KIND})`);
+  // And that kind must stay REGULAR. On an addressable kind (30000..39999) the operator can
+  // replace a published opening and relays drop the first one, so the terms of an event could be
+  // changed after the fact with nothing public to show it; on a replaceable one (10000..19999) the
+  // same, without even a `d` tag. This is the check that stops that coming back by accident.
+  check(KIND >= 1000 && KIND <= 9999, `the kind is regular, so nobody can rewrite what was published (${KIND})`);
+  // Comments are stripped first: both files explain in words why 30078 was abandoned.
+  const noComments = (s) => s.replace(/\/\/[^\n]*/g, '');
+  check(!/\b[13][0-9]{4}\b/.test(noComments(cfg)) && !/\b[13][0-9]{4}\b/.test(noComments(kt)),
+    'no replaceable or addressable kind is left hardcoded in the app');
 }
 
 // ---------- the published project is the one that is built, and it cannot fetch a toolchain ----------

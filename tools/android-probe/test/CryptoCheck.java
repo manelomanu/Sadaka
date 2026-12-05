@@ -143,7 +143,10 @@ public class CryptoCheck {
 
         // Optional: a real WebSocket conversation with a relay (the self-test runs one locally).
         if (a.length >= 3) {
-            String req = "[\"REQ\",\"x\",{\"kinds\":[30078],\"#t\":[\"sadaka-open\"]}]";
+            // The kind comes from the caller (run-check.mjs passes KIND from common.mjs), so this
+            // test exercises the kind the app really publishes on instead of a copy that can drift.
+            int kind = a.length >= 4 ? Integer.parseInt(a[3]) : 2178;
+            String req = "[\"REQ\",\"x\",{\"kinds\":[" + kind + "],\"#t\":[\"sadaka-open\"]}]";
             List<String> msgs = Nostr.query(a[1], req, 5000);
             long events = msgs.stream().filter(m -> m.startsWith("[\"EVENT\"")).count();
             check(events == Long.parseLong(a[2]), "relay: " + events + " events received, expected " + a[2]);
@@ -153,7 +156,7 @@ public class CryptoCheck {
             List<List<String>> tags = new ArrayList<>();
             tags.add(Arrays.asList("d", "sadaka:java:test")); tags.add(Arrays.asList("t", "java-publish"));
             String content = "{\"v\":1,\"transcript\":\"{\\n \\\"cobro\\\": \\\"a@b.org\\\"\\n}\",\"path\":\"a/b\"} " + new String(Character.toChars(0x4e2d));
-            String evJson = Nostr.signedEvent(sk, 1_800_000_500L, 30078, tags, content);
+            String evJson = Nostr.signedEvent(sk, 1_800_000_500L, kind, tags, content);
             List<String> answer = Nostr.publish(a[1], "[\"EVENT\"," + evJson + "]", 5000);
             check(!answer.isEmpty() && answer.get(answer.size() - 1).startsWith("[\"OK\"") && answer.get(answer.size() - 1).contains(",true"), "relay: accepts the event published from Java (" + answer + ")");
             boolean refused = false;

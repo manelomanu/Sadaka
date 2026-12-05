@@ -4,19 +4,31 @@ For every APK that is distributed: its `versionCode`, the fingerprint of its con
 (`node reproducible/comparar-apk.mjs --huella <apk>`), the commit it was built from, and the
 pinned toolchain. Anyone can recompute the fingerprint and compare.
 
-| versionCode | Fingerprint | Commit | Toolchain | Reproduced |
-|---|---|---|---|---|
-| 4 | `080ccd43b90029ffd6a8f2d6284b6bdac2265d158ebfb0ce01aab1cc410e1646` (859 entries) | the commit that adds this row | `construir.sh`: image `sha256:d8f38a1b…` (JDK 21), Gradle 9.6.0 (`bbaeb2fe…`), cmdline-tools `c71a5ad0…`, platform 37.0, build-tools 36.0.0, AGP 9.5.3, and every library artifact by SHA-256 (`gradle/verification-metadata.xml`) | **Three times on one machine, with different inputs** (5-dic-2026): see below. Not yet on a second machine |
-| 4 (not distributed) | `417cb4b626fd5ca439c273f1b008d8aabe5f241e45a2d8dfa59ef596d4a47aa4` | (built before this was set up) | Android Studio on the author's laptop | **No**: built by hand, with `dependenciesInfo` and `vcsInfo` still in. It only ever ran on the author's own phone, during the pilot test of 5-dic-2026, and was replaced by the row above. It is written down so that an APK with versionCode 4 and this fingerprint is recognizable as what it is: not the release |
+The toolchain is the same for every row below, and it is the one `construir.sh` pins: image
+`sha256:d8f38a1b…` (JDK 21), Gradle 9.6.0 (`bbaeb2fe…`), cmdline-tools `c71a5ad0…`, platform 37.0,
+build-tools 36.0.0, AGP 9.5.3, and every library artifact by SHA-256
+(`gradle/verification-metadata.xml`).
 
-The distributed APK of versionCode 4 is the first row. The release certificate is
+| versionCode | Fingerprint | What it is | Reproduced |
+|---|---|---|---|
+| **5** (current) | `a886c1b84cca98ebe42d14aec4183c98bf5c24460c5ecf486ab4cbd98f3f6e3e` (859 entries) | Openings, closings and records on a regular Nostr kind, which nobody can rewrite. The release donors require (`APP_MIN_VERSION`) | **Built once** (5-dic-2026), signed and compared against the unsigned APK: identical. The recipe is the one that gave the same fingerprint three times for versionCode 4, but that was not re-checked here |
+| 4 | `080ccd43b90029ffd6a8f2d6284b6bdac2265d158ebfb0ce01aab1cc410e1646` (859 entries) | Superseded by 5. Published on an addressable kind, where the operator could have replaced an opening after the fact | **Three times on one machine, with different inputs** (5-dic-2026): see below |
+| 4 (never distributed) | `417cb4b626fd5ca439c273f1b008d8aabe5f241e45a2d8dfa59ef596d4a47aa4` | Built by hand in Android Studio, with `dependenciesInfo` and `vcsInfo` still in. It only ever ran on the author's own phone, during the pilot test of 5-dic-2026 | **No.** It is written down so that an APK with versionCode 4 and this fingerprint is recognizable as what it is: not a release |
+
+The release certificate is
 `5474337067eec75983539d030c3290790eb333003ecafbf5c28a72c9a0381ea0`
 (`VHQzcGfux1mDU50DDDKQeQ6zMwA+yvv1wopyyaA4HqA=`, which is what `APP_SIGNATURE_DIGESTS_B64` holds
 and what the chip attests inside every record).
 
-**Commit**: the fingerprint of an APK does not depend on the commit it was built from (`vcsInfo`
-is off on purpose, so that two checkouts of the same code give the same APK). What it depends on is
-the content of the project, which is now published in full in `tools/android-probe/`.
+**There is no commit column on purpose**: the fingerprint of an APK does not depend on the commit
+it was built from (`vcsInfo` is off, so that two checkouts of the same code give the same APK).
+What it depends on is the content of `tools/android-probe/`, which is published in full. To find
+the commit for a fingerprint, look for the one that added its row here.
+
+**Not yet tested end to end.** versionCode 5 changed where everything is published. The tools and
+the app agree on the new kind (checked by `selftest.mjs` and by the Java cross-check), and the
+relays were measured to accept it (`probar-kind.mjs`), but no event has been opened, challenged,
+closed and paid on it yet. Until one has, treat this release as built and not proven.
 
 ## What was actually checked, and what it leaves open
 

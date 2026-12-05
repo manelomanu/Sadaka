@@ -4,6 +4,7 @@
 //   node make-vectors.mjs [<record folder> ...] > vectors.txt
 // Record folders (transcript.json + rt_post.json) add real Roughtime answers captured by phones.
 import { generateKeyPairSync, sign, randomBytes } from 'node:crypto';
+
 import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,6 +15,8 @@ const { schnorr } = await import(pathToFileURL(join(reg, '@noble/curves/secp256k
 const { finalizeEvent, generateSecretKey } = await import(pathToFileURL(join(reg, 'nostr-tools/lib/esm/pure.js')).href);
 const { verifyRtEntry, deriveGestures, holds6 } = await import(pathToFileURL(join(here, '../../attest-verify/verify-challenge.mjs')).href);
 const { isLightningAddress } = await import(pathToFileURL(join(here, '../../registro/pagos.mjs')).href);
+// Taken from the tools, not copied: the vectors must carry the kind the app really publishes on.
+const { KIND } = await import(pathToFileURL(join(here, '../../registro/common.mjs')).href);
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
@@ -47,7 +50,7 @@ const awkward = ['', 'plain', 'quote " backslash \\ slash / done', 'line\nbreak\
   'accents áéí ñ 中文 😀', '{"v":1,"event":"x","zone":{"lat_min_udeg":1}}', String.fromCodePoint(0x2028) + ' and ' + String.fromCodePoint(0x2029)];
 for (const [i, content] of awkward.entries()) {
   const tags = [['d', 'sadaka-open:ev' + i], ['t', 'sadaka-open'], ['t', 'sadaka-event-ev' + i], ['x', 'a"b\\c\nd']];
-  const ev = finalizeEvent({ kind: 30078, created_at: 1_800_000_000 + i, tags, content }, generateSecretKey());
+  const ev = finalizeEvent({ kind: KIND, created_at: 1_800_000_000 + i, tags, content }, generateSecretKey());
   const enc = (e) => [e.id, e.pubkey, e.created_at, e.kind, e.tags.map((t) => t.map(b64).join(',')).join(';'), b64(e.content), e.sig].join('|');
   lines.push(`EV|${enc(ev)}|1`);
   lines.push(`EV|${enc({ ...ev, content: ev.content + ' ' })}|0`);

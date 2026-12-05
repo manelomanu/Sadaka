@@ -9,6 +9,14 @@ object SadakaConfig {
     // Relays where openings are looked for. They only carry them: the signature is checked here.
     val RELAYS: List<String> = listOf("wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://offchain.pub")
 
+    // The Nostr kind of everything this protocol publishes: KIND in common.mjs. It is a REGULAR
+    // kind (1000..9999), which means relays keep every event and nobody — not even its author —
+    // can replace one. That is the whole point: an opening is a commitment to an instant and a
+    // zone, and on the addressable kind this prototype started with (30078) the operator could
+    // have quietly published another one and the relays would have dropped the first, leaving no
+    // way for a donor to see that the terms had changed.
+    const val KIND = 2178
+
     // Where the latest Bitcoin block is asked for, in order (the same web API on all of them).
     // Any real, recent block serves for the challenge and the donor checks it exists, so these are
     // not trusted: more than one only so that a single site being down, at the one moment a person
