@@ -7,7 +7,7 @@
 2. **A present person** — a synchronized physical challenge (two hands per phone), with time proven by Roughtime (RFC 10049) and gestures derived from a Bitcoin block.
 3. **Location** — verdict computed on the phone itself; the raw data never leaves the device.
 
-The record is published to Nostr, anchored to Bitcoin (OpenTimestamps), and any donor verifies it without trusting anyone. Non-custodial payment, equal split (total ÷ number of verified recipients).
+The record is published to Nostr, anchored to Bitcoin (OpenTimestamps), and any donor verifies it without trusting anyone. When the event's time is up the operator publishes a **signed closing** — the list of its records, by id — so that relays cannot change who is in it and every donor reaches the same split. Non-custodial payment, equal split (total ÷ number of verified recipients).
 
 ## Status
 Prototype tested on real phones (Pixel + GrapheneOS). **Pre-mainnet**: on signet / small tests, pending a security audit before mainnet. Research in progress, not a finished product.

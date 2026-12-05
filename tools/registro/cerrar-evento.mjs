@@ -1,0 +1,82 @@
+// Closes an event: publishes the signed list of its records (closing.mjs).
+//
+//   node cerrar-evento.mjs --event=<name> [--publicar]
+//
+// Without --publicar it only shows what would be published. Run it once the people have had
+// their time to publish: after the closing, a record that was left out is not paid (and the
+// donor reports it, so an omission is a public fact).
+import { writeFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
+import { newPool } from './nostr-pool.mjs';
+import { fetchAllRecords, looksLikeRecord } from './nostr-fetch.mjs';
+import { stampDigest } from './ots-stamp.mjs';
+import { RELAYS, KIND, eventTag, arg, OPERATOR_PUBKEYS } from './common.mjs';
+import { openingD, pickOpening, EVENT_NAME } from './opening.mjs';
+import { CLOSING_TAG, closingD, pickClosing, MAX_RECORDS_IN_CLOSING } from './closing.mjs';
+import { show } from './safe-text.mjs';
+
+const keyFile = join(homedir(), '.sadaka', 'operador.key');
+const event = arg('event');
+if (!event || !EVENT_NAME.test(event)) { console.error('usage: node cerrar-evento.mjs --event=<name> [--publicar]'); process.exit(2); }
+if (!existsSync(keyFile)) { console.error(`No operator key (${keyFile}).`); process.exit(1); }
+const sk = Buffer.from(readFileSync(keyFile, 'utf8').trim(), 'hex');
+const pub = getPublicKey(sk);
+if (!OPERATOR_PUBKEYS.includes(pub)) console.log(`⚠️  This key (${pub}) is not in OPERATOR_PUBKEYS: donors will ignore its closing.`);
+
+const pool = newPool();
+const connect = (r) => pool.ensureRelay(r, { connectionTimeout: 8000 });
+
+// 1) The opening: a closing belongs to one opening, so that the pair cannot be mixed up.
+const got = await fetchAllRecords(pool, RELAYS, { kinds: [KIND], authors: OPERATOR_PUBKEYS, '#d': [openingD(event)] }, { connect });
+const { opening, problems } = pickOpening(got.events, event, OPERATOR_PUBKEYS);
+if (!opening) { console.error(`No single valid opening of "${event}": ${problems.join('; ')}`); pool.close(RELAYS); process.exit(1); }
+
+// 2) There can be only one closing.
+const prev = await fetchAllRecords(pool, RELAYS, { kinds: [KIND], authors: OPERATOR_PUBKEYS, '#d': [closingD(event)] }, { connect });
+if (pickClosing(prev.events, event, OPERATOR_PUBKEYS, opening).closing) { console.error(`This event is already closed. A second closing would make donors disagree; none would be accepted.`); pool.close(RELAYS); process.exit(1); }
+
+// 3) Every record of the event that the relays will give. This is the one moment where the
+//    operator's view matters, so a relay that could not show everything is a reason to stop.
+const tag = eventTag(event);
+const fetched = await fetchAllRecords(pool, RELAYS, { kinds: [KIND], '#t': [tag] },
+  { accept: (e) => looksLikeRecord(e) && e.kind === KIND && Array.isArray(e.tags) && e.tags.some((t) => Array.isArray(t) && t[0] === 't' && t[1] === tag), connect });
+pool.close(RELAYS);
+const reached = fetched.stats.filter((s) => !s.error).length;
+const truncated = fetched.stats.filter((s) => s.truncated);
+for (const s of fetched.stats) if (s.error) console.log(`⚠️  ${s.relay}: ${show(s.error)}`);
+for (const s of truncated) console.log(`⚠️  ${s.relay} could not show everything it holds: ${show(s.truncated)}`);
+
+// Deterministic order, so that anyone who repeats this gets the same list.
+const ids = fetched.events.map((e) => e.id).sort();
+const w = (ms) => new Date(ms).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' });
+console.log(`Event:    ${show(event)}`);
+console.log(`Opening:  ${opening.id.slice(0, 12)} (instant ${w(opening.instantMs)} Madrid)`);
+console.log(`Relays:   ${reached} of ${RELAYS.length} answered` + (truncated.length ? `, ${truncated.length} could not show everything` : ''));
+console.log(`Records:  ${ids.length}`);
+if (!ids.length) { console.error('\nNothing to close: no record of this event was found.'); process.exit(1); }
+if (ids.length > MAX_RECORDS_IN_CLOSING) { console.error(`\nToo many records for one closing (${ids.length} > ${MAX_RECORDS_IN_CLOSING}).`); process.exit(1); }
+if (reached < 2) { console.error('\nFewer than two relays answered: the list could be missing records. Not closing.'); process.exit(1); }
+if (truncated.length) { console.error('\nA relay could not show everything it holds, so the list may be incomplete. Not closing; try again (or from a better connection).'); process.exit(1); }
+
+const content = { v: 1, type: 'sadaka-close', event, opening_id: opening.id, closed_at_ms: Date.now(), records: ids };
+if (!process.argv.includes('--publicar')) { console.log('\nNot published (add --publicar).'); process.exit(0); }
+
+const pool2 = newPool();
+const ev = finalizeEvent({ kind: KIND, created_at: Math.floor(Date.now() / 1000), tags: [['d', closingD(event)], ['t', CLOSING_TAG]], content: JSON.stringify(content) }, sk);
+const res = await Promise.allSettled(pool2.publish(RELAYS, ev));
+res.forEach((r, i) => console.log(`  ${RELAYS[i]}: ${r.status === 'fulfilled' ? 'published' : 'failed (' + show(r.reason?.message || r.reason) + ')'}`));
+pool2.close(RELAYS);
+if (!res.some((r) => r.status === 'fulfilled')) { console.error('Not published anywhere.'); process.exit(1); }
+const out = `cierre-${event}.json`;
+writeFileSync(out, JSON.stringify(ev, null, 1));
+try {
+  const stamp = await stampDigest(Buffer.from(ev.id, 'hex'));
+  writeFileSync(`${out}.ots`, stamp.ots);
+  console.log(`Sealed with OpenTimestamps by ${stamp.calendars.length} calendars (${out}.ots).`);
+} catch (e) { console.log('OpenTimestamps sealing failed: ' + show(e.message)); }
+console.log(`\nClosing ${ev.id} published with ${ids.length} records. Saved ${out}.`);
+console.log(`Donors: node donante.mjs --event=${event} --total=<sats>`);
+process.exit(0);

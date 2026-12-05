@@ -26,7 +26,8 @@ Censorship-resistant, **not** an unstoppable autonomous machine: humans never le
 3. **Enrolment.** Each phone creates a key in its chip bound to the fingerprint and sets its payout address.
 4. **Synchronized challenge** at the announced instant (§5). Standard: a single instant per event.
 5. **Public record.** Signed records to Nostr (all at once at close) and anchored to Bitcoin (OpenTimestamps).
-6. **Payment.** The donor tool / the oracles verify without trusting anyone, apply "one phone, one payout" and pay per the rule.
+6. **Closing.** When the time for the event is up, the operator publishes a **signed closing**: the list of its records, by Nostr id (`tools/registro/cerrar-evento.mjs`, `closing.mjs`). Donors then ask the relays for exactly those ids. Why: relays can only be walked by time, and anyone can publish, so flooding the second of a record — or burying the honest ones under junk — makes them unreachable with no error at all (demonstrated, third audit). That changes N, and with it who is paid and how much. An id cannot be buried. The closing does not prove the operator included everyone; an omission stays public and checkable by anyone, and the k-of-n oracles replace this trust later.
+7. **Payment.** The donor tool / the oracles verify without trusting anyone, apply "one phone, one payout" and pay per the rule.
 7. **Receipts.** Each payment publishes its own; anyone can sum the total.
 
 Verify first, pay second.

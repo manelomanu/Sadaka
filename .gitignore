@@ -42,3 +42,5 @@ tools/registro/reparto-*.json
 # Openings written by abrir-evento.mjs (public data, but local working files).
 tools/registro/apertura-*.json
 tools/registro/apertura-*.json.ots
+tools/registro/cierre-*.json
+tools/registro/cierre-*.json.ots

@@ -11,6 +11,8 @@ import { createHash } from 'node:crypto';
 import { stampDigest, checkTimestampBytes } from './ots-stamp.mjs';
 import { show } from './safe-text.mjs';
 import { parseOpening, pickOpening, openingD, OPENING_TAG, madridToMs } from './opening.mjs';
+import { parseClosing, pickClosing, closingD, CLOSING_TAG, MAX_RECORDS_IN_CLOSING } from './closing.mjs';
+import { fetchByIds } from './nostr-fetch.mjs';
 import { newPool } from './nostr-pool.mjs';
 import { startTestRelay } from './test-relay.mjs';
 import { nwcPagar, testInvoice, requestJson, resolverCobro } from './pagos.mjs';
@@ -105,13 +107,13 @@ const ev = (i, t) => ({ id: 'id' + i, created_at: t, content: '{}' });
   const victim = honest[20];
   const junkSecond = Array.from({ length: 600 }, (_, i) => ev('a' + String(i).padStart(4, '0'), victim.created_at));
   let r = await fetchAllRecords(sorted([...honest, ...junkSecond], 500), ['r'], {});
-  check(!r.events.some((e) => e.id === victim.id) && /truncated/.test(r.stats[0].error || ''), 'relays: a second flooded beyond what the relay returns is reported as truncated (the record in it cannot be reached)');
+  check(!r.events.some((e) => e.id === victim.id) && !!r.stats[0].truncated, 'relays: a second flooded beyond what the relay returns is reported as truncated (the record in it cannot be reached)');
   // 2) the honest records buried under more junk than the tool will read.
   const junkMany = Array.from({ length: 3000 }, (_, i) => ev('j' + i, 5000 + i));
   r = await fetchAllRecords(sorted([...honest, ...junkMany, ev('x1', 9001)], 500), ['r'], {}, { maxPerRelay: 2000 });
-  check(honest.every((h) => !r.events.some((e) => e.id === h.id)) && /truncated/.test(r.stats[0].error || ''), 'relays: stopping at the cap is reported as truncated, not as "this is all there is"');
+  check(honest.every((h) => !r.events.some((e) => e.id === h.id)) && !!r.stats[0].truncated, 'relays: stopping at the cap is reported as truncated, not as "this is all there is"');
   r = await fetchAllRecords(sorted([...honest, ...junkMany], 500), ['r'], {}, { maxPages: 3 });
-  check(/truncated/.test(r.stats[0].error || ''), 'relays: running out of pages is reported as truncated');
+  check(!!r.stats[0].truncated, 'relays: running out of pages is reported as truncated');
   // And an ordinary relay, read to the end, is NOT reported: few records, some sharing a second.
   const few = [ev('a', 100), ev('b', 100), ev('c', 100), ev('d', 101), ev('e', 99)];
   r = await fetchAllRecords(sorted(few, 500), ['r'], {});
@@ -127,7 +129,7 @@ const ev = (i, t) => ({ id: 'id' + i, created_at: t, content: '{}' });
 {
   const endless = { n: 0, async querySync() { this.n++; return [ev('x' + this.n, 1_000_000 - this.n)]; } };
   const { events, stats } = await fetchAllRecords(endless, ['r'], {}, { maxPages: 20 });
-  check(events.length === 20 && /truncated/.test(stats[0].error || ''), 'paging: bounded even if a relay never runs out, and reported as not read to the end');
+  check(events.length === 20 && !!stats[0].truncated, 'paging: bounded even if a relay never runs out, and reported as not read to the end');
 }
 check(looksLikeRecord({ id: 'a', created_at: 1, content: '{"v":1}' }) && !looksLikeRecord({ id: 'a', created_at: 1, content: 'x'.repeat(300_000) })
   && !looksLikeRecord({ id: 'a', created_at: 1, content: 'hello' }) && !looksLikeRecord(null), 'pre-filter: oversized or non-JSON content is dropped before verification');
@@ -170,6 +172,58 @@ check(looksLikeRecord({ id: 'a', created_at: 1, content: '{"v":1}' }) && !looksL
   check(madridToMs('2026-07-01 12:00') === Date.UTC(2026, 6, 1, 10, 0, 0), 'instant: Madrid summer time is UTC+2');
   let threw = 0; for (const x of ['2026-03-29 02:30:00', 'mañana', '2026-12-06']) { try { madridToMs(x); } catch { threw++; } }
   check(threw === 3, 'instant: a time that does not exist (clock change) or is not a date-time is refused');
+}
+
+// ---------- the closing of the event: who is in it, fixed and signed (third audit, C-2) ----------
+{
+  const opSk = generateSecretKey(), op = getPublicKey(opSk), strangerSk = generateSecretKey();
+  const id = (n) => (String(n).padStart(2, '0') + 'ef').repeat(16); // 64 hex, with letters
+  const openingId = 'ab'.repeat(32);
+  const body = (over = {}) => ({ v: 1, type: 'sadaka-close', event: 'riada-1', opening_id: openingId, closed_at_ms: 1_800_000_100_000, records: [id(1), id(2), id(3)], ...over });
+  const mk = (content, sk = opSk, name = 'riada-1', t = 1_800_000_200) =>
+    finalizeEvent({ kind: 30078, created_at: t, tags: [['d', closingD(name)], ['t', CLOSING_TAG]], content: typeof content === 'string' ? content : JSON.stringify(content) }, sk);
+  const opening = { id: openingId };
+  const one = mk(body());
+  const r = parseClosing(one, 'riada-1', [op]);
+  check(r.ok && r.closing.records.length === 3 && r.closing.openingId === openingId, 'closing: a well-formed one signed by the operator is accepted');
+  check(!parseClosing(mk(body(), strangerSk), 'riada-1', [op]).ok, 'closing: one signed by a stranger is ignored');
+  check(!parseClosing({ ...one, content: JSON.stringify(body({ records: [id(1)] })) }, 'riada-1', [op]).ok, 'closing: one altered after signing is rejected');
+  check(!parseClosing(one, 'otro', [op]).ok, 'closing: it only closes its own event');
+  const bad = { 'another type': { type: 'x' }, 'no list': { records: undefined }, 'a list that is not ids': { records: ['x'] },
+    'a repeated record': { records: [id(1), id(1)] }, 'no opening': { opening_id: 'nope' }, 'no closing time': { closed_at_ms: 0 },
+    'an upper-case id': { records: [id(1).toUpperCase()] }, 'too many records': { records: Array.from({ length: MAX_RECORDS_IN_CLOSING + 1 }, (_, i) => String(i).padStart(64, '0')) } };
+  for (const [what, over] of Object.entries(bad)) check(!parseClosing(mk(body(over)), 'riada-1', [op]).ok, `closing: ${what} is rejected`);
+  check(parseClosing(mk(body({ records: [] })), 'riada-1', [op]).ok, 'closing: an event that nobody took part in can be closed with an empty list');
+  check(pickClosing([one], 'riada-1', [op], opening).closing?.id === one.id, 'closing: the valid one is picked');
+  check(pickClosing([one, one], 'riada-1', [op], opening).closing?.id === one.id, 'closing: the same closing on two relays is one closing');
+  const second = mk(body({ records: [id(1)] }), opSk, 'riada-1', 1_800_000_300);
+  check(pickClosing([one, second], 'riada-1', [op], opening).closing === null, 'closing: two different closings = none accepted');
+  check(pickClosing([one], 'riada-1', [op], { id: 'cd'.repeat(32) }).closing === null, 'closing: a closing of another opening is not accepted');
+  check(pickClosing([], 'riada-1', [op], opening).closing === null && pickClosing([one], 'riada-1', [], opening).closing === null, 'closing: nothing found, or no operator key = none');
+}
+
+// ---------- asking for records BY ID: what a relay cannot bury ----------
+{
+  const ev2 = (id, t) => ({ id, created_at: t, content: '{"v":1}' });
+  const all = Array.from({ length: 450 }, (_, i) => ev2('r' + String(i).padStart(3, '0'), 1000 + i));
+  const want = all.map((e) => e.id);
+  const relay = { calls: 0, async querySync(_r, f) { this.calls++; return all.filter((e) => f.ids.includes(e.id)); } };
+  let r = await fetchByIds(relay, ['r'], want, { batch: 200 });
+  check(r.events.length === 450 && r.missing.length === 0 && relay.calls === 3, 'by id: 450 records in batches, nothing missing');
+  // A relay that answers with other events, repeats, or junk: only what was asked for is kept.
+  const liar = { async querySync(_r, f) { return [...all.filter((e) => f.ids.includes(e.id)).slice(0, 2), ev2('intruso', 1), ev2('r000', 1), null, 42]; } };
+  r = await fetchByIds(liar, ['r'], want, { batch: 200 });
+  check(r.events.every((e) => want.includes(e.id)) && !r.events.some((e) => e.id === 'intruso'), 'by id: what the relay slips in on its own is dropped');
+  check(new Set(r.events.map((e) => e.id)).size === r.events.length, 'by id: nothing is counted twice');
+  // One relay holds half, another the rest: between them, everything.
+  const half = { async querySync(rs, f) { const part = rs[0] === 'a' ? all.slice(0, 200) : all.slice(200); return part.filter((e) => f.ids.includes(e.id)); } };
+  r = await fetchByIds(half, ['a', 'b'], want, { batch: 200 });
+  check(r.events.length === 450 && r.missing.length === 0, 'by id: what one relay lacks, another gives');
+  // A relay that is down does not stop the others, and what nobody has is reported.
+  const downThenGood = { async querySync(rs, f) { if (rs[0] === 'down') throw new Error('down'); return all.slice(0, 10).filter((e) => f.ids.includes(e.id)); } };
+  r = await fetchByIds(downThenGood, ['down', 'ok'], want, { batch: 200 });
+  check(r.events.length === 10 && r.missing.length === 440 && r.stats[0].error === 'down', 'by id: a relay that fails is reported and the rest still answer; what nobody has is listed');
+  check((await fetchByIds(relay, ['r'], [], {})).events.length === 0, 'by id: an empty list asks for nothing');
 }
 
 // ---------- nothing a stranger wrote is printed raw ----------

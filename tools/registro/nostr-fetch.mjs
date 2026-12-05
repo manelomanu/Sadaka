@@ -25,11 +25,12 @@ export function looksLikeRecord(ev, { maxContentBytes = 256 * 1024 } = {}) {
  *    cannot be reached (flood the second of someone's record and that record disappears);
  *  - more events than the caps here (`maxPerRelay`, `maxPages`): the walk stops early (bury
  *    the honest records under junk and only the newest are read).
- * Neither can be solved from here, so both are REPORTED: the relay's stats carry
- * `error: 'truncated…'`. A relay in that state has not shown everything it holds and must not
- * count as having answered: the donor then refuses to pay, instead of paying a reduced set.
+ * Neither can be solved from here, so both are REPORTED: that relay's stats carry `truncated`.
+ * It answered, but it has not shown everything it holds, so the caller must not take its view
+ * for the whole event (the donor refuses to pay on it, rather than paying a reduced set).
  *
- * Returns { events, dropped, stats: [{ relay, pages, got (new from this relay), held, error }] }.
+ * Returns { events, dropped, stats: [{ relay, pages, got (new from this relay), held, error
+ * (could not be reached), truncated (answered, but not everything) }] }.
  */
 // A page with this many events, ALL of them in the same second, is taken as "the relay is giving
 // its maximum for that second and may hold more of it". It cannot be told apart from a second
@@ -71,12 +72,42 @@ export async function fetchAllRecords(pool, relays, filter, { pageSize = 500, ma
         if (until < 0) { finished = true; break; }
       }
       if (!finished) truncated = truncated || (mine.size >= maxPerRelay ? `more than ${maxPerRelay} entries` : `more than ${maxPages} pages`);
-      if (truncated) error = `truncated: ${truncated}. This relay has not shown everything it holds`;
     } catch (e) { error = e?.message || String(e); }
-    stats.push({ relay, pages, got, error, ids: mine });
+    stats.push({ relay, pages, got, error, truncated, ids: mine });
   }
   // `held`: how many of the records kept in the end this relay returned. A relay that holds far
   // fewer than the rest is missing records (or hiding them); the merge across relays covers for it.
   for (const s of stats) { s.held = [...s.ids].filter((id) => byId.has(id)).length; delete s.ids; }
   return { events: [...byId.values()], dropped: rejected.size, stats };
+}
+
+/**
+ * Fetches events BY ID from every relay and merges them. Asking for ids is the one request a
+ * relay cannot drown: there is no time window to flood and no paging to cut short, so what the
+ * closing of an event lists can always be reached as long as one relay still holds it.
+ * Returns { events, missing (ids nobody returned), stats }.
+ */
+export async function fetchByIds(pool, relays, ids, { batch = 200, accept = () => true, connect = null } = {}) {
+  const want = new Set(ids);
+  const byId = new Map();
+  const stats = [];
+  for (const relay of relays) {
+    let got = 0, error = null;
+    try {
+      if (connect) { try { await connect(relay); } catch (e) { throw new Error('could not connect (' + (e?.message || e) + ')'); } }
+      for (let i = 0; i < ids.length; i += batch) {
+        const slice = ids.slice(i, i + batch);
+        const page = await pool.querySync([relay], { ids: slice, limit: slice.length });
+        if (!Array.isArray(page)) continue;
+        for (const ev of page) {
+          // A relay may answer with anything: only what was asked for, and only once, is kept.
+          if (!ev || typeof ev.id !== 'string' || !want.has(ev.id) || byId.has(ev.id)) continue;
+          if (!accept(ev)) continue;
+          byId.set(ev.id, ev); got++;
+        }
+      }
+    } catch (e) { error = e?.message || String(e); }
+    stats.push({ relay, got, error });
+  }
+  return { events: [...byId.values()], missing: ids.filter((id) => !byId.has(id)), stats };
 }
