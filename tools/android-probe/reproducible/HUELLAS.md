@@ -11,7 +11,8 @@ build-tools 36.0.0, AGP 9.5.3, and every library artifact by SHA-256
 
 | versionCode | Fingerprint | What it is | Reproduced |
 |---|---|---|---|
-| **7** (current) | `9a5b7bb11f38c88ff7b81e2ddc96f56fcf0ab10d392256bf30e69ad025a61ed0` (859 entries) | A time counts only if servers of different OPERATORS agree, not just different names (B3). The record format is unchanged (v8) | **Yes, on a second machine** (5-dic-2026): another distribution, another container engine, another path — same fingerprint. See "Reproduced on a second machine" below. The chain it runs is the one versionCode 6 ran end to end; what changed is the time rule, which is checked in both selftests and compared between the app's Java and the donor's JavaScript over 12 cases |
+| **8** (current) | `548c4e8f406b8e338e39a2ca64fc5bd6890979f750cf7300ac9b4301f9b3cfff` (859 entries) | What the time rule counts are the OPERATORS that agree, not the answers: three servers of one owner no longer hide two independent operators that do agree, which used to leave an honest person with no time. The record format is unchanged (v8) | **Built once** (5-dic-2026). It cannot differ from 7 with today's four servers, each of a different owner; the two implementations of the rule, the app's Java and the donor's JavaScript, are compared over 14 cases, this one among them |
+| 7 | `9a5b7bb11f38c88ff7b81e2ddc96f56fcf0ab10d392256bf30e69ad025a61ed0` (859 entries) | Superseded by 8. A time counts only if servers of different OPERATORS agree, not just different names (B3) | **Yes, on a second machine** (5-dic-2026): another distribution, another container engine, another path — same fingerprint. See "Reproduced on a second machine" below. This is the build the recipe was proven on |
 | 6 | `a211caec05ccaefc45c6d73b556a34d38878ab6c39ea00c44fbb44244e65b076` (859 entries) | The block header travels inside the record (v8) and the app checks it itself, so no explorer has to be believed about the block the gestures come from. Superseded by 7 | **Built once** (5-dic-2026), signed and compared against the unsigned APK: identical. Run end to end on the real network: see below |
 | 5 | `a886c1b84cca98ebe42d14aec4183c98bf5c24460c5ecf486ab4cbd98f3f6e3e` (859 entries) | Superseded by 6. Openings, closings and records on a regular Nostr kind, which nobody can rewrite. Its records (v7) carry no block header, so they are no longer accepted | **Built once** (5-dic-2026), signed, and run end to end on the real network (event `prueba14`) |
 | 4 | `080ccd43b90029ffd6a8f2d6284b6bdac2265d158ebfb0ce01aab1cc410e1646` (859 entries) | Superseded by 5. Published on an addressable kind, where the operator could have replaced an opening after the fact | **Three times on one machine, with different inputs** (5-dic-2026): see below |
@@ -84,6 +85,11 @@ configuration ':app:releaseRuntimeClasspath'"), which is how we know the pinning
 not just a file sitting there.
 
 ## Reproduced on a second machine
+
+What was reproduced is the **recipe**, on versionCode 7. Each row above says how many times its own
+APK was built; "Built once" means exactly that, and does not borrow this section's word. A release
+built once on a recipe proven on two machines is not the same claim as a release built on two
+machines, and the table keeps them apart on purpose.
 
 On 5 December 2026 `construir.sh` was run on two machines that share as little as two machines
 reasonably can, and both produced

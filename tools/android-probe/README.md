@@ -85,7 +85,8 @@ distributed signed one. The build already avoids what would make it differ from 
 image by digest, Gradle and the Android command-line tools by SHA-256, the SDK pieces by exact
 version, and all 544 library artifacts in `gradle/verification-metadata.xml`.
 
-**versionCode 7 has been reproduced on a second machine** — another distribution, another container
+**The recipe has been reproduced on a second machine** — another distribution, another container
 engine, SELinux enforcing, another user and another path, with the code taken by cloning this
-repository — and it gave the same APK, entry by entry. What that still leaves open is in
-`reproducible/HUELLAS.md`.
+repository — and versionCode 7 came out the same APK, entry by entry. Each release says in
+`reproducible/HUELLAS.md` how many times its own APK was built, which is a separate question, and
+what all of it still leaves open is there too.
