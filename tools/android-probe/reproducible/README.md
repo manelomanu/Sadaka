@@ -44,10 +44,20 @@ release (`HUELLAS.md`) and with what someone else got.
 1. Build the unsigned APK in the container: `./construir.sh <project>`.
 2. Build it a second time and compare the two: `node comparar-apk.mjs <first> <second>` must say
    `IDENTICAL`. A recipe that is not deterministic on one machine cannot be on two.
-3. Align it (`zipalign -p -f 4 salida/app-release-unsigned.apk alineado.apk`) and sign the aligned
-   copy with the release key, which never goes into the container:
-   `apksigner sign --ks ~/sadaka-release.jks --out app-release.apk alineado.apk`
+3. Align it and sign the aligned copy with the release key:
+
+       zipalign -p -f 4 salida/app-release-unsigned.apk alineado.apk
+       apksigner sign --ks ~/sadaka-release.jks --out app-release.apk alineado.apk
+
    Type the password at the prompt; never on the command line, where it stays in the shell history.
+
+   **`zipalign` and `apksigner` come from outside the container, on purpose.** Everything else in
+   this folder exists so the build touches nothing of the machine it runs on — but the release key
+   must never enter the container, so the one step that uses it is the one step that runs outside.
+   They are not usually on the PATH: they live in the Android SDK's build-tools, which for an
+   Android Studio install is `~/Android/Sdk/build-tools/<version>/`, and they are run by their full
+   path (`find ~ -name apksigner -type f` finds them). Use the same build-tools version the
+   container pins — today 36.0.0 — so that the tool that signs the APK is the one that built it.
 4. Check that aligning and signing changed nothing but the signature:
    `node comparar-apk.mjs salida/app-release-unsigned.apk app-release.apk`
 5. Check the certificate: `apksigner verify --print-certs app-release.apk` must print the SHA-256
