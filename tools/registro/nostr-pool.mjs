@@ -7,6 +7,13 @@
 import WebSocket from 'ws';
 import { SimplePool, useWebSocketImplementation } from 'nostr-tools/pool';
 
-useWebSocketImplementation(WebSocket);
+// And with `ws`, giving up on a relay that never finishes connecting emits an 'error' that
+// nobody listens to, which also kills the process. A listener that does nothing makes it what
+// it should be: one relay that failed (nostr-tools still gets the error through its own handler).
+class SafeWebSocket extends WebSocket {
+  constructor(...args) { super(...args); this.on('error', () => {}); }
+}
+
+useWebSocketImplementation(SafeWebSocket);
 
 export const newPool = () => new SimplePool();

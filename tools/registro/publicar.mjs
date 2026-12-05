@@ -9,8 +9,8 @@ import { newPool } from './nostr-pool.mjs';
 import { stampDigest } from './ots-stamp.mjs';
 import { RELAYS, KIND, eventTag, arg } from './common.mjs';
 
-const dir = arg('dir'); const event = arg('event', 'prueba');
-if (!dir) { console.error('usage: node publicar.mjs --dir=<folder> [--event=prueba]'); process.exit(2); }
+const dir = arg('dir');
+if (!dir) { console.error('usage: node publicar.mjs --dir=<folder> [--event=<name>]   (v5 records carry their event)'); process.exit(2); }
 const read = (f) => readFileSync(join(dir, f), 'utf8');
 const claim = {
   v: 1,
@@ -20,6 +20,9 @@ const claim = {
   rt_post: JSON.parse(read('rt_post.json')),
 };
 const t = JSON.parse(claim.transcript);
+// A v5 record names its event: it is published under that one, never another.
+if (t.event && arg('event') && arg('event') !== t.event) { console.error(`This record is for event "${t.event}", not "${arg('event')}".`); process.exit(2); }
+const event = t.event || arg('event', 'prueba');
 const content = JSON.stringify(claim);
 const who = createHash('sha256').update(t.pubkey).digest('hex').slice(0, 16);
 const ev = finalizeEvent({

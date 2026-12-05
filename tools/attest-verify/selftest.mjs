@@ -6,7 +6,8 @@
 //  - a record with missing fields or an old version must be rejected;
 //  - the policy must tell "our app" by its signing certificate, not by its name.
 import { checkPolicy } from './verify.mjs';
-import { verifyRtEntry, verifyRtChain, checkTranscriptShape, RT_SERVERS } from './verify-challenge.mjs';
+import { verifyRtEntry, verifyRtChain, checkTranscriptShape, RT_SERVERS, agreeingTimes, compareWithOpening, deriveGestures, holds6 } from './verify-challenge.mjs';
+import { randomBytes } from 'node:crypto';
 
 let failed = 0;
 const check = (cond, what) => { if (!cond) { failed++; console.error('FAIL  ' + what); } };
@@ -77,6 +78,71 @@ check(checkTranscriptShape({ ...good, events: [{ gesture: 'IZQUIERDA' }] }).leng
 check(checkTranscriptShape({ ...good, loc_final: { resultado: 'DENTRO' } }).length > 0, 'a location without its time is rejected');
 check(checkTranscriptShape(null).length > 0 && checkTranscriptShape('x').length > 0, 'a record that is not an object is rejected');
 
+// ---------- v5: the record is tied to the event opening ----------
+const zona = { lat_min_udeg: 41_300_000, lat_max_udeg: 41_500_000, lon_min_udeg: 2_000_000, lon_max_udeg: 2_300_000, pais: 'es' };
+const good5 = { ...good, v: 5, event: 'prueba-1', opening_id: 'ab'.repeat(32), zona, usb_debugging_off: true };
+check(checkTranscriptShape(good5, { minVersion: 5 }).length === 0, 'a complete v5 record has a valid shape');
+check(checkTranscriptShape(good, { minVersion: 5 }).length > 0, 'a v4 record is rejected when v5 is required');
+for (const k of ['event', 'opening_id', 'zona', 'usb_debugging_off']) {
+  const t = { ...good5 }; delete t[k];
+  check(checkTranscriptShape(t, { minVersion: 5 }).length > 0, `a v5 record without ${k} is rejected`);
+}
+check(checkTranscriptShape({ ...good5, usb_debugging_off: 'true' }).length > 0, 'USB debugging must be certified off with a real boolean');
+check(checkTranscriptShape({ ...good5, zona: { ...zona, lat_min_udeg: 41.3 } }).length > 0, 'a zone that is not in whole millionths of a degree is rejected');
+check(checkTranscriptShape({ ...good5, zona: { lat: 41.4, lon: 2.1, radio_m: 8000 } }).length > 0, 'the old self-chosen circle is not a v5 zone');
+check(checkTranscriptShape({ ...good5, opening_id: 'AB'.repeat(32) }).length > 0, 'an opening id that is not lower-case hex is rejected');
+const opening = { id: 'ab'.repeat(32), event: 'prueba-1', instantMs: good.instant_ms, zone: { lat_min_udeg: 41_300_000, lat_max_udeg: 41_500_000, lon_min_udeg: 2_000_000, lon_max_udeg: 2_300_000 }, country: 'es' };
+check(compareWithOpening(good5, opening).length === 0, 'a record made against the opening matches it');
+check(compareWithOpening({ ...good5, event: 'otro' }, opening).length > 0, 'a record of another event is rejected');
+check(compareWithOpening({ ...good5, opening_id: 'cd'.repeat(32) }, opening).length > 0, 'a record made against another opening is rejected');
+check(compareWithOpening({ ...good5, instant_ms: good.instant_ms + 15_000 }, opening).length > 0, 'a record made at another instant is rejected');
+check(compareWithOpening({ ...good5, zona: { ...zona, lon_max_udeg: 9_000_000 } }, opening).length > 0, 'a record with a wider zone is rejected');
+check(compareWithOpening({ ...good5, zona: { ...zona, pais: '' } }, opening).length > 0, 'a record that skipped the country check is rejected');
+check(compareWithOpening({ ...good5, zona: { ...zona, pais: '' } }, { ...opening, country: '' }).length === 0, 'no country in the opening: none in the record');
+
+// ---------- the time rule: at least two servers that agree ----------
+// (the same cases as the app's own check, tools/android-probe/test/CryptoCheck.java)
+const T = (mid, radi) => ({ server: 's' + mid, mid, radi });
+const agree = (...ts) => agreeingTimes(ts).map((x) => x.mid).sort((a, b) => a - b).join(',');
+check(agree(T(100, 1), T(101, 1), T(500, 1)) === '100,101', 'time rule: the outlier is ignored');
+check(agree(T(100, 1), T(101, 1), T(102, 1), T(500, 1)) === '100,101,102', 'time rule: the largest group wins');
+check(agree(T(100, 1), T(300, 1)) === '', 'time rule: two that disagree give no time');
+check(agree(T(100, 1)) === '', 'time rule: a single server is not enough');
+check(agree(T(100, 1), T(101, 1), T(300, 1), T(301, 1)) === '', 'time rule: two rival pairs give no time');
+check(agree(T(100, 5), T(108, 5), T(116, 5)) === '', 'time rule: a chain of overlaps is not agreement');
+check(agree(T(100, 5), T(108, 5), T(104, 1)) === '100,104,108', 'time rule: all three share a moment');
+check(agree() === '', 'time rule: no answers, no time');
+
+// ---------- v6: gestures on three axes ----------
+{
+  const ROLL = ['IZQUIERDA', 'DERECHA'], PITCH = ['TECHO', 'SUELO'], ALL = [...ROLL, 'DE PIE', ...PITCH];
+  let okShape = true; const seen = new Set(); let fixed = 0;
+  for (let i = 0; i < 4000; i++) {
+    const g = deriveGestures(randomBytes(32).toString('hex'), randomBytes(91), 6);
+    g.forEach((x) => seen.add(x));
+    if (g.length !== 5 || g.diags.length !== 5 || g.some((x) => !ALL.includes(x)) || g.some((x, k) => k > 0 && x === g[k - 1])
+      || !g.some((x) => ROLL.includes(x)) || !g.some((x) => PITCH.includes(x))) okShape = false;
+  }
+  check(okShape, 'v6 gestures: five, never the same twice in a row, always at least one roll and one screen-up/down');
+  check(seen.size === 5, 'v6 gestures: the five orientations all come up');
+  check(JSON.stringify(deriveGestures('00'.repeat(32), Buffer.alloc(91, 7), 6)) === JSON.stringify(deriveGestures('00'.repeat(32), Buffer.alloc(91, 7), 6)), 'v6 gestures: the same block and key always give the same gestures');
+  // No fixed position of the phone satisfies two different gestures.
+  let both = 0;
+  for (let i = 0; i < 20000; i++) {
+    const v = [0, 0, 0].map(() => Math.random() * 2 - 1), n = Math.hypot(...v) || 1;
+    const [x, y, z] = v.map((c) => (c / n) * 9.81);
+    if (ALL.filter((name) => holds6(name, x, y, z)).length > 1) both++;
+  }
+  check(both === 0, 'v6 gestures: no fixed position counts as two different gestures');
+  check(holds6('TECHO', 0, 0, 9.8) && !holds6('TECHO', 0, 9.8, 0) && holds6('SUELO', 0, 0, -9.8) && holds6('DE PIE', 0, 9.8, 0) && holds6('IZQUIERDA', 9.8, 0, 0) && holds6('DERECHA', -9.8, 0, 0), 'v6 gestures: each pose is recognised on its own axis');
+  check(!holds6('TECHO', 0, 0, 0) && !holds6('IZQUIERDA', 5.9, 0, 7.8) && !holds6('PLANO', 0, 0, 9.8), 'v6 gestures: a weak tilt, the wrong axis or an unknown name do not count');
+  // "Screen to the floor" is a forward lean of about 20° past upright, not a full turn.
+  const lean = (deg) => [0, 9.81 * Math.cos(deg * Math.PI / 180), -9.81 * Math.sin(deg * Math.PI / 180)];
+  check(holds6('SUELO', ...lean(25)) && !holds6('DE PIE', ...lean(25)) && !holds6('SUELO', ...lean(10)) && holds6('DE PIE', ...lean(10)), 'v6 gestures: leaning 25° forward is SUELO, 10° is still DE PIE');
+  check(!holds6('SUELO', ...lean(15)) && !holds6('DE PIE', ...lean(15)), 'v6 gestures: between the two there is a gap where neither counts');
+  check(!holds6('SUELO', 4.5, 7, -4.5), 'v6 gestures: SUELO does not count while the phone is rolled to a side');
+}
+
 // ---------- policy: "our app" ----------
 const DIGEST = 'b3VyLXNpZ25pbmctY2VydGlmaWNhdGUtZGlnZXN0';
 const kd = ({ sig = DIGEST, name = 'org.sadaka.probe', version = '3', authType = 2, timeout, noAuth = false } = {}) => ({
@@ -105,4 +171,4 @@ check(checkPolicy(kd({ sig: 'c29tZW9uZS1lbHNlcy1jZXJ0aWZpY2F0ZQ==' }), { ...poli
 }
 
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
-console.log('SELF-TEST OK: malformed time answers, record shape and version, app identity');
+console.log('SELF-TEST OK: malformed time answers, record shape and version, event opening, time rule, app identity');

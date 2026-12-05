@@ -119,18 +119,66 @@ export function verifyRtChain(arr, bind) {
     if (!r.ok) { discarded.push(`${e.server} (${r.problems.join(', ')})`); continue; }
     times.push({ server: e.server, ...r });
   }
-  for (let i = 0; i < times.length; i++) for (let j = i + 1; j < times.length; j++)
-    if (times[i].mid - times[i].radi > times[j].mid + times[j].radi) problems.push(`${times[i].server} and ${times[j].server} do not agree on the time`);
   return { problems, times, discarded };
 }
 
+/**
+ * A v5 record carries its own copy of the event (name, opening id, instant, zone). It must be
+ * exactly the opening's, as validated by the donor tool (registro/opening.mjs). Returns problems.
+ * opening = { id, event, instantMs, zone: { lat_min_udeg, lat_max_udeg, lon_min_udeg, lon_max_udeg }, country }
+ */
+export function compareWithOpening(t, o) {
+  const p = [];
+  if (t.event !== o.event) p.push('the record is for another event');
+  if (t.opening_id !== o.id) p.push('the record was made against another opening');
+  if (t.instant_ms !== o.instantMs) p.push('the record was made at another instant');
+  const z = t.zona || {};
+  for (const k of ['lat_min_udeg', 'lat_max_udeg', 'lon_min_udeg', 'lon_max_udeg']) if (z[k] !== o.zone[k]) { p.push('the record used another zone'); break; }
+  if ((z.pais ?? '') !== o.country) p.push('the record used another country');
+  return p;
+}
+
+/**
+ * The rule for trusting a time (decided 2026-12-05): it counts only if at least two different
+ * servers agree, i.e. their intervals [mid-radi, mid+radi] overlap. A server that disagrees with
+ * the rest is ignored. If the answers split into rival groups of the same size, nobody can tell
+ * which is right and the result is empty. Same rule as the app (Roughtime.java, agreeing()).
+ * Returns the largest group of agreeing servers (at least 2), or [].
+ */
+export function agreeingTimes(times) {
+  let best = [], tie = false;
+  const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+  // Intervals that pairwise overlap share a point, and the left end of one of them is such a point.
+  for (const c of times) {
+    const lo = c.mid - c.radi;
+    const g = times.filter((t) => t.mid - t.radi <= lo && lo <= t.mid + t.radi);
+    if (g.length > best.length) { best = g; tie = false; }
+    else if (g.length === best.length && !same(g, best)) tie = true;
+  }
+  return best.length < 2 || tie ? [] : best;
+}
+
 const NAMES = ['IZQUIERDA', 'DERECHA', 'DE PIE', 'PLANO'];
+// v6: five orientations on three axes (roll, upright, screen to the ceiling / to the floor).
+// Same rules as the app (tools/android-probe/Challenge.java).
+const NAMES6 = ['IZQUIERDA', 'DERECHA', 'DE PIE', 'TECHO', 'SUELO'];
 const LIMITS = { lateMs: 10_000, durationMs: 40_000, holdMs: 700 };
 
 const sha256 = (b) => createHash('sha256').update(b).digest();
+const int = (x) => Number.isSafeInteger(x);
 
 export function deriveGestures(blockHash, pubDer, v = 1) {
   const seed = sha256(Buffer.concat([Buffer.from(blockHash, 'utf8'), pubDer]));
+  if (v >= 6) {
+    const g = [seed[0] % 5];
+    for (let k = 1; k < 5; k++) g.push((g[k - 1] + 1 + (seed[k] % 4)) % 5); // never the same twice in a row
+    // Every challenge has at least one roll and one screen-up/down (see Challenge.java).
+    if (!g.some((x) => x >= 3)) g[2] = 3 + (seed[5] & 1);
+    if (!g.some((x) => x <= 1)) g[2] = seed[5] & 1;
+    const out = g.map((x) => NAMES6[x]);
+    out.diags = [0, 1, 2, 3, 4].map((i) => seed[8 + i] & 1);
+    return out;
+  }
   if (v >= 3) { // v3: no PLANO, and one diagonal of circles per gesture
     let prev = seed[0] % 3;
     const g = [NAMES[prev]];
@@ -144,7 +192,19 @@ export function deriveGestures(blockHash, pubDer, v = 1) {
   return g;
 }
 
-const holds = (name, x, y, z, v = 1) => v >= 3
+// v6: a gesture counts while ITS axis carries most of gravity and more than 6 m/s². SUELO is
+// gentler (a forward lean: z < -3.5 without rolling, |x| < 4) and DE PIE must not lean forward
+// (z > -2). The five poses are mutually exclusive: no fixed position satisfies two gestures.
+export const holds6 = (name, x, y, z) => {
+  const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z);
+  return name === 'IZQUIERDA' ? x > 6 && ax > ay && ax > az
+    : name === 'DERECHA' ? x < -6 && ax > ay && ax > az
+    : name === 'DE PIE' ? y > 6 && ay > ax && ay > az && z > -2
+    : name === 'TECHO' ? z > 6 && az > ax && az > ay
+    : name === 'SUELO' ? z < -3.5 && ax < 4
+    : false;
+};
+const holds = (name, x, y, z, v = 1) => v >= 6 ? holds6(name, x, y, z) : v >= 3
   ? (name === 'IZQUIERDA' ? x > 4.5 : name === 'DERECHA' ? x < -4.5 : y > 6)
   : (name === 'IZQUIERDA' ? x > 6 : name === 'DERECHA' ? x < -6 : name === 'DE PIE' ? y > 7 : z > 8);
 
@@ -152,7 +212,6 @@ const holds = (name, x, y, z, v = 1) => v >= 3
 // comparison against `undefined` is silently false, which would let the check pass.
 export function checkTranscriptShape(t, { minVersion = 1 } = {}) {
   const problems = [];
-  const int = (x) => Number.isSafeInteger(x);
   if (!t || typeof t !== 'object') return ['record is not an object'];
   const v = t.v === undefined ? 1 : t.v; // the first records carried no version field
   if (!int(v) || v < 1) problems.push('bad record version');
@@ -165,6 +224,12 @@ export function checkTranscriptShape(t, { minVersion = 1 } = {}) {
     if (v >= 3 && (!int(e.slot) || !int(e.abs_ms) || !Array.isArray(e.touches) || e.touches.length > 10)) { problems.push('malformed gesture event'); break; }
   }
   if (v >= 3 && (!int(t.slot_base_ms) || !int(t.slot_ms) || !Array.isArray(t.diags))) problems.push('gesture windows missing');
+  if (v >= 5) {
+    if (typeof t.event !== 'string' || !/^[0-9a-f]{64}$/.test(t.opening_id || '')) problems.push('event or opening missing');
+    const z = t.zona;
+    if (!z || typeof z !== 'object' || !['lat_min_udeg', 'lat_max_udeg', 'lon_min_udeg', 'lon_max_udeg'].every((k) => int(z[k])) || typeof (z.pais ?? '') !== 'string') problems.push('event zone missing or malformed');
+    if (t.usb_debugging_off !== true) problems.push('the app did not certify that USB debugging was off');
+  }
   if (v >= 4) for (const k of ['loc_inicio', 'loc_final']) {
     const L = t[k];
     if (L && (typeof L !== 'object' || !int(L.hora_ms) || typeof L.resultado !== 'string')) problems.push(`malformed location (${k})`);
@@ -193,8 +258,9 @@ async function fetchBlock(hash) {
  *   online: check the block against a block explorer
  *   strictBlock: with `online`, failing to check the block is a problem (not a note)
  *   minVersion: oldest record version accepted (older ones prove much less)
+ *   opening: the event opening the record must have been made against (opening.mjs), or null
  */
-export async function verifyChallenge(dir, { online = false, strictBlock = false, minVersion = 1 } = {}) {
+export async function verifyChallenge(dir, { online = false, strictBlock = false, minVersion = 1, opening = null } = {}) {
   const problems = [], notes = [];
   const txt = readFileSync(join(dir, 'transcript.json'), 'utf8');
   const t = JSON.parse(txt);
@@ -282,17 +348,23 @@ export async function verifyChallenge(dir, { online = false, strictBlock = false
       : { problems: ['rt_post.json is missing'], times: [] };
     problems.push(...pre.problems.map((p) => 'before: ' + p), ...post.problems.map((p) => 'after: ' + p));
     for (const [w, c] of [['before', pre], ['after', post]]) if (c.discarded.length) notes.push(`${w}: response discarded from ${c.discarded.join('; ')}`);
-    if (pre.times.length < 2) problems.push(`before: only ${pre.times.length} valid servers`);
-    if (post.times.length < 2) problems.push(`after: only ${post.times.length} valid servers`);
-    if (pre.times.length && post.times.length) {
-      const lo = Math.max(...pre.times.map((x) => x.mid - x.radi));   // it started after this
-      const hi = Math.min(...post.times.map((x) => x.mid + x.radi));  // it ended before this
+    // Only servers that agree with each other count (at least two); one that disagrees is ignored.
+    const preOk = agreeingTimes(pre.times), postOk = agreeingTimes(post.times);
+    for (const [w, all, ok] of [['before', pre.times, preOk], ['after', post.times, postOk]]) {
+      if (ok.length < 2) problems.push(`${w}: fewer than two time servers agree (${all.length} valid)`);
+      else if (ok.length < all.length) notes.push(`${w}: ignored ${all.filter((x) => !ok.includes(x)).map((x) => x.server).join(', ')} (disagrees with the others)`);
+    }
+    if (preOk.length >= 2 && postOk.length >= 2) {
+      const lo = Math.max(...preOk.map((x) => x.mid - x.radi));   // it started after this
+      const hi = Math.min(...postOk.map((x) => x.mid + x.radi));  // it ended before this
       const inst = t.instant_ms / 1000;
       notes.push(`window proven by third parties: from ${(lo - inst).toFixed(0)} s to +${(hi - inst).toFixed(0)} s from the instant (${(hi - lo).toFixed(0)} s)`);
-      notes.push(`servers: ${pre.times.map((x) => x.server).join(', ')} | ${post.times.map((x) => x.server).join(', ')}; version ${pre.times[0].ver?.toString(16)}`);
+      notes.push(`servers: ${preOk.map((x) => x.server).join(', ')} | ${postOk.map((x) => x.server).join(', ')}; version ${preOk[0].ver?.toString(16)}`);
       if (lo < inst - 15) problems.push('the proven start time is too far before the instant');
-      // end = gesture windows + final location (≤8 s) + final fingerprint + sealing; 90 s of slack for the fingerprint
-      const endMax = t.v >= 3 ? (t.slot_base_ms + 5 * t.slot_ms) / 1000 + 90 : (LIMITS.lateMs + LIMITS.durationMs) / 1000 + 30;
+      // end = gesture windows + final location (≤8 s) + final fingerprint + sealing (≤7 s).
+      // v5: 45 s of slack (was 90 s: it left time to hand the phone to someone else).
+      const slack = t.v >= 5 ? 45 : 90;
+      const endMax = t.v >= 3 ? (t.slot_base_ms + 5 * t.slot_ms) / 1000 + slack : (LIMITS.lateMs + LIMITS.durationMs) / 1000 + 30;
       if (hi > inst + endMax) problems.push('the proven end time is too late');
       if (hi < lo) problems.push('the before and after times contradict each other');
     }
@@ -301,7 +373,14 @@ export async function verifyChallenge(dir, { online = false, strictBlock = false
   // 5c) location (v4): verdict computed on the attested phone, at the start and at the end, signed in the record
   if (t.v >= 4) {
     const z = t.zona || {};
-    if (typeof z.lat !== 'number' || typeof z.lon !== 'number' || !z.radio_m) problems.push('event zone missing');
+    if (t.v >= 5) {
+      // v5: the zone and the instant come from the signed opening of the event, not from the phone.
+      if (!opening) notes.push('event opening not checked (pass it to compare zone, instant and event)');
+      else {
+        problems.push(...compareWithOpening(t, opening));
+      }
+      if (int(z.lat_min_udeg)) notes.push(`zone: ${z.lat_min_udeg / 1e6}..${z.lat_max_udeg / 1e6} N, ${z.lon_min_udeg / 1e6}..${z.lon_max_udeg / 1e6} E, country ${z.pais || '(not checked)'}`);
+    } else if (typeof z.lat !== 'number' || typeof z.lon !== 'number' || !z.radio_m) problems.push('event zone missing');
     else notes.push(`zone: radius ${z.radio_m / 1000} km, country ${z.pais || '?'}`);
     const inst = t.instant_ms;
     for (const [name, L] of [['start', t.loc_inicio], ['end', t.loc_final]]) {

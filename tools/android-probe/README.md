@@ -1,0 +1,41 @@
+# Challenge app (Android prototype)
+
+Sources of the app, package `org.sadaka.probe`. They go into an ordinary Android Studio project:
+
+| File here | Where it goes in the project |
+|---|---|
+| `MainActivity.kt`, `SadakaConfig.kt`, `SadakaCrypto.java`, `Roughtime.java`, `Nostr.java`, `Challenge.java` | `app/src/main/java/org/sadaka/probe/` |
+| `project/AndroidManifest.xml` | `app/src/main/AndroidManifest.xml` |
+| `project/app.build.gradle.kts` | `app/build.gradle.kts` |
+| `project/data_extraction_rules.xml` | `app/src/main/res/xml/data_extraction_rules.xml` |
+
+No library is added: signatures (Ed25519, BIP340), the Roughtime check, the small Nostr client and
+the rules of the challenge are in the four Java files, with no Android dependency.
+
+## What the app enforces (record version 6)
+
+- The event (instant and zone) comes from an **opening signed by an operator key** compiled into
+  the app (`SadakaConfig.kt`); the relays only carry it. The app no longer picks its own zone or instant.
+- Every Roughtime answer is **checked on the phone** before its time is used, and a time counts
+  only if **two servers agree**.
+- The challenge is refused while **USB or wireless debugging** is on, and a touch counts only if it
+  is a finger on the phone's own touchscreen.
+- The gestures use **three axes** (roll left/right, upright, screen to the ceiling/floor). A gesture
+  counts only while its axis carries most of gravity, so no fixed position satisfies two gestures:
+  a phone on a stand, or a rig that only rocks sideways, cannot follow the sequence.
+- The phone **publishes its own record** to the relays (throwaway Nostr key): no computer is needed.
+- The raw location stays in the app's private storage; backups are off.
+
+## Checking the Java code without a phone
+
+    cd test && node run-check.mjs [<folder of a real record> ...]
+
+It makes test vectors with independent implementations (Node's Ed25519, the secp256k1 library
+used by nostr-tools, the donor-side Roughtime verifier), compiles the Java files and runs them
+against the vectors and against a relay started in the same process. Needs Node 20+, a JDK and
+`npm install` done in `tools/registro`.
+
+## Not reproducible yet
+
+The build is not reproducible and the signing key in use is a development key
+(`APP_SIGNATURE_DIGESTS_B64` in `tools/registro/common.mjs`). Both are pending before a real event.

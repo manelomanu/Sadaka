@@ -37,10 +37,10 @@ export const BOOT_KEYS_B64 = GRAPHENEOS_BOOT_KEYS_HEX.map((h) => Buffer.from(h, 
 // Replace it with the release key (kept off the laptop) before any real event.
 export const APP_PACKAGE = 'org.sadaka.probe';
 export const APP_SIGNATURE_DIGESTS_B64 = ['x/pq6fjUBfICIhrGdkcUfRuoAuBlhFcqOGegMJAhjTc='];
-export const APP_MIN_VERSION = 1;      // versionCode attested by the chip
+export const APP_MIN_VERSION = 3;      // versionCode attested by the chip (3: event opening, checked time, three-axis gestures)
 // Older record versions prove much less (v1: no independent time, no two-finger check, no
 // location), so they are not accepted for payment.
-export const MIN_RECORD_VERSION = 4;
+export const MIN_RECORD_VERSION = 6; // v5: made against a signed event opening; v6: gestures on three axes
 // Phones launched with Android 13 or later get an individual, short-lived attestation key
 // from Google (Remote Key Provisioning); since April 2026 those chains end in this newer
 // Google root (ECDSA P-384). Phones launched with Android 12 or earlier carry a factory key
@@ -50,6 +50,10 @@ export const INDIVIDUAL_KEY_ROOT_SPKI_SHA256 = ['3ee44512a1af2beb39c889490c60ea3
 // neighbours with the same phone model would be left out; the cap only bounds what a single
 // leaked factory key can fabricate. To be tuned with pilot data.
 export const MAX_PAYOUTS_PER_SHARED_KEY = 200;
+// Keys allowed to sign event openings (opening.mjs, abrir-evento.mjs), hex x-only Nostr keys.
+// Pilot: the operator's key. The same list is compiled into the app (SadakaConfig.kt).
+// Empty = no opening can be trusted, so nothing is paid.
+export const OPERATOR_PUBKEYS = ['ce1b66b74a83590a46f83d5ed8db99c8c75e61845c539d60cf3440bc5c9892b9'];
 // Google's list of revoked attestation certificates (leaked or compromised keys).
 export const REVOCATION_URL = 'https://android.googleapis.com/attestation/status';
 

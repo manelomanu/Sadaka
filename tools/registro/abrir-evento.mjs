@@ -1,0 +1,103 @@
+// Opens an event: publishes the signed opening (instant + zone) that the app and the donors read.
+//
+//   node abrir-evento.mjs --clave-nueva
+//       creates the operator key (once) in ~/.sadaka/operador.key and prints its public part,
+//       which goes into OPERATOR_PUBKEYS (common.mjs) and into the app (SadakaConfig.kt).
+//   node abrir-evento.mjs --event=<name> --instante="YYYY-MM-DD HH:MM:SS" --zona=<lat_min>,<lat_max>,<lon_min>,<lon_max> [--pais=es] [--publicar]
+//       instant in Madrid time (rounded down to the quarter minute is NOT done for you: it must be
+//       :00, :15, :30 or :45 seconds); zone in decimal degrees. Without --publicar it only shows
+//       what would be published.
+//
+// The key signs openings, not money: whoever steals it can announce false events (send people
+// to the wrong place or time), not take funds. Even so, keep it off shared machines.
+import { readFileSync, writeFileSync, mkdirSync, existsSync, chmodSync } from 'node:fs';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
+import { newPool } from './nostr-pool.mjs';
+import { fetchAllRecords } from './nostr-fetch.mjs';
+import { stampDigest } from './ots-stamp.mjs';
+import { RELAYS, KIND, arg, OPERATOR_PUBKEYS } from './common.mjs';
+import { OPENING_TAG, openingD, checkOpeningContent, madridToMs, EVENT_NAME } from './opening.mjs';
+
+const keyDir = join(homedir(), '.sadaka');
+const keyFile = join(keyDir, 'operador.key');
+const toHex = (b) => Buffer.from(b).toString('hex');
+
+if (process.argv.includes('--clave-nueva')) {
+  if (existsSync(keyFile)) {
+    const pub = getPublicKey(Buffer.from(readFileSync(keyFile, 'utf8').trim(), 'hex'));
+    console.log(`There is already an operator key (${keyFile}). It is NOT replaced.\nPublic key: ${pub}`);
+    process.exit(0);
+  }
+  mkdirSync(keyDir, { recursive: true, mode: 0o700 });
+  const sk = generateSecretKey();
+  writeFileSync(keyFile, toHex(sk) + '\n', { mode: 0o600 });
+  chmodSync(keyFile, 0o600);
+  console.log(`Operator key created in ${keyFile} (only you can read it).`);
+  console.log(`Public key: ${getPublicKey(sk)}`);
+  console.log('Pass the public key on: it goes into common.mjs and into the app. Never share the file.');
+  process.exit(0);
+}
+
+const event = arg('event');
+const when = arg('instante');
+const zona = arg('zona');
+if (!event || !when || !zona) {
+  console.error('usage: node abrir-evento.mjs --event=<name> --instante="YYYY-MM-DD HH:MM:SS" --zona=<lat_min>,<lat_max>,<lon_min>,<lon_max> [--pais=es] [--publicar]');
+  process.exit(2);
+}
+if (!EVENT_NAME.test(event)) { console.error('Event name: lower-case letters, digits and hyphens, up to 64.'); process.exit(2); }
+if (!existsSync(keyFile)) { console.error(`No operator key. Create it first: node abrir-evento.mjs --clave-nueva`); process.exit(1); }
+const sk = Buffer.from(readFileSync(keyFile, 'utf8').trim(), 'hex');
+const pub = getPublicKey(sk);
+if (!OPERATOR_PUBKEYS.includes(pub)) console.log(`⚠️  This key (${pub}) is not in OPERATOR_PUBKEYS (common.mjs): donors and the app will ignore its openings.`);
+
+const nums = zona.split(',').map((x) => Number(x.trim()));
+if (nums.length !== 4 || nums.some((x) => !Number.isFinite(x))) { console.error('--zona needs four decimal numbers: lat_min,lat_max,lon_min,lon_max'); process.exit(2); }
+const udeg = (x) => Math.round(x * 1e6);
+const content = {
+  v: 1, type: 'sadaka-open', event,
+  instant_ms: madridToMs(when),
+  zone: { lat_min_udeg: udeg(nums[0]), lat_max_udeg: udeg(nums[1]), lon_min_udeg: udeg(nums[2]), lon_max_udeg: udeg(nums[3]) },
+  country: (arg('pais') || '').toLowerCase(),
+};
+const problems = checkOpeningContent(content);
+if (problems.length) { console.error('Not valid: ' + problems.join('; ')); process.exit(2); }
+const minutesAway = (content.instant_ms - Date.now()) / 60_000;
+if (minutesAway < 5) { console.error('The instant must be at least 5 minutes from now.'); process.exit(2); }
+
+const madrid = new Date(content.instant_ms).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' });
+const z = content.zone;
+const kmNS = ((z.lat_max_udeg - z.lat_min_udeg) / 1e6) * 111.2;
+const kmEW = ((z.lon_max_udeg - z.lon_min_udeg) / 1e6) * 111.2 * Math.cos(((z.lat_min_udeg + z.lat_max_udeg) / 2e6) * Math.PI / 180);
+console.log(`Event:    ${event}`);
+console.log(`Instant:  ${madrid} (Madrid), in ${minutesAway.toFixed(0)} min`);
+console.log(`Zone:     ${nums[0]}..${nums[1]} N, ${nums[2]}..${nums[3]} E  (about ${kmNS.toFixed(1)} × ${kmEW.toFixed(1)} km)`);
+console.log(`Country:  ${content.country || '(not checked)'}`);
+console.log(`Operator: ${pub}`);
+
+if (!process.argv.includes('--publicar')) { console.log('\nNot published (add --publicar).'); process.exit(0); }
+
+const pool = newPool();
+// An event is opened once: a second, different opening would make every record of it unpayable.
+const existing = await fetchAllRecords(pool, RELAYS, { kinds: [KIND], authors: [pub], '#d': [openingD(event)] },
+  { connect: (r) => pool.ensureRelay(r, { connectionTimeout: 8000 }) });
+if (existing.events.length) { console.error(`\nThis event already has an opening on the relays (${existing.events[0].id}). Choose another name.`); pool.close(RELAYS); process.exit(1); }
+if (existing.stats.every((s) => s.error)) { console.error('\nNo relay could be reached.'); pool.close(RELAYS); process.exit(1); }
+
+const ev = finalizeEvent({ kind: KIND, created_at: Math.floor(Date.now() / 1000), tags: [['d', openingD(event)], ['t', OPENING_TAG]], content: JSON.stringify(content) }, sk);
+const res = await Promise.allSettled(pool.publish(RELAYS, ev));
+res.forEach((r, i) => console.log(`  ${RELAYS[i]}: ${r.status === 'fulfilled' ? 'published' : 'failed (' + (r.reason?.message || r.reason) + ')'}`));
+pool.close(RELAYS);
+if (!res.some((r) => r.status === 'fulfilled')) { console.error('Not published anywhere.'); process.exit(1); }
+const out = `apertura-${event}.json`;
+writeFileSync(out, JSON.stringify(ev, null, 1));
+try {
+  const stamp = await stampDigest(Buffer.from(ev.id, 'hex'));
+  writeFileSync(`${out}.ots`, stamp.ots);
+  console.log(`Sealed with OpenTimestamps by ${stamp.calendars.length} calendars (${out}.ots).`);
+} catch (e) { console.log('OpenTimestamps sealing failed: ' + e.message); }
+console.log(`\nOpening ${ev.id} published. Saved ${out}.`);
+console.log(`On the phone: event "${event}" → "Cargar evento". Donors: node donante.mjs --event=${event}`);
+process.exit(0);

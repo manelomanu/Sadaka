@@ -1,0 +1,100 @@
+// The event opening: the signed Nostr event that fixes, for one event, the instant of the
+// challenge and the zone where the affected people are (decided 2026-12-05, design §3b
+// "Apertura del evento"). In the pilot it is signed by the operator's key; later by the
+// confirming nodes. The app reads it (and checks the signature) to know where and when;
+// the donor tool reads it to check that every record was made for THIS event, at ITS instant,
+// against ITS zone.
+//
+// Format (content of a kind-30078 event, tags ['d', 'sadaka-open:<event>'], ['t', 'sadaka-open']):
+//   { "v": 1, "type": "sadaka-open", "event": "<name>", "instant_ms": <ms, a multiple of 15 s>,
+//     "zone": { "lat_min_udeg", "lat_max_udeg", "lon_min_udeg", "lon_max_udeg" }   (integers, millionths of a degree)
+//     "country": "<two-letter code of the phone network, lower case>" or "" (no check) }
+import { verifyEvent } from 'nostr-tools/pure';
+import { KIND } from './common.mjs';
+
+export const OPENING_TAG = 'sadaka-open';
+export const openingD = (event) => `sadaka-open:${event}`;
+export const EVENT_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+const int = (x) => Number.isSafeInteger(x);
+
+/** Checks the content of an opening; returns a list of problems (empty if it is well formed). */
+export function checkOpeningContent(c) {
+  const p = [];
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return ['the opening is not an object'];
+  if (c.v !== 1 || c.type !== 'sadaka-open') p.push('not an opening (v/type)');
+  if (typeof c.event !== 'string' || !EVENT_NAME.test(c.event)) p.push('bad event name');
+  if (!int(c.instant_ms) || c.instant_ms <= 0 || c.instant_ms % 15_000 !== 0) p.push('the instant is not a whole quarter minute');
+  const z = c.zone;
+  if (!z || typeof z !== 'object') p.push('zone missing');
+  else {
+    const ks = ['lat_min_udeg', 'lat_max_udeg', 'lon_min_udeg', 'lon_max_udeg'];
+    if (!ks.every((k) => int(z[k]))) p.push('zone: the four limits must be integers (millionths of a degree)');
+    else {
+      if (!(z.lat_min_udeg >= -90e6 && z.lat_max_udeg <= 90e6 && z.lat_min_udeg < z.lat_max_udeg)) p.push('zone: bad latitudes');
+      if (!(z.lon_min_udeg >= -180e6 && z.lon_max_udeg <= 180e6 && z.lon_min_udeg < z.lon_max_udeg)) p.push('zone: bad longitudes (a zone crossing the 180° meridian is not supported)');
+    }
+    if (Object.keys(z).some((k) => !ks.includes(k))) p.push('zone: unknown fields');
+  }
+  if (typeof c.country !== 'string' || !/^([a-z]{2})?$/.test(c.country)) p.push('bad country code');
+  return p;
+}
+
+/**
+ * Validates a Nostr event as an opening for `event` signed by one of `operators` (hex keys).
+ * Returns { ok, problems, opening } with opening = { id, pubkey, event, instantMs, zone, country }.
+ */
+export function parseOpening(ev, event, operators) {
+  const bad = (...problems) => ({ ok: false, problems, opening: null });
+  if (!ev || typeof ev !== 'object') return bad('not an event');
+  if (!operators.includes(ev.pubkey)) return bad('not signed by an operator key');
+  if (ev.kind !== KIND) return bad('wrong kind');
+  if (!Array.isArray(ev.tags) || !ev.tags.some((t) => Array.isArray(t) && t[0] === 'd' && t[1] === openingD(event))) return bad('not the opening of this event');
+  // Checked on a clean copy: the library remembers "already verified" on the object itself,
+  // and that mark would survive a copy whose content was changed afterwards.
+  const { id, pubkey, created_at, kind, tags, content, sig } = ev;
+  if (!verifyEvent({ id, pubkey, created_at, kind, tags, content, sig })) return bad('bad signature');
+  let c;
+  try { c = JSON.parse(ev.content); } catch { return bad('unreadable content'); }
+  const problems = checkOpeningContent(c);
+  if (!problems.length && c.event !== event) problems.push('the opening names another event');
+  if (problems.length) return bad(...problems);
+  return { ok: true, problems: [], opening: { id: ev.id, pubkey: ev.pubkey, event: c.event, instantMs: c.instant_ms, zone: { ...c.zone }, country: c.country } };
+}
+
+/**
+ * Picks THE opening of `event` among what the relays returned. Exactly one valid opening is
+ * required: if the operator published two different ones (a changed instant or zone), donors
+ * on different relays could disagree, so nothing is accepted (and that is a public fact).
+ */
+export function pickOpening(events, event, operators) {
+  const valid = new Map();
+  const rejected = [];
+  for (const ev of events) {
+    const r = parseOpening(ev, event, operators);
+    if (r.ok) valid.set(r.opening.id, r.opening); else if (operators.includes(ev?.pubkey)) rejected.push(r.problems.join(', '));
+  }
+  if (valid.size === 0) return { opening: null, problems: [rejected.length ? `no valid opening (${rejected.join('; ')})` : 'no opening found for this event'] };
+  if (valid.size > 1) return { opening: null, problems: [`the operator published ${valid.size} different openings for this event: none is accepted`] };
+  return { opening: [...valid.values()][0], problems: [] };
+}
+
+// The record-versus-opening comparison lives with the verifier (no dependencies there).
+export { compareWithOpening } from '../attest-verify/verify-challenge.mjs';
+
+/** Madrid local date-time "YYYY-MM-DD HH:MM[:SS]" → epoch ms. */
+export function madridToMs(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String(s).trim());
+  if (!m) throw new Error('expected "YYYY-MM-DD HH:MM:SS" (Madrid time)');
+  const [y, mo, d, h, mi, se] = m.slice(1).map((x) => Number(x || 0));
+  const wall = Date.UTC(y, mo - 1, d, h, mi, se);
+  const offsetAt = (ms) => {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Madrid', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      .formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
+    return Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second) - ms;
+  };
+  let ms = wall - offsetAt(wall);
+  ms = wall - offsetAt(ms);
+  if (wall - offsetAt(ms) !== ms) throw new Error('that time does not exist or is ambiguous in Madrid (clock change)');
+  return ms;
+}

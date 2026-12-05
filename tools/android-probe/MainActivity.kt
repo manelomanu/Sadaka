@@ -14,6 +14,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -26,6 +27,8 @@ import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
+import android.view.InputDevice
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
@@ -54,13 +57,20 @@ import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 // Sadaka, prototype:
 //  1) key in the chip + attestation
 //  2) signature with fingerprint
-//  3) synchronized challenge v2: instant and gestures derived from a Bitcoin block, fingerprint at the start and at the end,
-//     time sealed by Roughtime servers (RFC 10049) before the start and after the end.
+//  3) event: the signed opening (instant + zone) is read from Nostr and its signature checked here
+//  4) synchronized challenge: at the event's instant, gestures derived from a Bitcoin block, fingerprint at the
+//     start and at the end, time sealed by Roughtime servers (RFC 10049) before the start and after the end.
+//     Every time answer is checked on the phone, and a time counts only if two servers agree.
+//  5) the record is published to Nostr by the phone itself, under a throwaway key (its authenticity comes
+//     from the chip, not from Nostr).
+//  Record version 6: gestures on three axes (Challenge.java).
 class MainActivity : Activity(), SensorEventListener {
     private val alias = "sadaka_probe_key"
     private val tag = "SadakaProbe"
@@ -83,7 +93,6 @@ class MainActivity : Activity(), SensorEventListener {
     private fun now() = System.currentTimeMillis() + offsetMs
 
     // challenge state
-    private val names = listOf("IZQUIERDA", "DERECHA", "DE PIE")
     private val slotBase = 12_000L   // the first gesture starts 12 s after the instant
     private val slotMs = 6_000L      // each gesture has its 6 s window, the same on every phone
     private var diags: List<Int> = emptyList()
@@ -93,6 +102,8 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var top: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var payto: EditText
+    private lateinit var eventField: EditText
+    private var opening: Opening? = null
     private var gestures: List<String> = emptyList()
     private var step = 0
     private var holdSince = 0L
@@ -116,20 +127,30 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         sensors = getSystemService(SensorManager::class.java)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) // waiting for the instant must not let the screen sleep
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 96, 32, 32) }
         val b1 = Button(this).apply { text = "1. Generar clave + atestación" }
         val b2 = Button(this).apply { text = "2. Firmar con huella" }
-        val b3 = Button(this).apply { text = "3. Reto sincronizado" }
-        val b4 = Button(this).apply { text = "4. Fijar zona de prueba aquí" }
+        val b3 = Button(this).apply { text = "3. Cargar evento" }
+        val b4 = Button(this).apply { text = "4. Reto sincronizado" }
         val b5 = Button(this).apply { text = "5. Comprobar ubicación" }
+        val b6 = Button(this).apply { text = "6. Publicar registro" }
         top = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         payto = EditText(this).apply {
             hint = "Tu Lightning address u oferta BOLT12"
             setSingleLine(true); textSize = 14f
             setText(getSharedPreferences("sadaka", Context.MODE_PRIVATE).getString("payto", ""))
         }
+        eventField = EditText(this).apply {
+            hint = "Nombre del evento"
+            setSingleLine(true); textSize = 14f
+            setText(getSharedPreferences("sadaka", Context.MODE_PRIVATE).getString("event", ""))
+        }
+        opening = getSharedPreferences("sadaka", Context.MODE_PRIVATE).getString("opening", null)
+            ?.let { try { Opening.fromJson(JSONObject(it)) } catch (e: Exception) { null } }
         top.addView(payto)
-        top.addView(b1); top.addView(b2); top.addView(b3); top.addView(b4); top.addView(b5)
+        top.addView(eventField)
+        top.addView(b1); top.addView(b2); top.addView(b3); top.addView(b4); top.addView(b5); top.addView(b6)
         big = TextView(this).apply { textSize = 26f; setPadding(0, 24, 0, 24) }
         out = TextView(this).apply { textSize = 12f; setTextIsSelectable(true) }
         scroll = ScrollView(this).apply { addView(out) }
@@ -141,9 +162,10 @@ class MainActivity : Activity(), SensorEventListener {
         setContentView(root)
         b1.setOnClickListener { safe { generate() } }
         b2.setOnClickListener { safe { testSign() } }
-        b3.setOnClickListener { safe { startChallenge() } }
-        b4.setOnClickListener { safe { setZone() } }
+        b3.setOnClickListener { safe { loadEvent() } }
+        b4.setOnClickListener { safe { startChallenge() } }
         b5.setOnClickListener { safe { checkLocation() } }
+        b6.setOnClickListener { safe { out.text = ""; publishRecord() } }
     }
 
     override fun onResume() {
@@ -171,7 +193,8 @@ class MainActivity : Activity(), SensorEventListener {
     private fun pem(der: ByteArray) =
         "-----BEGIN CERTIFICATE-----\n" + Base64.encodeToString(der, Base64.DEFAULT) + "-----END CERTIFICATE-----\n"
     private fun keystore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    private fun dir() = getExternalFilesDir(null)!!
+    private fun dir() = getExternalFilesDir(null)!!   // public parts of the record (copied to the computer)
+    private fun privateDir() = filesDir                 // raw location: app-private storage, never copied out
 
     // ---------- Roughtime ----------
     private fun rtRequest(nonce: ByteArray, srvPub: ByteArray): ByteArray {
@@ -227,26 +250,31 @@ class MainActivity : Activity(), SensorEventListener {
         return res
     }
 
-    // Time (seconds) and radius (seconds) of a response. Without verifying signatures: the verifier does that.
-    private fun rtTime(resp: ByteArray): Pair<Long, Long> {
-        val msg = if (String(resp.copyOf(8)) == "ROUGHTIM") resp.copyOfRange(12, resp.size) else resp
-        val srep = parseMsg(parseMsg(msg)["SREP"]!!)
-        var mid = ByteBuffer.wrap(srep["MIDP"]!!).order(ByteOrder.LITTLE_ENDIAN).getLong(0)
-        var radi = ByteBuffer.wrap(srep["RADI"]!!).order(ByteOrder.LITTLE_ENDIAN).getInt(0).toLong() and 0xffffffffL
-        if (mid > 10_000_000_000L) { mid /= 1_000_000; radi = (radi + 999_999) / 1_000_000 } // drafts in microseconds
-        return mid to radi
-    }
-
+    // Offset of the phone's clock. Every answer is checked (signatures, Merkle tree) before it is
+    // used, and the offset counts only if at least two servers agree (same rule as the donor's verifier).
     private fun measureOffset(): Long {
+        val got = ArrayList<Pair<Roughtime.Time, Long>>()
         for (s in servers) {
             val req = rtRequest(rand32(), s.pub)
             val t0 = System.currentTimeMillis()
             val resp = rtSend(s, req) ?: continue
             val t1 = System.currentTimeMillis()
-            val (mid, _) = rtTime(resp)
-            return mid * 1000 + 500 - (t0 + t1) / 2
+            val t = Roughtime.verify(s.name, s.pub, req, resp) ?: continue
+            got.add(Pair(t, (t0 + t1) / 2))
         }
-        throw IllegalStateException("ningún servidor de hora responde")
+        val group = Roughtime.agreeing(got.map { it.first })
+        if (group.isEmpty()) throw IllegalStateException("no hay dos servidores de hora que coincidan (${got.size} respuestas válidas)")
+        val offs = got.filter { p -> group.any { it === p.first } }.map { it.first.mid * 1000 + 500 - it.second }.sorted()
+        return if (offs.size % 2 == 1) offs[offs.size / 2] else (offs[offs.size / 2 - 1] + offs[offs.size / 2]) / 2
+    }
+
+    // The checked times of a chain of queries (answers that do not check out are left out).
+    private fun chainTimes(arr: JSONArray): List<Roughtime.Time> = (0 until arr.length()).mapNotNull { i ->
+        val o = arr.getJSONObject(i)
+        val resp = o.optString("response", "")
+        val s = servers.firstOrNull { it.name == o.optString("server") }
+        if (resp.isEmpty() || s == null) null
+        else Roughtime.verify(s.name, s.pub, unb64(o.getString("request")), unb64(resp))
     }
 
     // Chain of queries: each nonce comes from the previous response (RFC 10049). If bind != null, the
@@ -274,9 +302,8 @@ class MainActivity : Activity(), SensorEventListener {
         arr.getJSONObject(it).optString("response", "").takeIf { s -> s.isNotEmpty() }?.let { s -> unb64(s) }
     }
 
-    // ---------- location: verdict computed on the phone ----------
+    // ---------- location: verdict computed on the phone, against the zone of the event opening ----------
     private val prefs by lazy { getSharedPreferences("sadaka", Context.MODE_PRIVATE) }
-    private val zoneRadiusM = 8_000.0 // test: center rounded to ~5 km, radius 8 km
 
     private fun locPermOk(): Boolean {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) return true
@@ -297,38 +324,18 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun country(): String = getSystemService(TelephonyManager::class.java).networkCountryIso ?: ""
 
-    private fun setZone() {
-        out.text = ""
-        if (!locPermOk()) return
-        big.text = "Buscando GPS…"
-        fix(LocationManager.GPS_PROVIDER) { g ->
-            if (g == null) { big.text = ""; log("Sin señal GPS. Prueba junto a una ventana."); return@fix }
-            // The center is rounded to a 0.05° grid (~5 km): the public record does not reveal your home.
-            val rlat = Math.round(g.latitude / 0.05) * 0.05
-            val rlon = Math.round(g.longitude / 0.05) * 0.05
-            prefs.edit().putString("zlat", "%.2f".format(Locale.US, rlat)).putString("zlon", "%.2f".format(Locale.US, rlon))
-                .putString("zcountry", country()).apply()
-            big.text = "Zona fijada"
-            log("Zona de prueba: círculo de ${zoneRadiusM.toInt() / 1000} km (centro redondeado, no revela tu casa)")
-            log("País del operador: ${country().ifEmpty { "(sin SIM)" }}")
-        }
-    }
-
     private fun checkLocation() {
         out.text = ""
+        val o = opening ?: run { log("Primero carga un evento (botón 3)"); return }
         if (!locPermOk()) return
-        val zlat = prefs.getString("zlat", null)?.toDouble()
-        val zlon = prefs.getString("zlon", null)?.toDouble()
-        if (zlat == null || zlon == null) { log("Primero fija una zona con el botón 4"); return }
         big.text = "Leyendo GPS y red…"
         fix(LocationManager.GPS_PROVIDER) { g ->
-            fix(LocationManager.NETWORK_PROVIDER) { n -> safe { verdict(zlat, zlon, g, n) } }
+            fix(LocationManager.NETWORK_PROVIDER) { n -> safe { verdict(o, g, n) } }
         }
     }
 
     // Computes the verdict on the phone. Returns (public verdict, private raw data with its salt).
-    private fun computeLoc(zlat: Double, zlon: Double, g: Location?, n: Location?, show: Boolean): Pair<JSONObject, JSONObject> {
-        val zc = prefs.getString("zcountry", "") ?: ""
+    private fun computeLoc(o: Opening, g: Location?, n: Location?, show: Boolean): Pair<JSONObject, JSONObject> {
         val c = country()
         val d = FloatArray(1)
         val checks = JSONObject()
@@ -337,9 +344,9 @@ class MainActivity : Activity(), SensorEventListener {
         fun put(k: String, v: String) { checks.put(k, v); if (v == "NO") ok = false; if (v == "SIN DATO") doubtful = true }
         put("gps", if (g != null) "SI" else "NO")
         if (g != null) {
-            Location.distanceBetween(zlat, zlon, g.latitude, g.longitude, d)
-            put("gps_en_zona", if (d[0] <= zoneRadiusM) "SI" else "NO")
-            if (show) log("Distancia al centro de la zona: ${d[0].toInt()} m (precisión GPS ±${g.accuracy.toInt()} m)")
+            val inside = o.contains(g.latitude, g.longitude)
+            put("gps_en_zona", if (inside) "SI" else "NO")
+            if (show) log("GPS ${if (inside) "dentro" else "FUERA"} de la zona del evento (precisión ±${g.accuracy.toInt()} m)")
             put("gps_no_simulado", if (!isMock(g)) "SI" else "NO")
         }
         if (n == null) put("red_coincide", "SIN DATO")
@@ -354,7 +361,8 @@ class MainActivity : Activity(), SensorEventListener {
                 if (show) log("GPS frente a red: ${d[0].toInt()} m (tolerancia ${tol.toInt()} m, precisión red ±${n.accuracy.toInt()} m)")
             }
         }
-        put("pais_operador", when { c.isEmpty() || zc.isEmpty() -> "SIN DATO"; c == zc -> "SI"; else -> "NO" })
+        // The country of the mobile network is checked only if the event opening names one.
+        if (o.country.isNotEmpty()) put("pais_operador", when { c.isEmpty() -> "SIN DATO"; c.lowercase(Locale.ROOT) == o.country -> "SI"; else -> "NO" })
         val result = if (!ok) "RECHAZADO" else if (doubtful) "DUDOSO" else "DENTRO"
         val raw = JSONObject()
             .put("gps", g?.let { JSONObject().put("lat", it.latitude).put("lon", it.longitude).put("acc", it.accuracy).put("t", it.time) })
@@ -371,13 +379,10 @@ class MainActivity : Activity(), SensorEventListener {
         return v to JSONObject().put("salt", b64(salt)).put("raw", raw)
     }
 
-    private fun zoneJson(zlat: Double, zlon: Double) =
-        JSONObject().put("lat", zlat).put("lon", zlon).put("radio_m", zoneRadiusM).put("pais", prefs.getString("zcountry", "") ?: "")
-
-    private fun verdict(zlat: Double, zlon: Double, g: Location?, n: Location?) {
-        val (v0, priv) = computeLoc(zlat, zlon, g, n, true)
-        File(dir(), "loc_raw_PRIVADO.json").writeText(priv.toString(1))
-        val v = v0.put("v", 1).put("zona", zoneJson(zlat, zlon))
+    private fun verdict(o: Opening, g: Location?, n: Location?) {
+        val (v0, priv) = computeLoc(o, g, n, true)
+        File(privateDir(), "loc_raw_PRIVADO.json").writeText(priv.toString(1))
+        val v = v0.put("v", 2).put("event", o.event).put("opening_id", o.id).put("zona", o.zoneJson())
             .put("pubkey", b64(keystore().getCertificate(alias).publicKey.encoded)).toString(1)
         big.text = "Ubicación: ${v0.getString("resultado")}"
         withFingerprint("Sadaka: firmar veredicto de ubicación", v.toByteArray()) { sig ->
@@ -416,12 +421,11 @@ class MainActivity : Activity(), SensorEventListener {
 
     // Verdict with the latest available (recent GPS and network). It waits at most 8 s; it never hangs.
     private fun locSnapshot(cb: (Pair<JSONObject, JSONObject>) -> Unit) {
-        val zlat = prefs.getString("zlat", null)!!.toDouble()
-        val zlon = prefs.getString("zlon", null)!!.toDouble()
+        val o = opening!!
         val t0 = SystemClock.elapsedRealtime()
         fun tick() {
             if ((fresh(lastGps) && fresh(lastNet)) || SystemClock.elapsedRealtime() - t0 > 8_000) {
-                safe { cb(computeLoc(zlat, zlon, lastGps.takeIf { fresh(it) }, lastNet.takeIf { fresh(it) }, false)) }
+                safe { cb(computeLoc(o, lastGps.takeIf { fresh(it) }, lastNet.takeIf { fresh(it) }, false)) }
             } else h.postDelayed({ tick() }, 250)
         }
         tick()
@@ -493,52 +497,171 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
-    // ---------- 3. synchronized challenge ----------
+    // ---------- 3. event opening ----------
+    // The opening (instant + zone) is signed by an operator key compiled into the app. Relays only
+    // carry it: the signature is checked here, so a relay can hide an event but not fake one.
+    private fun loadEvent() {
+        out.text = ""
+        val name = eventField.text.toString().trim().lowercase(Locale.ROOT)
+        if (!Regex("^[a-z0-9][a-z0-9-]{0,63}$").matches(name)) { log("ERROR: nombre de evento no válido (letras minúsculas, números y guiones)"); return }
+        if (SadakaConfig.OPERATOR_PUBKEYS.isEmpty()) { log("ERROR: esta versión de la app no tiene ninguna clave de operador"); return }
+        prefs.edit().putString("event", name).apply()
+        big.text = "Buscando el evento…"
+        Thread {
+            val found = HashMap<String, Opening>()
+            var reached = 0
+            val filter = JSONObject().put("kinds", JSONArray().put(30078))
+                .put("authors", JSONArray(SadakaConfig.OPERATOR_PUBKEYS))
+                .put("#d", JSONArray().put("sadaka-open:$name"))
+            val req = JSONArray().put("REQ").put("open").put(filter).toString()
+            for (url in SadakaConfig.RELAYS) {
+                try {
+                    val msgs = Nostr.query(url, req, 8_000)
+                    reached++
+                    for (m in msgs) {
+                        val a = try { JSONArray(m) } catch (e: Exception) { continue }
+                        if (a.optString(0) != "EVENT") continue
+                        val ev = a.optJSONObject(2) ?: continue
+                        val o = Opening.fromNostr(ev, name) ?: continue
+                        found[o.id] = o
+                    }
+                } catch (e: Exception) { Log.w(tag, "relay $url: $e") }
+            }
+            h.post {
+                big.text = ""
+                when {
+                    reached == 0 -> log("ERROR: no se pudo conectar con ningún relay. Revisa la conexión.")
+                    found.isEmpty() -> log("No hay ningún evento abierto con ese nombre ($reached relays consultados).")
+                    found.size > 1 -> log("ERROR: hay ${found.size} aperturas distintas de este evento. No es válido; avisa al operador.")
+                    else -> {
+                        val o = found.values.first()
+                        opening = o
+                        prefs.edit().putString("opening", o.toJson().toString()).apply()
+                        big.text = "Evento: ${o.event}"
+                        showOpening(o)
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun showOpening(o: Opening) {
+        val f = SimpleDateFormat("EEEE d MMMM, HH:mm:ss", Locale.forLanguageTag("es-ES"))
+        log("Evento: ${o.event}")
+        log("Reto: ${f.format(Date(o.instantMs))} (hora de este móvil)")
+        log("Zona: ${o.latMin / 1e6}..${o.latMax / 1e6} N, ${o.lonMin / 1e6}..${o.lonMax / 1e6} E")
+        if (o.country.isNotEmpty()) log("País de la red móvil: ${o.country}")
+        log("Firmado por el operador. Apertura ${o.id.take(12)}")
+    }
+
+    // USB (or wireless) debugging lets a computer inject touches without anyone touching the
+    // screen. The challenge is refused while it is on.
+    private fun usbDebugging(): Boolean =
+        Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1 ||
+            Settings.Global.getInt(contentResolver, "adb_wifi_enabled", 0) == 1
+
+    // ---------- 4. synchronized challenge ----------
     private var busy = false
+    // What happened in the gesture in progress, to tell the person WHY it was missed.
+    private var sawTilt = false
+    private var sawThumbs = false
+    private var lastX = 0f; private var lastY = 0f; private var lastZ = 0f
 
     private fun startChallenge() {
         if (busy) return // prevents two challenges at once if pressed twice
         busy = true
         out.text = ""
         if (keystore().getCertificate(alias) == null) { busy = false; log("ERROR: pulsa primero el botón 1"); return }
-        if (prefs.getString("zlat", null) == null) { busy = false; log("ERROR: fija primero la zona con el botón 4"); return }
+        val o = opening
+        if (o == null) { busy = false; log("ERROR: carga primero el evento (botón 3)"); return }
+        if (usbDebugging()) { busy = false; log("ERROR: desactiva la depuración USB (y la inalámbrica) en Opciones de desarrollador y vuelve a pulsar"); return }
+        val roughLeft = o.instantMs - System.currentTimeMillis()
+        if (roughLeft < 10_000) { busy = false; log("ERROR: el reto de este evento ya ha empezado o ha pasado"); return }
+        if (roughLeft > 30 * 60_000) { busy = false; log("Aún es pronto: vuelve cuando falte menos de media hora (faltan ${roughLeft / 60_000} min)"); return }
         val pt = payto.text.toString().trim()
         if (!(pt.contains("@") || pt.lowercase().startsWith("lno1"))) { busy = false; log("ERROR: escribe arriba tu Lightning address (nombre@dominio) u oferta BOLT12 (lno1…)"); return }
         prefs.edit().putString("payto", pt).apply()
         if (!locPermOk()) { busy = false; return }
-        warmLocation(true)
-        big.text = "Pidiendo bloque y hora…"
-        Thread {
-            try {
-                val hash = URL("https://mempool.space/api/blocks/tip/hash").readText().trim()
-                val height = URL("https://mempool.space/api/block/$hash").readText()
-                    .let { JSONObject(it).getLong("height").toString() }
-                val off = measureOffset()
-                h.post { safe { offsetMs = off; onBlock(hash, height) } }
-            } catch (e: Throwable) {
-                h.post { busy = false; big.text = ""; log("ERROR de red: $e") }
-            }
-        }.start()
+        waiting = true; offsetAsked = false; offsetReady = false; blockAsked = false
+        log("Deja la app abierta: el reto empieza solo a su hora.")
+        waitForBlock(o)
+    }
+
+    private fun abort(msg: String) {
+        busy = false; waiting = false
+        warmLocation(false)
+        big.text = ""
+        log(msg)
+    }
+
+    // One press is enough: the screen counts down by itself until the instant.
+    //  - 90 s before: the time is checked (two servers must agree) and GPS is switched on;
+    //  - 40 s before: the block is asked for, and with it the gestures, so nobody knows their
+    //    gestures long in advance.
+    private var waiting = false
+    private var offsetAsked = false
+    private var offsetReady = false
+    private var blockAsked = false
+    private fun waitForBlock(o: Opening) {
+        if (!busy || !waiting) return
+        val left = o.instantMs - now()
+        if (left < 13_000) { abort("ERROR: no da tiempo: el reto empieza en ${left / 1000} s"); return }
+        if (left <= 90_000 && !offsetAsked) {
+            offsetAsked = true
+            warmLocation(true)
+            Thread {
+                try {
+                    val off = measureOffset()
+                    h.post { offsetMs = off; offsetReady = true }
+                } catch (e: Throwable) {
+                    h.post { abort("ERROR: $e") }
+                }
+            }.start()
+        }
+        if (left <= 40_000 && offsetReady && !blockAsked) {
+            blockAsked = true
+            big.text = "Pidiendo bloque…"
+            Thread {
+                try {
+                    val hash = URL("https://mempool.space/api/blocks/tip/hash").readText().trim()
+                    val height = URL("https://mempool.space/api/block/$hash").readText()
+                        .let { JSONObject(it).getLong("height").toString() }
+                    h.post {
+                        safe {
+                            if (busy && waiting) {
+                                val now2 = o.instantMs - now()
+                                if (now2 < 13_000) abort("ERROR: la red tardó demasiado: el reto empieza en ${now2 / 1000} s")
+                                else { waiting = false; onBlock(hash, height) }
+                            }
+                        }
+                    }
+                } catch (e: Throwable) {
+                    h.post { abort("ERROR de red: $e") }
+                }
+            }.start()
+        }
+        if (!blockAsked) {
+            val m = left / 60_000; val sec = (left / 1000) % 60
+            big.text = "Evento ${o.event}\nFaltan ${if (m > 0) "$m min " else ""}$sec s\nNo cierres la app"
+        }
+        h.postDelayed({ safe { waitForBlock(o) } }, 500)
     }
 
     private fun onBlock(hash: String, height: String) {
         blockHash = hash; blockHeight = height
         val pub = keystore().getCertificate(alias).publicKey.encoded
-        // Gestures: different for each phone (block + chip key), never two identical in a row.
+        // Gestures: different for each phone (block + chip key), on three axes, never two identical in a
+        // row. The rules are in Challenge.java (the same ones the donor's verifier applies).
         val seed = sha256(hash.toByteArray() + pub)
-        val g = mutableListOf<String>()
-        var prev = (seed[0].toInt() and 0xff) % 3
-        g.add(names[prev])
-        for (k in 1 until 5) { prev = (prev + 1 + (seed[k].toInt() and 0xff) % 2) % 3; g.add(names[prev]) }
-        gestures = g
-        diags = List(5) { seed[8 + it].toInt() and 1 } // which diagonal of circles to touch in each gesture
-        // Instant: the next minute on the dot according to Roughtime's time, not the phone's.
-        instant = ((now() + 10_000) / 15_000 + 1) * 15_000 // next quarter minute, with a 10 s margin
+        gestures = Challenge.gestures(seed).toList()
+        diags = Challenge.diagonals(seed).toList() // which diagonal of circles to touch in each gesture
+        // Instant: the one fixed by the event opening (the same for everyone), timed with the checked clock.
+        instant = opening!!.instantMs
         preStarted = false; preResult = null
         locStarted = false; locStart = null
         log("Bloque $height")
         log("Hash $hash")
-        log("Desfase del reloj del móvil: ${-offsetMs / 1000.0} s")
+        log("Desfase del reloj del móvil: ${-offsetMs / 1000.0} s (comprobado con al menos dos servidores)")
         countdown()
     }
 
@@ -578,7 +701,12 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun beginWithPre(pre: JSONArray) {
         val resps = responses(pre)
-        if (resps.size < 2) { fail("solo ${resps.size} servidores de hora respondieron"); return }
+        val agreed = Roughtime.agreeing(chainTimes(pre))
+        if (agreed.size < 2) { fail("no hay dos servidores de hora que coincidan (${resps.size} respuestas)"); return }
+        // The sealed time must be the instant (it was requested 3 s before it): otherwise the record would be rejected.
+        val sealed = Roughtime.medianSeconds(agreed) * 1000
+        if (Math.abs(sealed - instant) > 15_000) { fail("la hora sellada no cuadra con el instante del evento"); return }
+        if (usbDebugging()) { fail("la depuración USB está activada"); return }
         rtPre = pre
         preHash = h32(*resps.toTypedArray())
         big.text = "¡Huella ahora!"
@@ -625,19 +753,29 @@ class MainActivity : Activity(), SensorEventListener {
         val tAbs = now() - instant
         if (tAbs < slotBase) { say("Coge el móvil con las dos manos\nEmpieza en ${(slotBase - tAbs + 999) / 1000} s"); return }
         val idx = ((tAbs - slotBase) / slotMs).toInt()
-        if (idx > step || idx >= gestures.size) { fail("no hiciste el gesto ${step + 1} en su ventana"); return }
+        if (idx > step || idx >= gestures.size) {
+            val name = gestures.getOrNull(step) ?: "?"
+            fail("no hiciste el gesto ${step + 1} en su ventana")
+            log("Gesto ${step + 1}: ${Challenge.instruction(name)}")
+            log("  Inclinación conseguida: ${if (sawTilt) "sí" else "NO"}")
+            log("  Dos pulgares en los círculos: ${if (sawThumbs) "sí" else "NO"}")
+            if (sawTilt && sawThumbs) log("  Las dos cosas se cumplieron, pero no a la vez durante 0,7 s seguidos")
+            log(String.format(Locale.US, "  Última lectura del sensor: x=%.1f y=%.1f z=%.1f · dedos en pantalla: %d", lastX, lastY, lastZ, target.count()))
+            return
+        }
         if (idx < step) { say("✓ Espera el siguiente"); return }
         if (shownSlot != idx) {
             shownSlot = idx; holdSince = 0
+            sawTilt = false; sawThumbs = false
             target.diag = diags[idx]; target.active = true; target.invalidate()
         }
-        say("${idx + 1}/${gestures.size}  Pulgares en los círculos\ne inclina: ${gestures[idx]}")
-        val tilt = when (gestures[idx]) {
-            "IZQUIERDA" -> x > 4.5f
-            "DERECHA" -> x < -4.5f
-            else -> y > 6f // DE PIE
-        }
-        if (!(tilt && target.held())) { holdSince = 0; return }
+        say("${idx + 1}/${gestures.size}  Pulgares en los círculos\n${Challenge.instruction(gestures[idx])}")
+        val tilt = Challenge.holds(gestures[idx], x, y, z)
+        val thumbs = target.held()
+        lastX = x; lastY = y; lastZ = z
+        if (tilt) sawTilt = true
+        if (thumbs) sawThumbs = true
+        if (!(tilt && thumbs)) { holdSince = 0; return }
         if (holdSince == 0L) { holdSince = elapsed; return }
         if (elapsed - holdSince < 700) return
         events.put(JSONObject().put("slot", idx).put("gesture", gestures[idx]).put("t_ms", elapsed)
@@ -658,17 +796,21 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun finishWithLoc(durMs: Long, locEnd: Pair<JSONObject, JSONObject>) {
-        val zlat = prefs.getString("zlat", null)!!.toDouble()
-        val zlon = prefs.getString("zlon", null)!!.toDouble()
-        val ls = locStart ?: computeLoc(zlat, zlon, null, null, false)
-        File(dir(), "loc_raw_PRIVADO_inicio.json").writeText(ls.second.toString(1))
-        File(dir(), "loc_raw_PRIVADO_final.json").writeText(locEnd.second.toString(1))
-        big.text = "¡Hecho! Huella final"
+        val o = opening!!
+        if (usbDebugging()) { fail("la depuración USB se activó durante el reto"); return }
+        val ls = locStart ?: computeLoc(o, null, null, false)
+        File(privateDir(), "loc_raw_PRIVADO_inicio.json").writeText(ls.second.toString(1))
+        File(privateDir(), "loc_raw_PRIVADO_final.json").writeText(locEnd.second.toString(1))
+        big.text = "¡Hecho! Huella final (rápido)"
         val csv = samples.toString()
         val t = JSONObject()
-            .put("v", 4)
+            .put("v", 6)
+            .put("event", o.event)
+            .put("opening_id", o.id)
             .put("cobro", prefs.getString("payto", "") ?: "")
-            .put("zona", zoneJson(zlat, zlon))
+            .put("zona", o.zoneJson())
+            .put("usb_debugging_off", true)
+            .put("touches_ignored", target.ignored)
             .put("loc_inicio", ls.first)
             .put("loc_final", locEnd.first)
             .put("slot_base_ms", slotBase)
@@ -700,18 +842,69 @@ class MainActivity : Activity(), SensorEventListener {
                         File(dir(), "samples.csv").writeText(csv)
                         File(dir(), "rt_post.json").writeText(post.toString(1))
                         val n = responses(post).size
+                        val postOk = Roughtime.agreeing(chainTimes(post)).size
                         busy = false
                         warmLocation(false)
                         big.text = "Reto completado en ${durMs / 1000.0} s"
                         log("Llegaste ${lateMs / 1000.0} s después del instante")
                         log("Gestos completados: ${events.length()}")
-                        log("Servidores de hora: ${responses(rtPre).size} antes, $n después")
+                        log("Servidores de hora: ${responses(rtPre).size} antes, $n después ($postOk coinciden)")
+                        if (postOk < 2) log("AVISO: menos de dos servidores de hora coinciden al final: este registro será rechazado")
                         log("Ubicación: ${ls.first.getString("resultado")} al inicio, ${locEnd.first.getString("resultado")} al final")
                         log("Guardado: transcript.json, end_sig.b64, samples.csv, rt_post.json")
+                        publishRecord()
                     }
                 }
             }.start()
         }
+    }
+
+    // ---------- 6. publishing the record ----------
+    // The phone publishes its own record to the relays: the affected person has no computer.
+    // The Nostr key is throwaway; what makes the record authentic is the chip's attestation and
+    // the fingerprint signatures inside it. The same record is always sent as the same Nostr
+    // event (kept in nostr-event.json), so repeating the button does not create copies.
+    private fun publishRecord() {
+        val d = dir()
+        val files = listOf("chain.pem", "transcript.json", "end_sig.b64", "rt_post.json").map { File(d, it) }
+        if (files.any { !it.exists() }) { log("No hay ningún reto completado que publicar"); return }
+        val txt = files[1].readText()
+        val t = JSONObject(txt)
+        val event = t.optString("event", "")
+        if (event.isEmpty()) { log("ERROR: el registro guardado no es de un evento"); return }
+        val saved = File(d, "nostr-event.json")
+        val previous = if (saved.exists()) saved.readText() else null
+        val sameRecord = previous != null &&
+            try { JSONObject(JSONObject(previous).getString("content")).getString("transcript") == txt } catch (e: Exception) { false }
+        val evJson: String = if (sameRecord && previous != null) previous else {
+            val content = JSONObject().put("v", 1).put("chain_pem", files[0].readText()).put("transcript", txt)
+                .put("end_sig", files[2].readText().trim()).put("rt_post", JSONArray(files[3].readText())).toString()
+            val who = hex(sha256(t.getString("pubkey").toByteArray())).take(16)
+            val tags = listOf(listOf("d", "sadaka:$event:$who"), listOf("t", "sadaka-claim"), listOf("t", "sadaka-event-$event"))
+            val made = Nostr.signedEvent(rand32(), System.currentTimeMillis() / 1000, 30078, tags, content)
+            saved.writeText(made)
+            made
+        }
+        log("Publicando el registro (${evJson.length / 1024} KB)…")
+        Thread {
+            val lines = ArrayList<String>()
+            var okN = 0
+            for (url in SadakaConfig.RELAYS) {
+                val r = try {
+                    val msgs = Nostr.publish(url, "[\"EVENT\",$evJson]", 8_000)
+                    val last = if (msgs.isEmpty()) null else try { JSONArray(msgs[msgs.size - 1]) } catch (e: Exception) { null }
+                    if (last != null && last.optString(0) == "OK" && last.optBoolean(2, false)) { okN++; "publicado" }
+                    else "no aceptado" + (if (last != null && last.optString(3).isNotEmpty()) " (${last.optString(3).take(80)})" else "")
+                } catch (e: Exception) { "sin conexión" }
+                lines.add("  $url: $r")
+            }
+            val published = okN
+            h.post {
+                lines.forEach { log(it) }
+                if (published > 0) log("Registro publicado en $published relays. El donante ya puede verificarlo.")
+                else log("No se pudo publicar. Pulsa «6. Publicar registro» cuando tengas conexión.")
+            }
+        }.start()
     }
 }
 
@@ -722,6 +915,7 @@ class TargetView(ctx: Context) : View(ctx) {
         set(v) { field = v; if (v) shownAt = SystemClock.uptimeMillis() }
     private var shownAt = 0L
     private val pts = HashMap<Int, FloatArray>()
+    var ignored = 0 // touches that did not come from a finger on the real touchscreen
     private val downAt = HashMap<Int, Long>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -739,19 +933,32 @@ class TargetView(ctx: Context) : View(ctx) {
     fun held() = active && width > 0 && pts.size == 2 &&
         centers().all { on(it) } && downAt.values.all { it >= shownAt }
     fun clear() { pts.clear(); downAt.clear(); invalidate() }
+    fun count() = pts.size
     fun touches(): org.json.JSONArray {
         val a = org.json.JSONArray()
         pts.values.forEach { a.put(org.json.JSONArray().put((it[0] / width * 1000).toInt()).put((it[1] / height * 1000).toInt())) }
         return a
     }
 
+    // A touch counts only if it is a finger on the phone's own touchscreen: not a mouse or stylus,
+    // and not an injected or virtual input device.
+    private fun genuine(e: MotionEvent, i: Int): Boolean {
+        if (e.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER) return false
+        if (!e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return false
+        val dev = e.device ?: return false
+        return !dev.isVirtual
+    }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { pts.clear(); downAt.clear() }
             else -> {
-                if (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_POINTER_DOWN)
-                    downAt[e.getPointerId(e.actionIndex)] = SystemClock.uptimeMillis()
-                for (i in 0 until e.pointerCount) pts[e.getPointerId(i)] = floatArrayOf(e.getX(i), e.getY(i))
+                if (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+                    val i = e.actionIndex
+                    if (genuine(e, i)) downAt[e.getPointerId(i)] = SystemClock.uptimeMillis() else ignored++
+                }
+                // Only pointers that went down as genuine touches are followed.
+                for (i in 0 until e.pointerCount) { val id = e.getPointerId(i); if (downAt.containsKey(id)) pts[id] = floatArrayOf(e.getX(i), e.getY(i)) }
                 if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) {
                     pts.remove(e.getPointerId(e.actionIndex)); downAt.remove(e.getPointerId(e.actionIndex))
                 }
@@ -767,5 +974,64 @@ class TargetView(ctx: Context) : View(ctx) {
             paint.color = if (on(t)) Color.rgb(46, 160, 67) else Color.rgb(240, 140, 0)
             c.drawCircle(t[0], t[1], radius(), paint)
         }
+    }
+}
+
+// The event opening, as checked by the app: who signed it is checked in fromNostr().
+data class Opening(
+    val id: String, val event: String, val instantMs: Long,
+    val latMin: Long, val latMax: Long, val lonMin: Long, val lonMax: Long, val country: String,
+) {
+    fun contains(lat: Double, lon: Double): Boolean {
+        val la = Math.round(lat * 1e6); val lo = Math.round(lon * 1e6)
+        return la in latMin..latMax && lo in lonMin..lonMax
+    }
+
+    // The zone exactly as the record carries it (the donor compares it with the opening).
+    fun zoneJson(): JSONObject = JSONObject()
+        .put("lat_min_udeg", latMin).put("lat_max_udeg", latMax)
+        .put("lon_min_udeg", lonMin).put("lon_max_udeg", lonMax)
+        .put("pais", country)
+
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("event", event).put("instant_ms", instantMs)
+        .put("zone", zoneJson()).put("country", country)
+
+    companion object {
+        private val NAME = Regex("^[a-z0-9][a-z0-9-]{0,63}$")
+        private val COUNTRY = Regex("^([a-z]{2})?$")
+
+        fun fromJson(j: JSONObject): Opening {
+            val z = j.getJSONObject("zone")
+            return Opening(j.getString("id"), j.getString("event"), j.getLong("instant_ms"),
+                z.getLong("lat_min_udeg"), z.getLong("lat_max_udeg"), z.getLong("lon_min_udeg"), z.getLong("lon_max_udeg"),
+                j.optString("country", ""))
+        }
+
+        // A Nostr event as received from a relay. Returns null unless it is a well-formed opening
+        // of event `name`, with a valid signature by one of the operator keys compiled into the app.
+        fun fromNostr(ev: JSONObject, name: String): Opening? = try {
+            val pubkey = ev.getString("pubkey")
+            val kind = ev.getInt("kind")
+            val tj = ev.getJSONArray("tags")
+            val tags = ArrayList<List<String>>()
+            for (i in 0 until tj.length()) { val t = tj.getJSONArray(i); tags.add((0 until t.length()).map { k -> t.getString(k) }) }
+            val content = ev.getString("content")
+            val signed = pubkey in SadakaConfig.OPERATOR_PUBKEYS && kind == 30078 &&
+                tags.any { it.size >= 2 && it[0] == "d" && it[1] == "sadaka-open:$name" } &&
+                Nostr.checkEvent(ev.getString("id"), pubkey, ev.getLong("created_at"), kind, tags, content, ev.getString("sig"))
+            if (!signed) null
+            else {
+                val c = JSONObject(content)
+                val z = c.getJSONObject("zone")
+                val o = Opening(ev.getString("id"), c.getString("event"), c.getLong("instant_ms"),
+                    z.getLong("lat_min_udeg"), z.getLong("lat_max_udeg"), z.getLong("lon_min_udeg"), z.getLong("lon_max_udeg"),
+                    c.optString("country", ""))
+                val ok = c.getInt("v") == 1 && c.getString("type") == "sadaka-open" && o.event == name && NAME.matches(o.event) &&
+                    o.instantMs > 0 && o.instantMs % 15_000 == 0L &&
+                    o.latMin < o.latMax && o.lonMin < o.lonMax && o.latMin >= -90_000_000 && o.latMax <= 90_000_000 &&
+                    o.lonMin >= -180_000_000 && o.lonMax <= 180_000_000 && COUNTRY.matches(o.country)
+                if (ok) o else null
+            }
+        } catch (e: Exception) { null }
     }
 }

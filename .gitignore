@@ -37,3 +37,7 @@ tools/android-probe/*.bak
 
 # Payment receipts written by the donor tool (payout addresses and preimages): local only.
 tools/registro/comprobantes-*.json
+
+# Openings written by abrir-evento.mjs (public data, but local working files).
+tools/registro/apertura-*.json
+tools/registro/apertura-*.json.ots

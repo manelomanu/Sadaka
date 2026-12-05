@@ -1,10 +1,11 @@
 // Donor tool: downloads an event's records from Nostr, verifies each one without trusting anyone,
 // removes duplicates (one phone = one payout) and lists whom to pay.
-// usage: node donante.mjs [--event=prueba] [--instante=HH:MM:SS] [--online]
+// usage: node donante.mjs [--event=prueba] [--online]
 //      payment v1 (non-custodial): [--total=<sats>] [--pagar]   with the wallet's NWC string in the SADAKA_NWC
-//      environment variable (or --nwc="nostr+walletconnect://..."). Paying requires --instante.
-// The event fixes its instant (the same for everyone). Only challenges done at it count: that way a phone
-// cannot reinstall the app and do another challenge later. Without --instante: the instants seen are listed.
+//      environment variable (or --nwc="nostr+walletconnect://...").
+// The event's signed opening (opening.mjs) fixes its instant and its zone, the same for everyone. Only
+// challenges done at that instant, against that zone, count: that way a phone cannot reinstall the app
+// and do another challenge later, nor pick its own zone. Without a valid opening nothing is paid.
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -13,8 +14,9 @@ import { createHash } from 'node:crypto';
 import { newPool } from './nostr-pool.mjs';
 import { verifyEvent } from 'nostr-tools/pure';
 import { RELAYS, KIND, eventTag, arg, BOOT_KEYS_B64, APP_PACKAGE, APP_SIGNATURE_DIGESTS_B64, APP_MIN_VERSION, MIN_RECORD_VERSION, REVOCATION_URL,
-  INDIVIDUAL_KEY_ROOT_SPKI_SHA256, MAX_PAYOUTS_PER_SHARED_KEY } from './common.mjs';
+  INDIVIDUAL_KEY_ROOT_SPKI_SHA256, MAX_PAYOUTS_PER_SHARED_KEY, OPERATOR_PUBKEYS } from './common.mjs';
 import { classifyChain, applyPayoutRules } from './payout-rules.mjs';
+import { pickOpening, openingD } from './opening.mjs';
 import { fetchAllRecords, looksLikeRecord } from './nostr-fetch.mjs';
 import { verifyAttestation, splitPem } from '../attest-verify/verify.mjs';
 import { verifyChallenge } from '../attest-verify/verify-challenge.mjs';
@@ -30,13 +32,11 @@ const retryUncertain = process.argv.includes('--reintentar-dudosos'); // pay aga
 // The NWC string is a spending credential: prefer the SADAKA_NWC environment variable, so it
 // does not end up in the shell history or in the process list. --nwc still works.
 const nwc = arg('nwc') ?? process.env.SADAKA_NWC;
-const inst = arg('instante'); // Madrid local time, today's date: HH:MM:SS
 const madrid = (ms) => ({
   hora: new Date(ms).toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour12: false }),
   dia: new Date(ms).toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid' }),
 });
-const norm = (h) => h.split(':').map((x) => x.padStart(2, '0')).concat(['00']).slice(0, 3).join(':');
-const instantMs = inst ? norm(inst) : null; // compared as text with the challenge's Madrid time
+if (arg('instante')) console.log('Note: --instante is no longer used; the instant comes from the event opening.');
 
 // Google's revocation list: leaked attestation keys let anyone fabricate "phones" in
 // software. Without the list the records are still shown, but nothing is paid.
@@ -53,6 +53,20 @@ try {
 }
 
 const pool = newPool();
+// The event opening: signed by an operator key, exactly one. It says when and where.
+let opening = null;
+if (!OPERATOR_PUBKEYS.length) console.log('⚠️  No operator key configured (OPERATOR_PUBKEYS in common.mjs): no event opening can be trusted and nothing will be paid.');
+else {
+  const got = await fetchAllRecords(pool, RELAYS, { kinds: [KIND], authors: OPERATOR_PUBKEYS, '#d': [openingD(event)] },
+    { connect: (relay) => pool.ensureRelay(relay, { connectionTimeout: 8000 }) });
+  const pick = pickOpening(got.events, event, OPERATOR_PUBKEYS);
+  opening = pick.opening;
+  if (!opening) console.log(`⚠️  Event opening: ${pick.problems.join('; ')}. Nothing will be paid.`);
+  else {
+    const z = opening.zone, w = madrid(opening.instantMs);
+    console.log(`Event opening ${opening.id.slice(0, 12)}: instant ${w.dia} ${w.hora} (Madrid), zone ${z.lat_min_udeg / 1e6}..${z.lat_max_udeg / 1e6} N, ${z.lon_min_udeg / 1e6}..${z.lon_max_udeg / 1e6} E${opening.country ? ', country ' + opening.country : ''}`);
+  }
+}
 // Every relay is walked page by page: a single query would silently drop records once an
 // event has more than the relay returns at once (or once someone floods the tag with junk).
 // A relay is not trusted to answer what was asked: only events of this kind and this event's tag are kept.
@@ -73,7 +87,10 @@ for (const ev of uniq) {
   const row = { nostr: ev.id.slice(0, 12), id: ev.id, problems: [] };
   let d = null;
   try {
-    if (!verifyEvent(ev)) throw new Error('badly signed Nostr event');
+    { // checked on a clean copy (the library caches "verified" on the object itself)
+      const { id, pubkey, created_at, kind, tags, content, sig } = ev;
+      if (!verifyEvent({ id, pubkey, created_at, kind, tags, content, sig })) throw new Error('badly signed Nostr event');
+    }
     const c = JSON.parse(ev.content);
     const t = JSON.parse(c.transcript);
     d = mkdtempSync(join(tmpdir(), 'sadaka-'));
@@ -87,13 +104,13 @@ for (const ev of uniq) {
         requireBiometric: true, biometricOnly: true, requireAuthPerUse: true, allowedBootKeysB64: BOOT_KEYS_B64 } });
     row.problems.push(...a.problems.map((p) => 'chip: ' + p));
     // 2) the challenge: person, time, gestures, location
-    const r = await verifyChallenge(d, { online: online || ejecutar, strictBlock: ejecutar, minVersion: MIN_RECORD_VERSION });
+    const r = await verifyChallenge(d, { online: online || ejecutar, strictBlock: ejecutar, minVersion: MIN_RECORD_VERSION, opening });
     row.problems.push(...r.problems);
     // 3) whom to pay
     if (!t.cobro) row.problems.push('no payout address');
     else if (!isPayoutAddress(t.cobro)) row.problems.push('payout address not supported (a Lightning address or a BOLT12 offer is expected)');
     row.hora = madrid(t.instant_ms).hora;
-    if (instantMs !== null && (row.hora !== instantMs || madrid(t.instant_ms).dia !== madrid(Date.now()).dia)) row.problems.push(`challenge done at ${row.hora}, outside the event instant`);
+    if (!opening) row.problems.push('no valid event opening to check the record against');
     Object.assign(row, classifyChain(splitPem(c.chain_pem), INDIVIDUAL_KEY_ROOT_SPKI_SHA256)); // device, shared
     row.key = createHash('sha256').update(t.pubkey).digest('hex').slice(0, 16);
     row.cobro = typeof t.cobro === 'string' && t.cobro ? t.cobro : '-';
@@ -117,7 +134,6 @@ for (const r of rows) {
 }
 if (junk && !verbose) console.log(`(${junk} entries could not be read as records and are not listed; --verbose shows them)`);
 const pay = rows.filter((r) => r.ok);
-if (instantMs === null) console.log('\n(Without --instante: in a real event only challenges done at the announced instant would count.)');
 console.log(`\nVerified, to be paid: ${pay.length}`);
 pay.forEach((r) => console.log(`  ${show(r.cobro, 120)}`));
 
@@ -134,7 +150,7 @@ if (totalSats > 0 && pay.length > 0) {
   if (!nwc) { console.log('\nMissing the Nostr Wallet Connect string of your wallet: set SADAKA_NWC (or pass --nwc="...").'); process.exit(1); }
   // Paying is refused unless every safeguard is in place.
   const blockers = [];
-  if (instantMs === null) blockers.push('the event instant is not set (--instante=HH:MM:SS): without it a phone could repeat the challenge');
+  if (!opening) blockers.push('there is no single valid opening of this event (it fixes the instant and the zone)');
   if (!revoked) blockers.push("Google's revocation list could not be downloaded");
   if (!APP_SIGNATURE_DIGESTS_B64.length) blockers.push('no app signature is configured (APP_SIGNATURE_DIGESTS_B64 in common.mjs)');
   if (reached === 0) blockers.push('no relay could be reached');

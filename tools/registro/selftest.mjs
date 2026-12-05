@@ -6,9 +6,11 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { payAll } from './pay-run.mjs';
 import { createServer } from 'node:http';
+import { createServer as createTcpServer } from 'node:net';
 import { createHash } from 'node:crypto';
 import { stampDigest, checkTimestampBytes } from './ots-stamp.mjs';
 import { show } from './safe-text.mjs';
+import { parseOpening, pickOpening, openingD, OPENING_TAG, madridToMs } from './opening.mjs';
 import { newPool } from './nostr-pool.mjs';
 import { startTestRelay } from './test-relay.mjs';
 import { nwcPagar, testInvoice } from './pagos.mjs';
@@ -99,6 +101,38 @@ check(looksLikeRecord({ id: 'a', created_at: 1, content: '{"v":1}' }) && !looksL
   check(events.length === 2 && dropped === 2, 'download: oversized or non-record events are dropped on arrival and counted');
 }
 
+// ---------- the event opening: who may say when and where ----------
+{
+  const opSk = generateSecretKey(), op = getPublicKey(opSk), strangerSk = generateSecretKey();
+  const body = (over = {}) => ({ v: 1, type: 'sadaka-open', event: 'riada-1', instant_ms: 1_800_000_000_000 - (1_800_000_000_000 % 15_000),
+    zone: { lat_min_udeg: 39_300_000, lat_max_udeg: 39_500_000, lon_min_udeg: -500_000, lon_max_udeg: -300_000 }, country: 'es', ...over });
+  const mkOpen = (content, sk = opSk, name = 'riada-1', t = 1_799_990_000) =>
+    finalizeEvent({ kind: 30078, created_at: t, tags: [['d', openingD(name)], ['t', OPENING_TAG]], content: typeof content === 'string' ? content : JSON.stringify(content) }, sk);
+  const one = mkOpen(body());
+  const r = parseOpening(one, 'riada-1', [op]);
+  check(r.ok && r.opening.id === one.id && r.opening.instantMs === body().instant_ms && r.opening.zone.lon_min_udeg === -500_000 && r.opening.country === 'es', 'opening: a well-formed one signed by the operator is accepted');
+  check(!parseOpening(mkOpen(body(), strangerSk), 'riada-1', [op]).ok, 'opening: one signed by a stranger is ignored');
+  check(!parseOpening({ ...one, content: JSON.stringify(body({ country: 'fr' })) }, 'riada-1', [op]).ok, 'opening: one altered after signing is rejected');
+  check(!parseOpening(one, 'otro-evento', [op]).ok, 'opening: it only opens its own event');
+  check(!parseOpening(mkOpen(body({ event: 'otro' })), 'riada-1', [op]).ok, 'opening: the name inside must be the name it is filed under');
+  const bad = { 'an instant off the quarter minute': { instant_ms: body().instant_ms + 1000 }, 'latitudes the wrong way round': { zone: { ...body().zone, lat_min_udeg: 39_600_000 } },
+    'a zone in decimals': { zone: { ...body().zone, lat_min_udeg: 39.3 } }, 'an extra field in the zone': { zone: { ...body().zone, radius: 5 } }, 'a zone off the map': { zone: { ...body().zone, lon_max_udeg: 181_000_000 } },
+    'a bad country code': { country: 'Spain' }, 'another type': { type: 'x' }, 'no zone': { zone: undefined } };
+  for (const [what, over] of Object.entries(bad)) check(!parseOpening(mkOpen(body(over)), 'riada-1', [op]).ok, `opening: ${what} is rejected`);
+  check(!parseOpening(mkOpen('not json'), 'riada-1', [op]).ok && !parseOpening(null, 'riada-1', [op]).ok, 'opening: junk is rejected');
+  check(pickOpening([one, mkOpen(body(), strangerSk), mkOpen(body({ country: 'Spain' }))], 'riada-1', [op]).opening?.id === one.id, 'opening: the valid one is picked among strangers\' and malformed ones');
+  check(pickOpening([one, one], 'riada-1', [op]).opening?.id === one.id, 'opening: the same opening seen on two relays is one opening');
+  const second = mkOpen(body({ instant_ms: body().instant_ms + 15_000 }), opSk, 'riada-1', 1_799_990_500);
+  const two = pickOpening([one, second], 'riada-1', [op]);
+  check(two.opening === null && /different openings/.test(two.problems[0]), 'opening: two different openings of one event = none accepted');
+  check(pickOpening([], 'riada-1', [op]).opening === null && pickOpening([one], 'riada-1', []).opening === null, 'opening: nothing found, or no operator key configured = none');
+  // Madrid time → instant
+  check(madridToMs('2026-12-06 12:00:00') === Date.UTC(2026, 11, 6, 11, 0, 0), 'instant: Madrid winter time is UTC+1');
+  check(madridToMs('2026-07-01 12:00') === Date.UTC(2026, 6, 1, 10, 0, 0), 'instant: Madrid summer time is UTC+2');
+  let threw = 0; for (const x of ['2026-03-29 02:30:00', 'mañana', '2026-12-06']) { try { madridToMs(x); } catch { threw++; } }
+  check(threw === 3, 'instant: a time that does not exist (clock change) or is not a date-time is refused');
+}
+
 // ---------- nothing a stranger wrote is printed raw ----------
 {
   const cp = (...codes) => String.fromCodePoint(...codes);
@@ -128,6 +162,14 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: 30078, created_at: t, tags:
   check(events.every((e) => e.tags.some((t) => t[1] === 'ev-a')), 'real client: records of another event are not mixed in');
   check(stats.length === 2 && stats[1].got === 150, 'real client: a relay that refuses the connection does not stop the tool or the other relays');
   check(/could not connect/.test(stats[0].error || '') && !stats[1].error, 'real client: a relay that is down is REPORTED as down, not shown as "no records"');
+  // A relay that accepts the connection and then says nothing (it never finishes the handshake).
+  const mute = createTcpServer(() => {}); await new Promise((r) => mute.listen(0, '127.0.0.1', r));
+  const pool2 = newPool();
+  const slow = await fetchAllRecords(pool2, [`ws://127.0.0.1:${mute.address().port}`, relay.url], { kinds: [30078], '#t': ['ev-b'] },
+    { connect: (r) => pool2.ensureRelay(r, { connectionTimeout: 700 }) });
+  await new Promise((r) => setTimeout(r, 300)); // an unhandled error would surface here
+  pool2.close([relay.url]); mute.close();
+  check(slow.events.length === 5 && slow.stats[0].error && !slow.stats[1].error, 'real client: a relay that never finishes connecting is given up on without stopping the tool');
   await relay.close();
 }
 
@@ -251,5 +293,5 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: 30078, created_at: t, tags:
 }
 
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
-console.log('SELF-TEST OK: payout rules, relay paging, a relay that is down, paying over NWC (confirmed / refused / unknown), the paying loop (nobody twice), and OpenTimestamps sealing');
+console.log('SELF-TEST OK: payout rules, relay paging, a relay that is down, paying over NWC (confirmed / refused / unknown), the paying loop (nobody twice), OpenTimestamps sealing, and the event opening');
 process.exit(0);
