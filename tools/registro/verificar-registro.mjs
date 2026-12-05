@@ -84,6 +84,12 @@ export async function verifyRecord(ev, { roots, revoked, opening, online = false
     row.key = createHash('sha256').update(t.pubkey).digest('hex').slice(0, 16);
     row.cobro = typeof t.cobro === 'string' && t.cobro ? t.cobro : '-';
     row.instant = t.instant_ms;
+    // The height of the block the gestures were derived from. The caller needs it to check that
+    // the block deciding the order of the cap comes LATER IN THE CHAIN than this one: a block
+    // timestamp is not a clock (consensus only asks that it beat the median of the previous
+    // eleven and stay under two hours ahead of network time), so "after the instant" measured in
+    // timestamps can be a block that already existed when the records were made.
+    row.bloque = r.summary?.block ?? null;
   } catch (e) { row.problems.push('unreadable: ' + e.message); row.unreadable = true; }
   finally { if (d) try { rmSync(d, { recursive: true, force: true }); } catch {} }
   row.genuine = row.problems.length === 0;

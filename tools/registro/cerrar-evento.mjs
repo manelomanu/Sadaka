@@ -94,10 +94,22 @@ if (truncated.length) { console.error('\nA relay could not show everything it ho
 // be a block that did not exist when the records were made, so that nobody could generate keys to
 // win the places under the cap (payout-rules.mjs, orderSeed). The tip at closing time is such a
 // block: the closing happens after the instant, by definition.
+//
+// "Did not exist yet" is checked by HEIGHT as well as by time, because a block timestamp is not a
+// clock: consensus only asks that it beat the median of the previous eleven and stay under two
+// hours ahead of network time. So a block mined BEFORE the instant can carry a timestamp after
+// it, and naming that one would seed the order with a hash that already existed. Heights cannot
+// be post-dated, and every record's own height was checked against the explorer when it was
+// verified above, so the tip must sit above all of them. The donor repeats both checks.
 let orderBlock = null;
 try {
+  const alturas = fetched.events.map((e) => {
+    try { return JSON.parse(JSON.parse(e.content).transcript).block_height; } catch { return null; }
+  }).filter(Number.isSafeInteger);
+  const maxAltura = alturas.length ? Math.max(...alturas) : null;
   const tip = await fetchTipBlock();
   if (tip.timestamp * 1000 < opening.instantMs) throw new Error(`the explorer's latest block (${tip.height}) is older than the event's instant`);
+  if (maxAltura !== null && tip.height <= maxAltura) throw new Error(`the explorer's latest block (${tip.height}) is not above the challenge's block (${maxAltura}): its hash already existed when the records were made`);
   orderBlock = { hash: tip.hash, height: tip.height, timestamp: tip.timestamp };
   console.log(`Order:    block ${tip.height} (${tip.hash.slice(0, 12)}…) decides the order of the cap per shared factory key`);
 } catch (e) {
