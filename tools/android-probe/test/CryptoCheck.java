@@ -33,7 +33,8 @@ public class CryptoCheck {
     static String unb64(String s) { return new String(Base64.getDecoder().decode(s), StandardCharsets.UTF_8); }
 
     public static void main(String[] a) throws Exception {
-        int ed = 0, sch = 0, ev = 0, rt = 0, sg = 0, ge = 0, ho = 0, ln = 0;
+        int ed = 0, sch = 0, ev = 0, rt = 0, sg = 0, ge = 0, ho = 0, ln = 0, bi = 0, he = 0;
+        String maxTarget = null;
         for (String line : Files.readAllLines(Paths.get(a[0]), StandardCharsets.UTF_8)) {
             if (line.isEmpty()) continue;
             String[] f = line.split("\\|", -1);
@@ -93,6 +94,32 @@ public class CryptoCheck {
                     String addr = new String(Base64.getDecoder().decode(f[1]), StandardCharsets.UTF_8);
                     boolean app = Payout.isLightningAddress(Payout.normalize(addr));
                     check(app == f[2].equals("1"), "payout address vector " + ln + ": app says " + app + ", donor says " + f[2] + " for [" + addr.replaceAll("[^\\x20-\\x7e]", "?") + "]");
+                    break;
+                }
+                case "MAXTARGET": {
+                    maxTarget = f[1];
+                    break;
+                }
+                case "BITS": {
+                    bi++;
+                    long bits = Long.parseLong(f[1], 16);
+                    String app = Challenge.targetFromBits(bits);
+                    String esperado = f[2].equals("-") ? null : f[2];
+                    check(app == null ? esperado == null : app.equals(esperado),
+                        "bits vector " + bi + " (0x" + f[1] + "): app " + app + ", donor verifier " + esperado);
+                    break;
+                }
+                case "HEADER": {
+                    he++;
+                    // Sin suelo de trabajo esta comprobación no vale: el vector MAXTARGET
+                    // tiene que haber llegado antes (make-vectors.mjs lo emite antes).
+                    check(maxTarget != null, "header vector " + he + ": no work floor was given before the headers");
+                    byte[] cab = hex(f[1]);
+                    check(f[2].equals(Challenge.blockHashFromHeader(cab)) || !f[3].equals("1"),
+                        "header vector " + he + ": the app does not get the hash the donor gets");
+                    boolean app = Challenge.headerOk(cab, f[2], maxTarget);
+                    check(app == f[3].equals("1"),
+                        "header vector " + he + ": app says " + app + ", donor says " + f[3]);
                     break;
                 }
                 default: check(false, "unknown vector " + f[0]);
@@ -165,7 +192,7 @@ public class CryptoCheck {
         }
 
         System.out.println((failed == 0 ? "JAVA CHECK OK: " : "JAVA CHECK FAILED: ") + passed + " passed, " + failed + " failed"
-            + " (Ed25519 " + ed + ", Schnorr " + sch + ", signing " + sg + ", Nostr ids " + ev + ", Roughtime " + rt + ", gestures " + ge + ", holds " + ho + ", payout addresses " + ln + ")");
+            + " (Ed25519 " + ed + ", Schnorr " + sch + ", signing " + sg + ", Nostr ids " + ev + ", Roughtime " + rt + ", gestures " + ge + ", holds " + ho + ", payout addresses " + ln + ", block bits " + bi + ", block headers " + he + ")");
         System.exit(failed == 0 ? 0 : 1);
     }
 

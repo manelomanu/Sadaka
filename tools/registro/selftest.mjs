@@ -502,6 +502,12 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: KIND, created_at: t, tags: 
   const cfg = readFileSync(new URL(src + 'SadakaConfig.kt', import.meta.url), 'utf8');
   const appKind = Number(/const val KIND = (\d+)/.exec(cfg)?.[1]);
   check(appKind === KIND, `versions: the app publishes on the kind the donor reads (app ${appKind}, tools ${KIND})`);
+  // El suelo de trabajo de la cabecera de bloque: si la app y el donante no usan el
+  // mismo, la app acepta bloques que el donante rechaza (o al revés) y el reto se
+  // pierde después de hacerlo, que es la peor forma de descubrirlo.
+  const { MAX_BLOCK_TARGET_HEX } = await import('./common.mjs');
+  const appTarget = /const val MAX_BLOCK_TARGET = "([0-9a-f]{64})"/.exec(cfg)?.[1];
+  check(appTarget === MAX_BLOCK_TARGET_HEX, 'versions: the app and the donor require the same work from a block header');
   // And that kind must stay REGULAR. On an addressable kind (30000..39999) the operator can
   // replace a published opening and relays drop the first one, so the terms of an event could be
   // changed after the fact with nothing public to show it; on a replaceable one (10000..19999) the

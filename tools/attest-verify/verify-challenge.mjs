@@ -8,6 +8,8 @@
 //  - (with --online) that the block exists and its height matches
 // usage: node verify-challenge.mjs --dir=<folder with chain.pem, transcript.json, end_sig.b64, samples.csv> [--online]
 import { readFileSync, existsSync } from 'node:fs';
+import { comprobarCabecera } from './cabecera-bloque.mjs';
+import { MAX_BLOCK_TARGET_HEX } from '../registro/common.mjs';
 import { join } from 'node:path';
 import { createHash, createPublicKey, verify as cverify } from 'node:crypto';
 import { splitPem } from './verify.mjs';
@@ -177,7 +179,7 @@ const LIMITS = { lateMs: 10_000, durationMs: 40_000, holdMs: 700 };
 export const LOCATION_CHECKS = ['gps', 'gps_en_zona', 'gps_no_simulado', 'red_no_simulada', 'red_coincide', 'red_independiente'];
 // The newest record version this verifier knows how to check. A record that declares a later
 // one was made under rules this code has never seen: it is rejected, not read with old rules.
-export const MAX_RECORD_VERSION = 7;
+export const MAX_RECORD_VERSION = 8;
 // v7: each gesture is held this long (ms) (Challenge.java, HOLD_MS), and the two thumbs never
 // leave the screen between the first gesture and the last, which is what stops one person from
 // doing the same on a second phone (Challenge.java, CONTACT_GRACE_MS).
@@ -259,6 +261,13 @@ export function checkTranscriptShape(t, { minVersion = 1 } = {}) {
     const z = t.zona;
     if (!z || typeof z !== 'object' || !['lat_min_udeg', 'lat_max_udeg', 'lon_min_udeg', 'lon_max_udeg'].every((k) => int(z[k])) || typeof (z.pais ?? '') !== 'string') problems.push('event zone missing or malformed');
     if (t.usb_debugging_off !== true) problems.push('the app did not certify that USB debugging was off');
+  }
+  if (v >= 8) {
+    // La cabecera del bloque, dentro del registro: 80 bytes que se comprueban
+    // sin preguntar a nadie (cabecera-bloque.mjs, M5).
+    if (typeof t.block_header !== 'string' || !/^[0-9a-f]{160}$/i.test(t.block_header)) {
+      problems.push('the block header is missing from the record (80 bytes of hex)');
+    }
   }
   if (v >= 7) {
     if (t.hold_ms !== HOLD_MS_V7) problems.push(`gestures were not held for the required time (${HOLD_MS_V7} ms)`);
@@ -474,19 +483,47 @@ export async function verifyChallenge(dir, { online = false, strictBlock = false
 
   // 6) block
   if (!/^0{8,}[0-9a-f]{56}$/.test(t.block_hash) || t.block_hash.length !== 64) problems.push('block hash with an odd format');
+  // La cabecera que viaja en el registro (v8+) se comprueba SIN red: que es la del
+  // bloque que dice (doble SHA-256) y que cumple su propia dificultad, con un suelo
+  // para que ese trabajo sea de Bitcoin y no de una cadena de juguete. Falsificarla
+  // no es mentir, es minar. Con eso, la cota «el reto no pudo ser antes de este
+  // bloque» ya no depende de que un explorador diga la verdad.
+  let tiempoBloque = null;
+  if (typeof t.block_header === 'string') {
+    const cab = comprobarCabecera(t.block_header, t.block_hash, {
+      objetivoMaximo: BigInt('0x' + MAX_BLOCK_TARGET_HEX),
+    });
+    problems.push(...cab.problems);
+    if (cab.ok) {
+      tiempoBloque = cab.campos.timestamp;
+      const ageS = t.instant_ms / 1000 - tiempoBloque;
+      notes.push(`block mined ${(ageS / 60).toFixed(1)} min before the instant (from the header in the record, checked without asking anyone)`);
+      if (ageS < -7200 || ageS > 3 * 3600) problems.push('the instant does not fit the block time');
+    }
+  }
   if (online) {
     try {
       if (!/^[0-9a-f]{64}$/.test(t.block_hash)) throw new Error('bad hash');
       const b = await fetchBlock(t.block_hash);
       if (String(b.height) !== String(t.block_height)) problems.push('the block height does not match');
-      const ageS = t.instant_ms / 1000 - b.timestamp;
-      notes.push(`block mined ${(ageS / 60).toFixed(1)} min before the instant`);
-      if (ageS < -7200 || ageS > 3 * 3600) problems.push('the instant does not fit the block time');
+      // La cabecera ya dio la marca de tiempo; si además hay explorador, tienen que
+      // decir lo mismo. Si no coinciden, uno de los dos miente y no se paga.
+      if (tiempoBloque !== null && b.timestamp !== tiempoBloque) {
+        problems.push(`the block time in the record's header (${tiempoBloque}) is not the one the explorer gives (${b.timestamp})`);
+      }
+      if (tiempoBloque === null) {
+        const ageS = t.instant_ms / 1000 - b.timestamp;
+        notes.push(`block mined ${(ageS / 60).toFixed(1)} min before the instant (from the explorer)`);
+        if (ageS < -7200 || ageS > 3 * 3600) problems.push('the instant does not fit the block time');
+      }
     } catch (e) {
       // When money depends on it, "could not check" must not count as "checked".
+      // Con la cabecera dentro del registro lo que falta aquí es solo saber que el
+      // bloque está en la cadena principal, no si existe y cuándo se minó.
       (strictBlock ? problems : notes).push('could not query the block: ' + e.message);
     }
-  } else notes.push('block not queried (use --online)');
+  } else if (tiempoBloque === null) notes.push('block not queried (use --online)');
+  else notes.push('the block is not checked against the chain (use --online); its header was checked here');
 
   return { ok: problems.length === 0, problems, notes, summary: { block: t.block_height, gestures: t.gestures, late_ms: t.late_ms, duration_ms: t.duration_ms } };
 }

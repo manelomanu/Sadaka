@@ -16,12 +16,18 @@ To build it:
   without it the project still builds in debug.
 
 No library is added: signatures (Ed25519, BIP340), the Roughtime check, the small Nostr client and
-the rules of the challenge are in five Java files, with no Android dependency.
+the rules of the challenge — and the check of a Bitcoin block header — are in five Java files,
+with no Android dependency.
 
-## What the app enforces (record version 7)
+## What the app enforces (record version 8)
 
 - The event (instant and zone) comes from an **opening signed by an operator key** compiled into
   the app (`SadakaConfig.kt`); the relays only carry it. The app no longer picks its own zone or instant.
+- The **block header travels inside the record** (80 bytes), and the app checks it before using
+  it: that its double SHA-256 is the hash the explorer claims, and that it meets its own
+  difficulty with a floor (`SadakaConfig.MAX_BLOCK_TARGET`). So an explorer that lies cannot feed
+  the app an invented block to derive the gestures from — before, any hash would do — and the
+  donor can check the same thing without asking anyone. Forging it is not lying, it is mining.
 - Everything is published on a **regular Nostr kind** (`SadakaConfig.KIND`), which relays keep and
   nobody can replace. On the addressable kind this prototype started with, the operator could have
   published a second opening and the relays would have dropped the first, changing the instant or

@@ -124,6 +124,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var lateMs = 0L
     private var blockHash = ""
     private var blockHeight = ""
+    private var blockHeader = ""
     private var startSig = ""
     private var rtPre = JSONArray()
     private var preHash = ByteArray(32)
@@ -700,13 +701,13 @@ class MainActivity : Activity(), SensorEventListener {
             big.text = "Pidiendo bloque…"
             Thread {
                 try {
-                    val (hash, height) = tipBlock()
+                    val (hash, height, header) = tipBlock()
                     h.post {
                         safe {
                             if (busy && waiting) {
                                 val now2 = o.instantMs - now()
                                 if (now2 < 13_000) abort("ERROR: la red tardó demasiado: el reto empieza en ${now2 / 1000} s")
-                                else { waiting = false; onBlock(hash, height) }
+                                else { waiting = false; onBlock(hash, height, header) }
                             }
                         }
                     }
@@ -744,24 +745,40 @@ class MainActivity : Activity(), SensorEventListener {
         } finally { c.disconnect() }
     }
 
-    // The latest Bitcoin block (hash, height), from the first explorer that answers properly.
-    // Worst case, two explorers that both hang: 4 requests of 5 s, inside the 27 s there are.
-    private fun tipBlock(): Pair<String, String> {
+    // The latest Bitcoin block (hash, height, 80-byte header), from the first explorer that
+    // answers properly. Worst case, two explorers that both hang: 6 requests of 5 s, inside
+    // the 27 s there are.
+    //
+    // La cabecera no se cree: se comprueba aquí mismo (Challenge.headerOk) que su doble
+    // SHA-256 es el hash que el explorador dice, y que cumple su propia dificultad con el
+    // suelo de SadakaConfig.MAX_BLOCK_TARGET. Así un explorador que mienta no puede
+    // colarle a la app un bloque inventado del que derivar los gestos — antes bastaba con
+    // que devolviera un hash cualquiera. La cabecera viaja luego en el registro (v8) para
+    // que el donante pueda comprobar lo mismo sin preguntarle a nadie.
+    private fun tipBlock(): Triple<String, String, String> {
         var last: Exception? = null
         for (base in SadakaConfig.EXPLORERS) {
             try {
                 val hash = httpText("$base/blocks/tip/hash", 5_000).trim()
                 if (!Regex("^[0-9a-f]{64}$").matches(hash)) throw java.io.IOException("respuesta inesperada")
+                val header = httpText("$base/block/$hash/header", 5_000).trim().lowercase()
+                if (!Regex("^[0-9a-f]{160}$").matches(header)) throw java.io.IOException("cabecera inesperada")
+                if (!Challenge.headerOk(hexBytes(header), hash, SadakaConfig.MAX_BLOCK_TARGET)) {
+                    throw java.io.IOException("la cabecera no es la de ese bloque, o no tiene trabajo suficiente")
+                }
                 val height = JSONObject(httpText("$base/block/$hash", 5_000)).getLong("height")
                 if (height <= 0) throw java.io.IOException("altura inesperada")
-                return hash to height.toString()
+                return Triple(hash, height.toString(), header)
             } catch (e: Exception) { last = e; Log.w(tag, "explorador $base: $e") }
         }
         throw java.io.IOException("ningún explorador de bloques responde (${last?.message})")
     }
 
-    private fun onBlock(hash: String, height: String) {
-        blockHash = hash; blockHeight = height
+    private fun hexBytes(s: String): ByteArray =
+        ByteArray(s.length / 2) { ((s[it * 2].digitToInt(16) shl 4) or s[it * 2 + 1].digitToInt(16)).toByte() }
+
+    private fun onBlock(hash: String, height: String, header: String) {
+        blockHash = hash; blockHeight = height; blockHeader = header
         val pub = keystore().getCertificate(alias).publicKey.encoded
         // Gestures: different for each phone (block + chip key), on three axes, never two identical in a
         // row. The rules are in Challenge.java (the same ones the donor's verifier applies).
@@ -945,7 +962,7 @@ class MainActivity : Activity(), SensorEventListener {
         big.text = "¡Hecho! Huella final (rápido)"
         val csv = samples.toString()
         val t = JSONObject()
-            .put("v", 7)
+            .put("v", 8)
             .put("event", o.event)
             .put("opening_id", o.id)
             .put("cobro", prefs.getString("payto", "") ?: "")
@@ -963,6 +980,7 @@ class MainActivity : Activity(), SensorEventListener {
             .put("diags", JSONArray(diags))
             .put("block_height", blockHeight)
             .put("block_hash", blockHash)
+            .put("block_header", blockHeader)
             .put("instant_ms", instant)
             .put("late_ms", lateMs)
             .put("clock_offset_ms", offsetMs)

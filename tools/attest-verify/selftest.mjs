@@ -233,5 +233,67 @@ check(checkPolicy(kd({ sig: 'c29tZW9uZS1lbHNlcy1jZXJ0aWZpY2F0ZQ==' }), { ...poli
   check(!checkPolicy(two, policy).ok, 'more than one signer: rejected');
 }
 
+
+// ---------- La cabecera del bloque, comprobada sin red (M5) ----------
+{
+  const { comprobarCabecera, hashDeCabecera, objetivoDesdeBits, leerCabecera } = await import('./cabecera-bloque.mjs');
+  const { MAX_BLOCK_TARGET_HEX } = await import('../registro/common.mjs');
+  const suelo = BigInt('0x' + MAX_BLOCK_TARGET_HEX);
+  // Bloque 978922 de la cadena principal, medido el 5-dic-2026.
+  const real = '00a00220321e4d05777fed5cb281b705908a9d2a60065411709c00000000000000000000aef5f840c9b6a2ff09eb4aab32b2b4aede7e7af8078daf356e41d45afc44f73df964146ba3f001171ee6255b';
+  const hashReal = '00000000000000000001e6c7f8cc032dc86841ea8302242012ac6b27b75d636c';
+  const genesis = '0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c';
+  const hashGenesis = '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f';
+
+  check(hashDeCabecera(Buffer.from(real, 'hex')) === hashReal, 'header: a real header gives the hash of its block');
+  check(hashDeCabecera(Buffer.from(genesis, 'hex')) === hashGenesis, 'header: the genesis header gives the genesis hash');
+  check(leerCabecera(Buffer.from(real, 'hex')).timestamp === 1796498681, 'header: the block time is read from the header');
+  check(comprobarCabecera(real, hashReal, { objetivoMaximo: suelo }).ok, 'header: a real recent header passes');
+  // El hash es el que es: no vale afirmar otro.
+  check(!comprobarCabecera(real, hashGenesis, { objetivoMaximo: suelo }).ok, 'header: a header cannot claim to be another block');
+  // Un byte cambiado rompe el hash, y con él la prueba de trabajo.
+  const tocada = real.slice(0, 158) + '00';
+  check(!comprobarCabecera(tocada, hashReal, { objetivoMaximo: suelo }).ok, 'header: one changed byte and it is no longer that block');
+  // Trabajo de verdad pero de 2009: por debajo del suelo de hoy.
+  const g = comprobarCabecera(genesis, hashGenesis, { objetivoMaximo: suelo });
+  check(!g.ok && g.problems.some((p) => /difficulty far below/.test(p)), 'header: a header mined at 2009 difficulty does not pass today');
+  // Sin suelo sí pasaría: por eso el suelo no es opcional donde hay dinero.
+  check(comprobarCabecera(genesis, hashGenesis).ok, 'header: without a work floor the old header would pass (that is what the floor is for)');
+  // Formas inválidas.
+  for (const malo of ['', 'zz', real.slice(0, 158), real + '00', null, undefined, 123])
+    check(!comprobarCabecera(malo, hashReal, { objetivoMaximo: suelo }).ok, `header: a header that is not 80 bytes is refused (${String(malo).slice(0, 8)})`);
+  // `bits` que ningún bloque real lleva.
+  check(objetivoDesdeBits(0x00000000) === null, 'header: bits with a zero mantissa is not a target');
+  check(objetivoDesdeBits(0x17800000) === null, 'header: bits with a negative mantissa is not a target');
+  check(objetivoDesdeBits(0x21010000) === null, 'header: bits with an impossible exponent is not a target');
+  check(objetivoDesdeBits(0x1d00ffff).toString(16) === 'ffff0000000000000000000000000000000000000000000000000000',
+    'header: the genesis target comes out as it should');
+  // Una cabecera cuyo hash no cumple su propio objetivo: trabajo no hecho.
+  {
+    const bytes = Buffer.from(real, 'hex');
+    bytes.writeUInt32LE(0x1b0404cb, 72); // un objetivo mucho más duro que el que cumple
+    const hex = bytes.toString('hex');
+    const r = comprobarCabecera(hex, hashDeCabecera(bytes), { objetivoMaximo: suelo });
+    check(!r.ok && r.problems.some((p) => /does not meet its own difficulty/.test(p)), 'header: a header that does not meet its own target is refused');
+  }
+}
+
+// ---------- Un registro v8 tiene que llevar la cabecera ----------
+{
+  const base = {
+    v: 8, instant_ms: 1, late_ms: 0, duration_ms: 1, pubkey: 'x', block_hash: 'y', start_sig: 'z',
+    gestures: [], events: [], slot_base_ms: 1, slot_ms: 1, diags: [],
+    event: 'e', opening_id: 'a'.repeat(64), zona: { lat_min_udeg: 1, lat_max_udeg: 2, lon_min_udeg: 1, lon_max_udeg: 2 },
+    usb_debugging_off: true, hold_ms: HOLD_MS_V7, thumbs_continuous: true, external_pointer_off: true, multi_window_off: true,
+  };
+  const sin = checkTranscriptShape({ ...base }, { minVersion: 8 });
+  check(sin.some((p) => /block header is missing/.test(p)), 'record v8: without the block header it is refused');
+  const con = checkTranscriptShape({ ...base, block_header: '0'.repeat(160) }, { minVersion: 8 });
+  check(!con.some((p) => /block header/.test(p)), 'record v8: with a header of the right shape, the shape check passes');
+  const corta = checkTranscriptShape({ ...base, block_header: '0'.repeat(158) }, { minVersion: 8 });
+  check(corta.some((p) => /block header is missing/.test(p)), 'record v8: a header that is not 80 bytes is refused');
+  check(MAX_RECORD_VERSION === 8, 'record: the verifier understands version 8');
+}
+
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
-console.log('SELF-TEST OK: malformed time answers, record shape and version, event opening, time rule, gestures, location checks, app identity');
+console.log('SELF-TEST OK: malformed time answers, record shape and version, event opening, time rule, gestures, location checks, app identity, block header');

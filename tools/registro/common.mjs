@@ -70,10 +70,25 @@ export const APP_SIGNATURE_DIGESTS_B64 = ['VHQzcGfux1mDU50DDDKQeQ6zMwA+yvv1wopyy
 //   4: both thumbs never leaving the screen, no external pointing devices, no split screen,
 //      time on the monotonic clock. First versionCode with a reproducible build (HUELLAS.md).
 //   5: openings, closings and records on a regular Nostr kind, which nobody can rewrite (see KIND)
-export const APP_MIN_VERSION = 5;
+//   6: the block header travels inside the record, and the app checks it itself (M5)
+export const APP_MIN_VERSION = 6;
 // Older record versions prove much less (v1: no independent time, no two-finger check, no
 // location), so they are not accepted for payment.
-export const MIN_RECORD_VERSION = 7; // v5: signed event opening; v6: gestures on three axes; v7: gestures held for most of their window
+export const MIN_RECORD_VERSION = 8; // v5: signed event opening; v6: gestures on three axes; v7: gestures held for most of their window; v8: the block header travels in the record
+
+// El objetivo (target) MÁS FÁCIL que se acepta en la cabecera de bloque que lleva
+// un registro. Pone un suelo al trabajo exigido: sin él, un atacante mina en un
+// segundo una cabecera de dificultad ridícula, deriva los gestos de su hash y la
+// prueba de trabajo no prueba nada.
+//
+// Medido el 5-dic-2026 con el bloque 978922: bits 0x1701f0a3, dificultad
+// 1,451e14, objetivo 00000000000000000001f0a3…. Este suelo es OCHO VECES más
+// fácil que eso. La dificultad puede caer como máximo 4× por reajuste, así que
+// aguanta una caída completa con margen; si alguna vez la red cayese más que
+// eso, habría que subir este número (y un bloque honesto empezaría a rechazarse
+// con el mensaje de «dificultad muy por debajo de la de Bitcoin», que es la
+// señal de que toca revisarlo).
+export const MAX_BLOCK_TARGET_HEX = '0000000000000000000f85180000000000000000000000000000000000000000';
 // Phones launched with Android 13 or later get an individual, short-lived attestation key
 // from Google (Remote Key Provisioning); since April 2026 those chains end in this newer
 // Google root (ECDSA P-384). Phones launched with Android 12 or earlier carry a factory key

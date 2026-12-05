@@ -16,7 +16,8 @@ const { finalizeEvent, generateSecretKey } = await import(pathToFileURL(join(reg
 const { verifyRtEntry, deriveGestures, holds6 } = await import(pathToFileURL(join(here, '../../attest-verify/verify-challenge.mjs')).href);
 const { isLightningAddress } = await import(pathToFileURL(join(here, '../../registro/pagos.mjs')).href);
 // Taken from the tools, not copied: the vectors must carry the kind the app really publishes on.
-const { KIND } = await import(pathToFileURL(join(here, '../../registro/common.mjs')).href);
+const { KIND, MAX_BLOCK_TARGET_HEX } = await import(pathToFileURL(join(here, '../../registro/common.mjs')).href);
+const { objetivoDesdeBits, hashDeCabecera, comprobarCabecera } = await import(pathToFileURL(join(here, '../../attest-verify/cabecera-bloque.mjs')).href);
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
@@ -93,6 +94,40 @@ for (let i = 0; i < 2000; i++) {
   // Trimmed the way the app does it (Java's trim: characters up to the space), then the donor's rule.
   const appTrim = (s) => s.replace(new RegExp('^[\\x00-\\x20]+|[\\x00-\\x20]+$', 'g'), '');
   for (const a of [...fixed, ...random, ...plausible]) lines.push(`LNADDR|${b64(a)}|${isLightningAddress(appTrim(a).toLowerCase()) ? 1 : 0}`);
+
+  // La cabecera de bloque (registro v8, M5): el objetivo que codifica `bits` y la
+  // comprobación completa. La app lo hace en Java y el donante en JavaScript, y aquí
+  // se comparan: una diferencia entre las dos es un registro que una acepta y la otra
+  // rechaza, o al revés.
+  const bitsCasos = [
+    0x1701f0a3, // el bloque 978922, medido el 5-dic-2026
+    0x1d00ffff, // el génesis
+    0x170ec1ff, 0x1a01b7bd, 0x04123456, 0x03123456, 0x02123456, 0x01123456,
+    0x20ffffff, 0x21010000, // exponentes en el borde
+    0x00000000, 0x1700ffff, 0x17800000, 0x18000000, // casos inválidos o raros
+  ];
+  for (let i = 0; i < 48; i += 1) {
+    bitsCasos.push(((17 + (i % 14)) << 24) | ((randomBytes(3).readUIntBE(0, 3)) & 0x007fffff));
+  }
+  for (const bits of bitsCasos) {
+    const t = objetivoDesdeBits(bits >>> 0);
+    lines.push(`BITS|${(bits >>> 0).toString(16).padStart(8, '0')}|${t === null ? '-' : t.toString(16).padStart(64, '0')}`);
+  }
+  // El suelo de trabajo va ANTES de las cabeceras: Java lo lee de este vector, y si
+  // llegase después, las comprobaciones de cabecera se harían sin suelo (y pasarían
+  // cabeceras de dificultad de 2009). Lo cazó el propio cross-check.
+  lines.push(`MAXTARGET|${MAX_BLOCK_TARGET_HEX}`);
+  // Cabeceras completas: la real, el génesis, y la real con un byte cambiado.
+  const real = '00a00220321e4d05777fed5cb281b705908a9d2a60065411709c00000000000000000000aef5f840c9b6a2ff09eb4aab32b2b4aede7e7af8078daf356e41d45afc44f73df964146ba3f001171ee6255b';
+  const genesis = '0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c';
+  const tocada = real.slice(0, 158) + (real.slice(158) === 'ff' ? '00' : 'ff');
+  for (const hex of [real, genesis, tocada]) {
+    const hash = hashDeCabecera(Buffer.from(hex, 'hex'));
+    const r = comprobarCabecera(hex, hash, { objetivoMaximo: BigInt('0x' + MAX_BLOCK_TARGET_HEX) });
+    lines.push(`HEADER|${hex}|${hash}|${r.ok ? 1 : 0}`);
+    // Y con un hash que no es el suyo: siempre debe fallar.
+    lines.push(`HEADER|${hex}|${'0'.repeat(63)}1|0`);
+  }
 }
 
 // Real Roughtime answers, judged by the donor-side verifier

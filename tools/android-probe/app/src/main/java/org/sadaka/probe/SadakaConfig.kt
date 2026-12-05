@@ -17,6 +17,12 @@ object SadakaConfig {
     // way for a donor to see that the terms had changed.
     const val KIND = 2178
 
+    // El objetivo (target) MÁS FÁCIL que se acepta en la cabecera del bloque del reto:
+    // MAX_BLOCK_TARGET_HEX en common.mjs, y el selftest comprueba que son el mismo.
+    // Pone un suelo al trabajo: sin él, un explorador que mienta puede dar una cabecera
+    // minada en un segundo a dificultad ridícula y la app derivaría sus gestos de ella.
+    const val MAX_BLOCK_TARGET = "0000000000000000000f85180000000000000000000000000000000000000000"
+
     // Where the latest Bitcoin block is asked for, in order (the same web API on all of them).
     // Any real, recent block serves for the challenge and the donor checks it exists, so these are
     // not trusted: more than one only so that a single site being down, at the one moment a person
