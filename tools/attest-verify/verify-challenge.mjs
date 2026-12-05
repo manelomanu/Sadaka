@@ -191,19 +191,31 @@ export function agreeingTimes(times) {
   // conocido no puede sostener una hora: no se sabe si es independiente de ningún otro.
   const oper = (t) => t.operador ?? rtOperator(t.server);
   if (times.some((t) => !oper(t))) return [];
-  let best = [], tie = false;
+  // Lo que cuenta es cuántos OPERADORES coinciden, no cuántos servidores: tres respuestas del
+  // mismo dueño son una sola opinión. Así que un grupo que no llega al mínimo de operadores no es
+  // candidato siquiera, y entre los que sí llegan gana el de más operadores.
+  //
+  // Antes se elegía primero el grupo más numeroso y DESPUÉS se miraba el operador, que es otra
+  // cosa: con tres servidores de un mismo dueño y dos operadores independientes de acuerdo entre
+  // ellos, el grupo grande ganaba, no cumplía la regla, y la función devolvía vacío — es decir,
+  // los dos operadores independientes que sí coincidían quedaban tapados y la persona se quedaba
+  // sin hora. Hoy la lista no tiene dos servidores del mismo dueño y no podía pasar; el día que
+  // crezca, sí. Falla hacia fuera (excluye honestos), nunca hacia dentro.
+  const nOper = (g) => new Set(g.map((t) => oper(t))).size;
+  let best = [], bestOper = 0, tie = false;
   const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
   // Intervals that pairwise overlap share a point, and the left end of one of them is such a point.
   for (const c of times) {
     const lo = c.mid - c.radi;
     const g = times.filter((t) => t.mid - t.radi <= lo && lo <= t.mid + t.radi);
-    if (g.length > best.length) { best = g; tie = false; }
-    else if (g.length === best.length && !same(g, best)) tie = true;
+    const ops = nOper(g);
+    if (ops < MIN_TIME_OPERATORS) continue;
+    // Más operadores gana; a igualdad de operadores, el grupo que contiene a más servidores
+    // (que es el mismo instante sostenido por más respuestas, no un instante distinto).
+    if (ops > bestOper || (ops === bestOper && g.length > best.length)) { best = g; bestOper = ops; tie = false; }
+    else if (ops === bestOper && g.length === best.length && !same(g, best)) tie = true;
   }
-  if (tie) return [];
-  // Y el grupo tiene que venir de operadores distintos, no solo de nombres distintos.
-  const operadores = new Set(best.map((t) => oper(t)));
-  return operadores.size < MIN_TIME_OPERATORS ? [] : best;
+  return tie ? [] : best;
 }
 
 const NAMES = ['IZQUIERDA', 'DERECHA', 'DE PIE', 'PLANO'];

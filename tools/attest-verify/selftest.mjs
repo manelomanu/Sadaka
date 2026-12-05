@@ -258,6 +258,20 @@ check(checkPolicy(kd({ sig: 'c29tZW9uZS1lbHNlcy1jZXJ0aWZpY2F0ZQ==' }), { ...poli
   check(agreeingTimes([t('a', 'uno.com', 100), t('b', 'uno.com', 100), t('c', 'dos.com', 100)]).length === 3, 'time: a second operator in the group makes it count');
   check(agreeingTimes([t('a', 'uno.com', 100), t('b', 'uno.com', 100), t('c', 'dos.com', 500)]).length === 0, 'time: a second operator that disagrees does not make the pair independent');
   check(agreeingTimes([t('a', null, 100), t('b', 'dos.com', 100)]).length === 0, 'time: a server with no known operator cannot hold up a time');
+  // Lo que se cuenta son operadores, no respuestas. Si se contaran respuestas, el grupo más
+  // numeroso (tres del mismo dueño, que es UNA opinión) taparía a los dos operadores que de
+  // verdad coinciden y la persona se quedaría sin hora: honesto excluido en silencio.
+  {
+    const o = (server, operador, mid, radi) => ({ server, operador, mid, radi });
+    const tapado = [o('a1', 'uno.com', 100, 5), o('a2', 'uno.com', 100, 5), o('a3', 'uno.com', 100, 5),
+                    o('b', 'dos.com', 130, 5), o('c', 'tres.com', 131, 5)];
+    check(agreeingTimes(tapado).map((x) => x.server).sort().join(',') === 'b,c',
+      'time: three servers of one operator do not hide two operators that do agree');
+    // Pero a igualdad de operadores sigue ganando el grupo con más respuestas: es el mismo
+    // instante sostenido por más servidores, no otro instante que compita con él.
+    check(agreeingTimes([o('a', 'uno.com', 100, 5), o('b', 'dos.com', 100, 5), o('c', 'dos.com', 101, 1)]).length === 3,
+      'time: with the same operators, the group with more answers wins and is not a tie');
+  }
   // Y un servidor que no está en la lista tampoco tiene operador: no cuenta.
   check(agreeingTimes([{ server: 'desconocido', mid: 100, radi: 1 }, { server: 'cloudflare', mid: 100, radi: 1 }]).length === 0,
     'time: a server that is not in the list cannot hold up a time');

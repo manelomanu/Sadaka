@@ -72,7 +72,13 @@ export const APP_SIGNATURE_DIGESTS_B64 = ['VHQzcGfux1mDU50DDDKQeQ6zMwA+yvv1wopyy
 //   5: openings, closings and records on a regular Nostr kind, which nobody can rewrite (see KIND)
 //   6: the block header travels inside the record, and the app checks it itself (M5)
 //   7: a time counts only if servers of DIFFERENT OPERATORS agree, not just different names (B3)
-export const APP_MIN_VERSION = 7;
+//   8: what is counted are the operators that agree, not the answers. In 7 the largest group of
+//      overlapping answers was chosen first and only then checked for operators, so three servers
+//      of one owner (ONE opinion) hid two independent operators that did agree, and an honest
+//      person was left with no time. It cannot happen with today's four servers, each of a
+//      different owner, so no record made by 7 is weaker than one made by 8 — the number goes up
+//      because the app's code changed and HUELLAS.md ties each versionCode to one fingerprint.
+export const APP_MIN_VERSION = 8;
 // Older record versions prove much less (v1: no independent time, no two-finger check, no
 // location), so they are not accepted for payment.
 export const MIN_RECORD_VERSION = 8; // v5: signed event opening; v6: gestures on three axes; v7: gestures held for most of their window; v8: the block header travels in the record

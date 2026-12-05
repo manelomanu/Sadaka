@@ -133,6 +133,12 @@ for (let i = 0; i < 2000; i++) {
     [['a:uno.com:100:5', 'b:dos.com:108:5', 'c:tres.com:104:1'], '100,108,104'],
     [['a::100:1', 'b:dos.com:100:1'], ''],                               // sin operador conocido
     [['a:uno.com:100:1', 'a:uno.com:100:1'], ''],                        // el mismo servidor dos veces
+    // Tres servidores de un mismo dueño NO tapan a dos operadores que sí coinciden: lo que cuenta
+    // es cuántos operadores están de acuerdo, no cuántas respuestas. Antes esto daba vacío.
+    [['a1:uno.com:100:5', 'a2:uno.com:100:5', 'a3:uno.com:100:5', 'b:dos.com:130:5', 'c:tres.com:131:5'], '130,131'],
+    // Y a igualdad de operadores gana el grupo con más respuestas, que es el mismo instante
+    // sostenido por más servidores, no un instante distinto.
+    [['a:uno.com:100:5', 'b:dos.com:100:5', 'c:dos.com:101:1'], '100,100,101'],
   ];
   for (const [entrada, _esperado] of casosHora) {
     const times = entrada.map((x) => {

@@ -179,21 +179,28 @@ public final class Roughtime {
         for (Time t : times) if (!names.add(t.server)) return new ArrayList<>();
         // Sin operador conocido no se sabe si un servidor es independiente de otro: no cuenta.
         for (Time t : times) if (t.operador == null || t.operador.isEmpty()) return new ArrayList<>();
+        // Lo que cuenta es cuántos OPERADORES coinciden, no cuántos servidores: tres respuestas
+        // del mismo dueño son una sola opinión. Un grupo que no llega al mínimo de operadores no
+        // es candidato, y entre los que sí llegan gana el de más operadores. Antes se elegía el
+        // grupo más numeroso y después se miraba el operador, con lo que tres servidores de un
+        // mismo dueño tapaban a dos operadores independientes que sí coincidían y la persona se
+        // quedaba sin hora. Misma regla que el donante (verify-challenge.mjs, agreeingTimes).
         List<Time> best = new ArrayList<>();
+        int bestOper = 0;
         boolean tie = false;
         // Intervals that pairwise overlap share a point, and the left end of one of them is such a
         // point: trying every left end finds every maximal group.
         for (Time c : times) {
             List<Time> g = new ArrayList<>();
             for (Time t : times) if (t.lo() <= c.lo() && c.lo() <= t.hi()) g.add(t);
-            if (g.size() > best.size()) { best = g; tie = false; }
-            else if (g.size() == best.size() && !sameMembers(g, best)) tie = true;
+            java.util.Set<String> ops = new java.util.HashSet<>();
+            for (Time t : g) ops.add(t.operador);
+            if (ops.size() < MIN_TIME_OPERATORS) continue;
+            if (ops.size() > bestOper || (ops.size() == bestOper && g.size() > best.size())) {
+                best = g; bestOper = ops.size(); tie = false;
+            } else if (ops.size() == bestOper && g.size() == best.size() && !sameMembers(g, best)) tie = true;
         }
         if (tie) return new ArrayList<>();
-        // Y el grupo tiene que venir de operadores distintos, no solo de nombres distintos.
-        java.util.Set<String> operadores = new java.util.HashSet<>();
-        for (Time t : best) operadores.add(t.operador);
-        if (operadores.size() < MIN_TIME_OPERATORS) return new ArrayList<>();
         return best;
     }
 
