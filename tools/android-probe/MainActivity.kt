@@ -30,6 +30,10 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.InputDevice
 import android.security.keystore.KeyGenParameterSpec
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import android.util.Base64
@@ -195,6 +199,34 @@ class MainActivity : Activity(), SensorEventListener {
     private fun keystore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     private fun dir() = getExternalFilesDir(null)!!   // public parts of the record (copied to the computer)
     private fun privateDir() = filesDir                 // raw location: app-private storage, never copied out
+
+    // The raw location never leaves the phone (only its salted commitment is published). On top of
+    // that it is encrypted AT REST with an AES-256-GCM key kept in the Android Keystore
+    // (non-exportable, hardware-backed where available): even a physical extraction of the app's
+    // files yields ciphertext, not coordinates. File layout: [1-byte version][12-byte IV][GCM].
+    private val locKeyAlias = "sadaka_loc_key"
+    private fun locKey(): SecretKey {
+        val ks = keystore()
+        (ks.getEntry(locKeyAlias, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        kg.init(
+            KeyGenParameterSpec.Builder(locKeyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return kg.generateKey()
+    }
+
+    // Writes `text` encrypted under the Keystore key. The IV is the one the chip chooses (never reused).
+    private fun writeEncrypted(file: File, text: String) {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, locKey())
+        val iv = c.iv // 12 bytes for GCM
+        val ct = c.doFinal(text.toByteArray(Charsets.UTF_8))
+        file.outputStream().use { it.write(byteArrayOf(1)); it.write(iv); it.write(ct) }
+    }
 
     // ---------- Roughtime ----------
     private fun rtRequest(nonce: ByteArray, srvPub: ByteArray): ByteArray {
@@ -381,7 +413,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun verdict(o: Opening, g: Location?, n: Location?) {
         val (v0, priv) = computeLoc(o, g, n, true)
-        File(privateDir(), "loc_raw_PRIVADO.json").writeText(priv.toString(1))
+        writeEncrypted(File(privateDir(), "loc_raw_PRIVADO.json.enc"), priv.toString(1))
         val v = v0.put("v", 2).put("event", o.event).put("opening_id", o.id).put("zona", o.zoneJson())
             .put("pubkey", b64(keystore().getCertificate(alias).publicKey.encoded)).toString(1)
         big.text = "Ubicación: ${v0.getString("resultado")}"
@@ -799,8 +831,8 @@ class MainActivity : Activity(), SensorEventListener {
         val o = opening!!
         if (usbDebugging()) { fail("la depuración USB se activó durante el reto"); return }
         val ls = locStart ?: computeLoc(o, null, null, false)
-        File(privateDir(), "loc_raw_PRIVADO_inicio.json").writeText(ls.second.toString(1))
-        File(privateDir(), "loc_raw_PRIVADO_final.json").writeText(locEnd.second.toString(1))
+        writeEncrypted(File(privateDir(), "loc_raw_PRIVADO_inicio.json.enc"), ls.second.toString(1))
+        writeEncrypted(File(privateDir(), "loc_raw_PRIVADO_final.json.enc"), locEnd.second.toString(1))
         big.text = "¡Hecho! Huella final (rápido)"
         val csv = samples.toString()
         val t = JSONObject()

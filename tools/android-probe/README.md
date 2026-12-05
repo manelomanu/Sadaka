@@ -25,7 +25,9 @@ the rules of the challenge are in the four Java files, with no Android dependenc
   counts only while its axis carries most of gravity, so no fixed position satisfies two gestures:
   a phone on a stand, or a rig that only rocks sideways, cannot follow the sequence.
 - The phone **publishes its own record** to the relays (throwaway Nostr key): no computer is needed.
-- The raw location stays in the app's private storage; backups are off.
+- The raw location stays in the app's private storage, **encrypted at rest** with an AES-256-GCM
+  key kept in the Android Keystore (non-exportable), and backups are off. Only its salted commitment
+  is ever published.
 
 ## Checking the Java code without a phone
 

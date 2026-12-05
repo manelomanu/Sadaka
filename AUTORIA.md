@@ -19,3 +19,9 @@ code existed on that date.
   (Pixel 10a and 8a with GrapheneOS), a synchronized two-handed challenge in time, time proven by
   Roughtime servers, a location verdict computed on the phone, publication to Nostr with
   anchoring to Bitcoin, and independent donor verification.
+- 2026-12-05 — Complete prototype proven on a real phone and with a real Lightning payment:
+  a signed event opening (instant and zone) verified on the phone; the synchronized three-axis
+  two-handed challenge at the fixed instant, time proven by Roughtime (only times where two
+  servers agree); a location verdict against the zone; the phone publishing its own record to
+  Nostr; independent donor verification of the whole chain; and a non-custodial Lightning payout
+  with a preimage. Only an app signed with the author's release key produces accepted records.
