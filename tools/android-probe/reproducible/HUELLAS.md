@@ -11,7 +11,8 @@ build-tools 36.0.0, AGP 9.5.3, and every library artifact by SHA-256
 
 | versionCode | Fingerprint | What it is | Reproduced |
 |---|---|---|---|
-| **5** (current) | `a886c1b84cca98ebe42d14aec4183c98bf5c24460c5ecf486ab4cbd98f3f6e3e` (859 entries) | Openings, closings and records on a regular Nostr kind, which nobody can rewrite. The release donors require (`APP_MIN_VERSION`) | **Built once** (5-dic-2026), signed and compared against the unsigned APK: identical, and run end to end on the real network (see below). The recipe is the one that gave the same fingerprint three times for versionCode 4, but that was not re-checked here |
+| **6** (current) | `a211caec05ccaefc45c6d73b556a34d38878ab6c39ea00c44fbb44244e65b076` (859 entries) | The block header travels inside the record (v8) and the app checks it itself, so no explorer has to be believed about the block the gestures come from. The release donors require (`APP_MIN_VERSION`) | **Built once** (5-dic-2026), signed and compared against the unsigned APK: identical. Run end to end on the real network: see below |
+| 5 | `a886c1b84cca98ebe42d14aec4183c98bf5c24460c5ecf486ab4cbd98f3f6e3e` (859 entries) | Superseded by 6. Openings, closings and records on a regular Nostr kind, which nobody can rewrite. Its records (v7) carry no block header, so they are no longer accepted | **Built once** (5-dic-2026), signed, and run end to end on the real network (event `prueba14`) |
 | 4 | `080ccd43b90029ffd6a8f2d6284b6bdac2265d158ebfb0ce01aab1cc410e1646` (859 entries) | Superseded by 5. Published on an addressable kind, where the operator could have replaced an opening after the fact | **Three times on one machine, with different inputs** (5-dic-2026): see below |
 | 4 (never distributed) | `417cb4b626fd5ca439c273f1b008d8aabe5f241e45a2d8dfa59ef596d4a47aa4` | Built by hand in Android Studio, with `dependenciesInfo` and `vcsInfo` still in. It only ever ran on the author's own phone, during the pilot test of 5-dic-2026 | **No.** It is written down so that an APK with versionCode 4 and this fingerprint is recognizable as what it is: not a release |
 
@@ -25,7 +26,23 @@ it was built from (`vcsInfo` is off, so that two checkouts of the same code give
 What it depends on is the content of `tools/android-probe/`, which is published in full. To find
 the commit for a fingerprint, look for the one that added its row here.
 
-**Tested end to end on the real network** (event `prueba14`, 5-dic-2026): opening signed by the
+**versionCode 6, tested end to end on the real network** (event `prueba15`, 5-dic-2026): opening
+`dc2664d129c9` published and signed for 20:59:00 Madrid; challenge done on the phone at that
+instant with the app fetching the block header and checking it itself before deriving the
+gestures; the record (v8, with the header inside) published by the phone and **verified in full by
+the operator before closing** — chip, Roughtime, gestures, location and the header, that last one
+without asking any explorer; closing `7c5a1525af84` naming block 978925 as the one that decides
+the order of the cap, published on all four relays and sealed by four OpenTimestamps calendars;
+and the donor, run with `--online`, fetching the record by id, verifying the chain, checking that
+order block against an explorer, and reaching `Verified, to be paid: 1`.
+
+The payment itself was not repeated for this event (it was settled on versionCode 5, and the
+payment path does not depend on the record format).
+
+What follows is the earlier run of versionCode 5, kept because it is the one that ends in a
+settled Lightning payment.
+
+**versionCode 5, end to end** (event `prueba14`, 5-dic-2026): opening signed by the
 operator key and published at 19:26:00 Madrid; challenge completed on the phone at that instant;
 the phone published its own record; the closing
 `fe44d3a9197506230b6294e025c2675baa67ec523ce14c2f2eae47f0843bf278` listed it, sealed by three
