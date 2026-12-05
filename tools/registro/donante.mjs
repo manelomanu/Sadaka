@@ -16,19 +16,22 @@ import { verifyEvent } from 'nostr-tools/pure';
 import { RELAYS, KIND, eventTag, arg, BOOT_KEYS_B64, APP_PACKAGE, APP_SIGNATURE_DIGESTS_B64, APP_MIN_VERSION, MIN_RECORD_VERSION, REVOCATION_URL,
   INDIVIDUAL_KEY_ROOT_SPKI_SHA256, MAX_PAYOUTS_PER_SHARED_KEY, OPERATOR_PUBKEYS, MIN_OS_PATCH_LEVEL, MIN_RELAYS_TO_PAY, ALLOW_BOLT12 } from './common.mjs';
 import { classifyChain, applyPayoutRules } from './payout-rules.mjs';
-import { pickOpening, openingD } from './opening.mjs';
+import { pickOpening, openingD, EVENT_NAME } from './opening.mjs';
 import { fetchAllRecords, looksLikeRecord } from './nostr-fetch.mjs';
 import { verifyAttestation, splitPem } from '../attest-verify/verify.mjs';
 import { verifyChallenge } from '../attest-verify/verify-challenge.mjs';
 import { repartir, resolverCobro, nwcPagar, isPayoutAddress, isBolt12Offer } from './pagos.mjs';
-import { payAll } from './pay-run.mjs';
+import { payAll, loadSplits, planSplit } from './pay-run.mjs';
 import { show } from './safe-text.mjs'; // everything printed from a record goes through it
 
 const here = dirname(fileURLToPath(import.meta.url));
 const roots = JSON.parse(readFileSync(join(here, '../attest-verify/roots.json'), 'utf8'));
 const event = arg('event', 'prueba'); const online = process.argv.includes('--online');
+// The name ends up in relay filters and in the name of the receipts file: only what an event can be called.
+if (!EVENT_NAME.test(event)) { console.error('Event name: lower-case letters, digits and hyphens, up to 64.'); process.exit(2); }
 const totalSats = Number(arg('total', '0')); const ejecutar = process.argv.includes('--pagar');
 const retryUncertain = process.argv.includes('--reintentar-dudosos'); // pay again what a previous run left in doubt
+const newSplit = process.argv.includes('--nuevo-reparto'); // share NEW money among those who came after the first split
 // The NWC string is a spending credential: prefer the SADAKA_NWC environment variable, so it
 // does not end up in the shell history or in the process list. --nwc still works.
 const nwc = arg('nwc') ?? process.env.SADAKA_NWC;
@@ -148,9 +151,16 @@ pay.forEach((r) => console.log(`  ${show(r.cobro, 120)}`));
 
 // --- Payment v1: direct promise, non-custodial (pagos.mjs). YOUR wallet pays over NWC; this tool touches no funds. ---
 if (totalSats > 0 && pay.length > 0) {
-  const { porCabeza, sobra } = repartir(totalSats, pay.length);
-  console.log(`\nSplit total\u00f7N: ${totalSats} sats \u00f7 ${pay.length} = ${porCabeza} sats each` + (sobra ? ` (${sobra} left over, unassigned in v1)` : ''));
-  if (porCabeza <= 0) { console.log('Nothing to pay: the total is less than the number of verified people.'); process.exit(0); }
+  if (!Number.isSafeInteger(totalSats)) { console.log('--total must be a whole number of sats.'); process.exit(2); }
+  // The split is decided once (pay-run.mjs): if this event was already split, that split stands.
+  const plan = planSplit(loadSplits(here, event), pay, totalSats, { newSplit });
+  if (plan.problem) { console.log(`\nNOT PAYING: ${plan.problem}`); process.exit(1); }
+  const sp = plan.splits.at(-1);
+  const fresh = loadSplits(here, event).length < plan.splits.length;
+  console.log(`\nSplit total\u00f7N: ${sp.totalSats} sats \u00f7 ${sp.keys.length} = ${sp.porCabeza} sats each` + (sp.totalSats - sp.porCabeza * sp.keys.length ? ` (${sp.totalSats - sp.porCabeza * sp.keys.length} left over, unassigned in v1)` : '')
+    + (fresh ? '' : `  [decided on ${sp.creado}; it does not change]`));
+  if (plan.late.length) console.log(`${plan.late.length} verified record(s) appeared after that split and are not in it.`);
+  const porCabeza = sp.porCabeza;
   if (!ejecutar) {
     console.log('\nSIMULATION. To really pay from YOUR wallet, repeat with --nwc="..." --pagar.');
     console.log('(Non-custodial: your own wallet pays over NWC; this tool touches no funds. Test on signet / small amounts.)');
@@ -172,13 +182,14 @@ if (totalSats > 0 && pay.length > 0) {
   // tool through Tor (e.g. `torsocks node donante.mjs …`) hides the donor's IP from them.
   if (!/torsocks/.test(process.env.LD_PRELOAD || '')) console.log('\nNote: the recipients\' payment servers will see your IP address. To hide it, run this tool through Tor (torsocks).');
   console.log(`\nPaying ${porCabeza} sats each from your wallet (NWC)…`);
-  // The loop (no double payment, unknown outcomes, receipts written as it goes) is in pay-run.mjs.
+  // The loop (split frozen, no double payment, unknown outcomes, receipts written as it goes) is in pay-run.mjs.
   const done = await payAll({
-    rows: pay, event, totalSats, perHead: porCabeza, dir: here, retryUncertain,
+    rows: pay, event, totalSats, dir: here, retryUncertain, newSplit,
     resolve: (cobro, msats) => resolverCobro(cobro, msats),
     payInvoice: (dest, msats) => nwcPagar(nwc, { ...dest, amountMsats: msats }),
   });
-  console.log(`\nPaid ${done.paid}/${pay.length}` + (done.unknown ? `, ${done.unknown} with unknown outcome (check your wallet)` : '') + (done.failed ? `, ${done.failed} failed` : '') + `. Receipts in ${done.file}`);
-  process.exit(done.paid === pay.length ? 0 : 1);
+  if (done.refused) process.exit(1);
+  console.log(`\nPaid ${done.paid}/${pay.length - done.late}` + (done.unknown ? `, ${done.unknown} with unknown outcome (check your wallet)` : '') + (done.failed ? `, ${done.failed} failed` : '') + `. Receipts in ${done.file}`);
+  process.exit(done.paid === pay.length - done.late ? 0 : 1);
 }
 process.exit(0);

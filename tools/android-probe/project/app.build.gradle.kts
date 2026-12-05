@@ -21,8 +21,8 @@ android {
         minSdk = 30
         targetSdk = 37
         // The chip attests this number; donors require at least APP_MIN_VERSION (tools/registro/common.mjs).
-        versionCode = 3
-        versionName = "3.0"
+        versionCode = 4
+        versionName = "4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

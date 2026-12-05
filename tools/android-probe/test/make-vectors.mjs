@@ -13,6 +13,7 @@ const reg = join(here, '../../registro/node_modules');
 const { schnorr } = await import(pathToFileURL(join(reg, '@noble/curves/secp256k1.js')).href).catch(() => import(pathToFileURL(join(reg, 'nostr-tools/node_modules/@noble/curves/secp256k1.js')).href));
 const { finalizeEvent, generateSecretKey } = await import(pathToFileURL(join(reg, 'nostr-tools/lib/esm/pure.js')).href);
 const { verifyRtEntry, deriveGestures, holds6 } = await import(pathToFileURL(join(here, '../../attest-verify/verify-challenge.mjs')).href);
+const { isLightningAddress } = await import(pathToFileURL(join(here, '../../registro/pagos.mjs')).href);
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
@@ -72,6 +73,23 @@ for (let i = 0; i < 2000; i++) {
   const v = [0, 0, 0].map(() => Math.random() * 2 - 1), n = Math.hypot(...v) || 1, r = i % 3 === 0 ? 9.81 : Math.random() * 14;
   const [x, y, z] = v.map((c) => Math.fround((c / n) * r));
   lines.push(`HOLD|${x}|${y}|${z}|${NAMES6.map((name) => (holds6(name, x, y, z) ? 1 : 0)).join('')}`);
+}
+
+// Payout addresses: the donor's rule decides, the app must agree on every one of these.
+// (The app lower-cases and trims first; so does this.)
+{
+  const cp = (...c) => String.fromCodePoint(...c);
+  const fixed = ['ana@getalby.com', 'a.b+c_d-e@sub.domain.org', 'upmostecho174@walletofsatoshi.com', 'Ana@GetAlby.com', '  ana@getalby.com  ', 'x@a.co',
+    'ana@localhost', 'ana@127.0.0.1', 'ana@evil.com:8080', 'ana@evil.com/x', 'a@b@c.com', '../x@evil.com', 'ana@evil.com?x=1', 'ana@-bad.com', 'ana@bad-.com', '@evil.com', 'ana@evil.c',
+    'ana@', 'ana', '', '@', 'ana @getalby.com', 'ana@get alby.com', 'ana@getalby..com', 'ana@.com', 'ana@getalby.com.', 'a'.repeat(64) + '@x.org', 'a'.repeat(65) + '@x.org',
+    'ana@' + 'a'.repeat(63) + '.org', 'ana@' + 'a'.repeat(64) + '.org', 'ana@x.' + 'a'.repeat(63), 'ana@x.' + 'a'.repeat(64), 'ana@' + 'a.'.repeat(125) + 'org', 'ana@' + 'a.'.repeat(126) + 'org',
+    'lno1qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce6mua7l', 'an' + cp(0xe1) + '@getalby.com', 'ana@getalby.c' + cp(0xf3) + 'm', 'ana@getalby.com' + cp(0x0a), 'ana' + cp(0x200b) + '@getalby.com', 'ana@xn--bcher-kva.example', 'ana@1.2.3.4', 'ana@a.b1'];
+  const pool = 'abz019._+-@ /:?#' + cp(0xe9);
+  const random = Array.from({ length: 400 }, () => Array.from({ length: 3 + Math.floor(Math.random() * 20) }, () => pool[Math.floor(Math.random() * pool.length)]).join(''));
+  const plausible = Array.from({ length: 200 }, (_, i) => `u${i}${'._+-'[i % 4]}x@${'ab-c'.slice(0, 1 + (i % 4))}${i % 7 === 0 ? '-' : ''}.${['com', 'org', 'io', 'c', 'co.uk', 'x1'][i % 6]}`);
+  // Trimmed the way the app does it (Java's trim: characters up to the space), then the donor's rule.
+  const appTrim = (s) => s.replace(new RegExp('^[\\x00-\\x20]+|[\\x00-\\x20]+$', 'g'), '');
+  for (const a of [...fixed, ...random, ...plausible]) lines.push(`LNADDR|${b64(a)}|${isLightningAddress(appTrim(a).toLowerCase()) ? 1 : 0}`);
 }
 
 // Real Roughtime answers, judged by the donor-side verifier

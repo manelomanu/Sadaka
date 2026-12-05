@@ -7,7 +7,7 @@
 //  - the policy must tell "our app" by its signing certificate, not by its name.
 import { checkPolicy } from './verify.mjs';
 import { verifyRtEntry, verifyRtChain, checkTranscriptShape, RT_SERVERS, agreeingTimes, compareWithOpening, deriveGestures, holds6,
-  gesturesFromSeed6, checkLocations, LOCATION_CHECKS, MAX_RECORD_VERSION } from './verify-challenge.mjs';
+  gesturesFromSeed6, checkLocations, LOCATION_CHECKS, MAX_RECORD_VERSION, HOLD_MS_V7 } from './verify-challenge.mjs';
 import { randomBytes, createHash } from 'node:crypto';
 
 let failed = 0;
@@ -102,6 +102,17 @@ check(checkTranscriptShape({ ...good5, usb_debugging_off: 'true' }).length > 0, 
 check(checkTranscriptShape({ ...good5, zona: { ...zona, lat_min_udeg: 41.3 } }).length > 0, 'a zone that is not in whole millionths of a degree is rejected');
 check(checkTranscriptShape({ ...good5, zona: { lat: 41.4, lon: 2.1, radio_m: 8000 } }).length > 0, 'the old self-chosen circle is not a v5 zone');
 check(checkTranscriptShape({ ...good5, opening_id: 'AB'.repeat(32) }).length > 0, 'an opening id that is not lower-case hex is rejected');
+// v7: gestures held, nothing external pressing the screen, the app alone on it (cold audit, C-1 and A-2).
+const good7 = { ...good5, v: 7, hold_ms: HOLD_MS_V7, external_pointer_off: true, multi_window_off: true };
+check(checkTranscriptShape(good7, { minVersion: 7 }).length === 0, 'a complete v7 record has a valid shape');
+check(checkTranscriptShape({ ...good5, v: 6 }, { minVersion: 7 }).length > 0, 'a v6 record (gestures held 0.7 s) is rejected when v7 is required');
+for (const k of ['hold_ms', 'external_pointer_off', 'multi_window_off']) {
+  const t = { ...good7 }; delete t[k];
+  check(checkTranscriptShape(t, { minVersion: 7 }).length > 0, `a v7 record without ${k} is rejected`);
+}
+check(checkTranscriptShape({ ...good7, hold_ms: 700 }, { minVersion: 7 }).length > 0 && checkTranscriptShape({ ...good7, hold_ms: '3500' }, { minVersion: 7 }).length > 0, 'a v7 record that held its gestures for less is rejected');
+check(checkTranscriptShape({ ...good7, external_pointer_off: 1 }, { minVersion: 7 }).length > 0, 'the absence of external pointers must be certified with a real boolean');
+check(HOLD_MS_V7 * 2 > 6000, 'two holds do not fit in one 6 s window (that is the point of the hold time)');
 const opening = { id: 'ab'.repeat(32), event: 'prueba-1', instantMs: good.instant_ms, zone: { lat_min_udeg: 41_300_000, lat_max_udeg: 41_500_000, lon_min_udeg: 2_000_000, lon_max_udeg: 2_300_000 }, country: 'es' };
 check(compareWithOpening(good5, opening).length === 0, 'a record made against the opening matches it');
 check(compareWithOpening({ ...good5, event: 'otro' }, opening).length > 0, 'a record of another event is rejected');

@@ -74,7 +74,7 @@ import java.util.Locale
 //     Every time answer is checked on the phone, and a time counts only if two servers agree.
 //  5) the record is published to Nostr by the phone itself, under a throwaway key (its authenticity comes
 //     from the chip, not from Nostr).
-//  Record version 6: gestures on three axes (Challenge.java).
+//  Record version 7: gestures on three axes, each HELD for most of its window (Challenge.java).
 class MainActivity : Activity(), SensorEventListener {
     private val alias = "sadaka_probe_key"
     private val tag = "SadakaProbe"
@@ -93,8 +93,12 @@ class MainActivity : Activity(), SensorEventListener {
         Rt("roughtime.se", "roughtime.se", 2002, "S3AzfZJ5CjSdkJ21ZJGbxqdYP/SoE8fXKY0+aicsehI="),
         Rt("txryan", "time.txryan.com", 2002, "iBVjxg/1j7y1+kQUTBYdTabxCppesU/07D4PMDJk2WA="),
     )
-    private var offsetMs = 0L
-    private fun now() = System.currentTimeMillis() + offsetMs
+    // The checked time is tied to the clock that counts since boot (which nobody can set), not to
+    // the wall clock: changing the phone's date and time after the measurement moves nothing.
+    private var offsetMs = 0L          // true time minus the wall clock, as measured (goes in the record)
+    private var trueMinusMono = 0L     // true time minus SystemClock.elapsedRealtime()
+    private var timeChecked = false
+    private fun now() = if (timeChecked) SystemClock.elapsedRealtime() + trueMinusMono else System.currentTimeMillis() + offsetMs
 
     // challenge state
     private val slotBase = 12_000L   // the first gesture starts 12 s after the instant
@@ -111,6 +115,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var gestures: List<String> = emptyList()
     private var step = 0
     private var holdSince = 0L
+    private var lastHeld = 0L
     private var recording = false
     private var tStartNs = 0L
     private var tStartMs = 0L
@@ -284,13 +289,14 @@ class MainActivity : Activity(), SensorEventListener {
 
     // Offset of the phone's clock. Every answer is checked (signatures, Merkle tree) before it is
     // used, and the offset counts only if at least two servers agree (same rule as the donor's verifier).
+    // Returns true time minus the time-since-boot clock (ms).
     private fun measureOffset(): Long {
         val got = ArrayList<Pair<Roughtime.Time, Long>>()
         for (s in servers) {
             val req = rtRequest(rand32(), s.pub)
-            val t0 = System.currentTimeMillis()
+            val t0 = SystemClock.elapsedRealtime()
             val resp = rtSend(s, req) ?: continue
-            val t1 = System.currentTimeMillis()
+            val t1 = SystemClock.elapsedRealtime()
             val t = Roughtime.verify(s.name, s.pub, req, resp) ?: continue
             got.add(Pair(t, (t0 + t1) / 2))
         }
@@ -584,6 +590,7 @@ class MainActivity : Activity(), SensorEventListener {
         log("Zona: ${o.latMin / 1e6}..${o.latMax / 1e6} N, ${o.lonMin / 1e6}..${o.lonMax / 1e6} E")
         if (o.country.isNotEmpty()) log("País de la red móvil: ${o.country}")
         log("Firmado por el operador. Apertura ${o.id.take(12)}")
+        log("Aviso: tu dirección de cobro se publica con tu registro. Usa una que no lleve tu nombre.")
     }
 
     // USB (or wireless) debugging lets a computer inject touches without anyone touching the
@@ -591,6 +598,27 @@ class MainActivity : Activity(), SensorEventListener {
     private fun usbDebugging(): Boolean =
         Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1 ||
             Settings.Global.getInt(contentResolver, "adb_wifi_enabled", 0) == 1
+
+    // An external pointing device (a touchscreen, mouse, pen or touchpad over USB or Bluetooth) is
+    // not virtual and reports "finger on a touchscreen": a small board can pose as one and press
+    // the circles with nobody there. The challenge is refused while one is connected. Returns its name.
+    private fun externalPointer(): String? {
+        for (id in InputDevice.getDeviceIds()) {
+            val d = InputDevice.getDevice(id) ?: continue
+            if (!d.isExternal) continue
+            if (d.supportsSource(InputDevice.SOURCE_TOUCHSCREEN) || d.supportsSource(InputDevice.SOURCE_MOUSE) ||
+                d.supportsSource(InputDevice.SOURCE_STYLUS) || d.supportsSource(InputDevice.SOURCE_TOUCHPAD)) return d.name ?: "?"
+        }
+        return null
+    }
+
+    // What must hold from the first touch to the last signature. Returns why not, or null.
+    private fun unfit(): String? {
+        if (usbDebugging()) return "la depuración USB (o la inalámbrica) está activada"
+        externalPointer()?.let { return "hay un ratón, pantalla táctil o lápiz externo conectado ($it): desconéctalo" }
+        if (isInMultiWindowMode) return "la app está en pantalla dividida o en ventana: ponla a pantalla completa"
+        return null
+    }
 
     // ---------- 4. synchronized challenge ----------
     private var busy = false
@@ -606,17 +634,21 @@ class MainActivity : Activity(), SensorEventListener {
         if (keystore().getCertificate(alias) == null) { busy = false; log("ERROR: pulsa primero el botón 1"); return }
         val o = opening
         if (o == null) { busy = false; log("ERROR: carga primero el evento (botón 3)"); return }
-        if (usbDebugging()) { busy = false; log("ERROR: desactiva la depuración USB (y la inalámbrica) en Opciones de desarrollador y vuelve a pulsar"); return }
+        unfit()?.let { busy = false; log("ERROR: $it. Corrígelo y vuelve a pulsar."); return }
         val roughLeft = o.instantMs - System.currentTimeMillis()
         if (roughLeft < 10_000) { busy = false; log("ERROR: el reto de este evento ya ha empezado o ha pasado"); return }
         if (roughLeft > 30 * 60_000) { busy = false; log("Aún es pronto: vuelve cuando falte menos de media hora (faltan ${roughLeft / 60_000} min)"); return }
-        val pt = payto.text.toString().trim()
         // Pilot: only a Lightning address (user@domain), e.g. from Wallet of Satoshi. BOLT12 offers
         // (lno1…) are the end-state but not paid yet (see common.mjs ALLOW_BOLT12 / PAYMENT.md).
-        if (!pt.contains("@")) { busy = false; log("ERROR: pega arriba tu Lightning address (nombre@dominio). En el piloto no se usan ofertas BOLT12."); return }
+        // Checked with the donor's own rule (Payout.java): a typing mistake must show up now, not
+        // when the donor refuses to pay after the challenge is done.
+        val pt = Payout.normalize(payto.text.toString())
+        if (!Payout.isLightningAddress(pt)) { busy = false; log("ERROR: la dirección de cobro no es válida. Pega arriba tu Lightning address tal cual (nombre@dominio, sin espacios). En el piloto no se usan ofertas BOLT12."); return }
+        payto.setText(pt)
         prefs.edit().putString("payto", pt).apply()
         if (!locPermOk()) { busy = false; return }
         waiting = true; offsetAsked = false; offsetReady = false; blockAsked = false
+        timeChecked = false; offsetMs = 0
         log("Deja la app abierta: el reto empieza solo a su hora.")
         waitForBlock(o)
     }
@@ -646,7 +678,11 @@ class MainActivity : Activity(), SensorEventListener {
             Thread {
                 try {
                     val off = measureOffset()
-                    h.post { offsetMs = off; offsetReady = true }
+                    h.post {
+                        trueMinusMono = off; timeChecked = true
+                        offsetMs = now() - System.currentTimeMillis()
+                        offsetReady = true
+                    }
                 } catch (e: Throwable) {
                     h.post { abort("ERROR: $e") }
                 }
@@ -657,9 +693,7 @@ class MainActivity : Activity(), SensorEventListener {
             big.text = "Pidiendo bloque…"
             Thread {
                 try {
-                    val hash = URL("https://mempool.space/api/blocks/tip/hash").readText().trim()
-                    val height = URL("https://mempool.space/api/block/$hash").readText()
-                        .let { JSONObject(it).getLong("height").toString() }
+                    val (hash, height) = tipBlock()
                     h.post {
                         safe {
                             if (busy && waiting) {
@@ -679,6 +713,44 @@ class MainActivity : Activity(), SensorEventListener {
             big.text = "Evento ${o.event}\nFaltan ${if (m > 0) "$m min " else ""}$sec s\nNo cierres la app"
         }
         h.postDelayed({ safe { waitForBlock(o) } }, 500)
+    }
+
+    // One web request with a deadline and a size limit (the plain URL.readText() has neither:
+    // a site that accepts the connection and then says nothing would hang until it is too late).
+    private fun httpText(url: String, timeoutMs: Int): String {
+        val c = URL(url).openConnection() as java.net.HttpURLConnection
+        try {
+            c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs
+            c.instanceFollowRedirects = false
+            if (c.responseCode != 200) throw java.io.IOException("HTTP ${c.responseCode}")
+            val sb = StringBuilder()
+            c.inputStream.bufferedReader().use { r ->
+                val buf = CharArray(4096)
+                while (true) {
+                    val n = r.read(buf)
+                    if (n < 0) break
+                    sb.append(buf, 0, n)
+                    if (sb.length > 65_536) throw java.io.IOException("respuesta demasiado larga")
+                }
+            }
+            return sb.toString()
+        } finally { c.disconnect() }
+    }
+
+    // The latest Bitcoin block (hash, height), from the first explorer that answers properly.
+    // Worst case, two explorers that both hang: 4 requests of 5 s, inside the 27 s there are.
+    private fun tipBlock(): Pair<String, String> {
+        var last: Exception? = null
+        for (base in SadakaConfig.EXPLORERS) {
+            try {
+                val hash = httpText("$base/blocks/tip/hash", 5_000).trim()
+                if (!Regex("^[0-9a-f]{64}$").matches(hash)) throw java.io.IOException("respuesta inesperada")
+                val height = JSONObject(httpText("$base/block/$hash", 5_000)).getLong("height")
+                if (height <= 0) throw java.io.IOException("altura inesperada")
+                return hash to height.toString()
+            } catch (e: Exception) { last = e; Log.w(tag, "explorador $base: $e") }
+        }
+        throw java.io.IOException("ningún explorador de bloques responde (${last?.message})")
     }
 
     private fun onBlock(hash: String, height: String) {
@@ -740,7 +812,7 @@ class MainActivity : Activity(), SensorEventListener {
         // The sealed time must be the instant (it was requested 3 s before it): otherwise the record would be rejected.
         val sealed = Roughtime.medianSeconds(agreed) * 1000
         if (Math.abs(sealed - instant) > 15_000) { fail("la hora sellada no cuadra con el instante del evento"); return }
-        if (usbDebugging()) { fail("la depuración USB está activada"); return }
+        unfit()?.let { fail(it); return }
         rtPre = pre
         preHash = h32(*resps.toTypedArray())
         big.text = "¡Huella ahora!"
@@ -793,29 +865,41 @@ class MainActivity : Activity(), SensorEventListener {
             log("Gesto ${step + 1}: ${Challenge.instruction(name)}")
             log("  Inclinación conseguida: ${if (sawTilt) "sí" else "NO"}")
             log("  Dos pulgares en los círculos: ${if (sawThumbs) "sí" else "NO"}")
-            if (sawTilt && sawThumbs) log("  Las dos cosas se cumplieron, pero no a la vez durante 0,7 s seguidos")
+            if (sawTilt && sawThumbs) log("  Las dos cosas se cumplieron, pero no a la vez durante ${Challenge.HOLD_MS / 1000.0} s seguidos (hay que mantener la postura hasta que vibre)")
             log(String.format(Locale.US, "  Última lectura del sensor: x=%.1f y=%.1f z=%.1f · dedos en pantalla: %d", lastX, lastY, lastZ, target.count()))
             return
         }
         if (idx < step) { say("✓ Espera el siguiente"); return }
         if (shownSlot != idx) {
-            shownSlot = idx; holdSince = 0
+            shownSlot = idx; holdSince = 0; lastHeld = 0
             sawTilt = false; sawThumbs = false
+            unfit()?.let { fail(it); return }
             target.diag = diags[idx]; target.active = true; target.invalidate()
         }
-        say("${idx + 1}/${gestures.size}  Pulgares en los círculos\n${Challenge.instruction(gestures[idx])}")
         val tilt = Challenge.holds(gestures[idx], x, y, z)
         val thumbs = target.held()
         lastX = x; lastY = y; lastZ = z
         if (tilt) sawTilt = true
         if (thumbs) sawThumbs = true
-        if (!(tilt && thumbs)) { holdSince = 0; return }
-        if (holdSince == 0L) { holdSince = elapsed; return }
-        if (elapsed - holdSince < 700) return
+        // The gesture must be HELD (pose and both thumbs) for most of its window, not just reached:
+        // otherwise there is time to put this phone down and do the same on another one.
+        // A lapse of a fraction of a second does not restart the count.
+        if (!(tilt && thumbs)) {
+            if (holdSince != 0L && elapsed - lastHeld > Challenge.HOLD_GAP_MS) holdSince = 0
+            if (holdSince == 0L) say("${idx + 1}/${gestures.size}  Pulgares en los círculos\n${Challenge.instruction(gestures[idx])}\ny MANTENLO hasta que vibre")
+            return
+        }
+        lastHeld = elapsed
+        if (holdSince == 0L) holdSince = elapsed
+        val heldMs = elapsed - holdSince
+        if (heldMs < Challenge.HOLD_MS) {
+            say("${idx + 1}/${gestures.size}  Así, MANTÉN…  ${(Challenge.HOLD_MS - heldMs + 999) / 1000}")
+            return
+        }
         events.put(JSONObject().put("slot", idx).put("gesture", gestures[idx]).put("t_ms", elapsed)
             .put("abs_ms", tAbs).put("touches", target.touches()))
         big.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-        step++; holdSince = 0
+        step++; holdSince = 0; lastHeld = 0
         target.active = false; target.invalidate()
         if (step == gestures.size) finishChallenge(elapsed)
     }
@@ -831,19 +915,22 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun finishWithLoc(durMs: Long, locEnd: Pair<JSONObject, JSONObject>) {
         val o = opening!!
-        if (usbDebugging()) { fail("la depuración USB se activó durante el reto"); return }
+        unfit()?.let { fail(it); return }
         val ls = locStart ?: computeLoc(o, null, null, false)
         writeEncrypted(File(privateDir(), "loc_raw_PRIVADO_inicio.json.enc"), ls.second.toString(1))
         writeEncrypted(File(privateDir(), "loc_raw_PRIVADO_final.json.enc"), locEnd.second.toString(1))
         big.text = "¡Hecho! Huella final (rápido)"
         val csv = samples.toString()
         val t = JSONObject()
-            .put("v", 6)
+            .put("v", 7)
             .put("event", o.event)
             .put("opening_id", o.id)
             .put("cobro", prefs.getString("payto", "") ?: "")
             .put("zona", o.zoneJson())
             .put("usb_debugging_off", true)
+            .put("external_pointer_off", true)
+            .put("multi_window_off", true)
+            .put("hold_ms", Challenge.HOLD_MS)
             .put("touches_ignored", target.ignored)
             .put("loc_inicio", ls.first)
             .put("loc_final", locEnd.first)
@@ -980,7 +1067,7 @@ class TargetView(ctx: Context) : View(ctx) {
         if (e.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER) return false
         if (!e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return false
         val dev = e.device ?: return false
-        return !dev.isVirtual
+        return !dev.isVirtual && !dev.isExternal // the phone's own screen, nothing plugged in or paired
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {

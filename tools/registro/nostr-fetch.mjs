@@ -18,36 +18,60 @@ export function looksLikeRecord(ev, { maxContentBytes = 256 * 1024 } = {}) {
  * another event, not a record) is counted and dropped instead of piling up in memory.
  * `connect(relay)`: optional; must throw if the relay cannot be reached. Without it a relay
  * that is down looks exactly like a relay with no records, and the donor would not know.
+ *
+ * A relay can only be walked by time (NIP-01 has no cursor), which leaves two ways of losing
+ * records WITHOUT any error, and anyone who can publish to the relay can provoke both:
+ *  - more events in one second than the relay returns per query: the rest of that second
+ *    cannot be reached (flood the second of someone's record and that record disappears);
+ *  - more events than the caps here (`maxPerRelay`, `maxPages`): the walk stops early (bury
+ *    the honest records under junk and only the newest are read).
+ * Neither can be solved from here, so both are REPORTED: the relay's stats carry
+ * `error: 'truncated…'`. A relay in that state has not shown everything it holds and must not
+ * count as having answered: the donor then refuses to pay, instead of paying a reduced set.
+ *
  * Returns { events, dropped, stats: [{ relay, pages, got (new from this relay), held, error }] }.
  */
+// A page with this many events, ALL of them in the same second, is taken as "the relay is giving
+// its maximum for that second and may hold more of it". It cannot be told apart from a second
+// that just happens to have that many, so it errs on the side of not paying. (At the scale where
+// many honest records share a second, enumeration by time stops being reliable anyway: that is
+// what a signed closing of the event, listing the records, is for.)
+const SATURATION_MIN = 20;
 export async function fetchAllRecords(pool, relays, filter, { pageSize = 500, maxPerRelay = 50_000, maxPages = 400, accept = () => true, connect = null } = {}) {
   const byId = new Map(); const rejected = new Set();
   const stats = [];
   for (const relay of relays) {
-    let until, got = 0, pages = 0, error = null;
+    let until, got = 0, pages = 0, error = null, truncated = null, finished = false;
     const mine = new Set(); // ids this relay returned (new or already known from another relay)
     try {
       if (connect) { try { await connect(relay); } catch (e) { throw new Error('could not connect (' + (e?.message || e) + ')'); } }
-      while (pages < maxPages && got < maxPerRelay) {
+      while (pages < maxPages && mine.size < maxPerRelay) {
         const page = await pool.querySync([relay], { ...filter, limit: pageSize, ...(until !== undefined ? { until } : {}) });
         pages++;
-        if (!Array.isArray(page) || page.length === 0) break;
-        let fresh = 0, oldest = Infinity;
+        if (!Array.isArray(page) || page.length === 0) { finished = true; break; }
+        let fresh = 0, oldest = Infinity, newest = -Infinity, valid = 0;
         for (const ev of page) {
           if (!ev || typeof ev.id !== 'string' || !Number.isSafeInteger(ev.created_at)) continue;
-          oldest = Math.min(oldest, ev.created_at);
-          if (mine.size < maxPerRelay) mine.add(ev.id);
+          valid++;
+          oldest = Math.min(oldest, ev.created_at); newest = Math.max(newest, ev.created_at);
+          // "New" is judged per relay: what another relay already gave says nothing about
+          // whether THIS relay has been read to the end of that second.
+          if (mine.has(ev.id)) continue;
+          mine.add(ev.id); fresh++;
           if (byId.has(ev.id) || rejected.has(ev.id)) continue;
-          fresh++; got++; // junk counts too: it must still advance the paging and hit the cap
+          got++; // junk counts too: it must still advance the paging and hit the cap
           if (accept(ev)) byId.set(ev.id, ev); else rejected.add(ev.id);
         }
-        if (oldest === Infinity) break;
-        // Next page: everything up to the oldest second seen. If that second gave nothing new
-        // (more events share it than the relay returns), step past it instead of stalling.
+        if (oldest === Infinity) { finished = true; break; }
+        // A whole page inside one second: whatever else the relay holds of that second is out of reach.
+        if (oldest === newest && valid >= SATURATION_MIN) truncated = truncated || `a whole page of ${valid} events in one second (${oldest}): the relay may hold more of that second than it returns`;
+        // Next page: everything up to the oldest second seen; if that gives nothing new, step past it.
         const next = fresh > 0 ? oldest : oldest - 1;
         if (until !== undefined && next >= until) until = until - 1; else until = next;
-        if (until < 0) break;
+        if (until < 0) { finished = true; break; }
       }
+      if (!finished) truncated = truncated || (mine.size >= maxPerRelay ? `more than ${maxPerRelay} entries` : `more than ${maxPages} pages`);
+      if (truncated) error = `truncated: ${truncated}. This relay has not shown everything it holds`;
     } catch (e) { error = e?.message || String(e); }
     stats.push({ relay, pages, got, error, ids: mine });
   }

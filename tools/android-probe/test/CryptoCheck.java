@@ -1,5 +1,6 @@
 import org.sadaka.probe.Challenge;
 import org.sadaka.probe.Nostr;
+import org.sadaka.probe.Payout;
 import org.sadaka.probe.Roughtime;
 import org.sadaka.probe.SadakaCrypto;
 
@@ -32,7 +33,7 @@ public class CryptoCheck {
     static String unb64(String s) { return new String(Base64.getDecoder().decode(s), StandardCharsets.UTF_8); }
 
     public static void main(String[] a) throws Exception {
-        int ed = 0, sch = 0, ev = 0, rt = 0, sg = 0, ge = 0, ho = 0;
+        int ed = 0, sch = 0, ev = 0, rt = 0, sg = 0, ge = 0, ho = 0, ln = 0;
         for (String line : Files.readAllLines(Paths.get(a[0]), StandardCharsets.UTF_8)) {
             if (line.isEmpty()) continue;
             String[] f = line.split("\\|", -1);
@@ -87,10 +88,17 @@ public class CryptoCheck {
                     check(b.toString().equals(f[4]), "hold vector " + ho + " (" + f[1] + "," + f[2] + "," + f[3] + "): app " + b + ", donor verifier " + f[4]);
                     break;
                 }
+                case "LNADDR": {
+                    ln++;
+                    String addr = new String(Base64.getDecoder().decode(f[1]), StandardCharsets.UTF_8);
+                    boolean app = Payout.isLightningAddress(Payout.normalize(addr));
+                    check(app == f[2].equals("1"), "payout address vector " + ln + ": app says " + app + ", donor says " + f[2] + " for [" + addr.replaceAll("[^\\x20-\\x7e]", "?") + "]");
+                    break;
+                }
                 default: check(false, "unknown vector " + f[0]);
             }
         }
-        check(ed > 0 && sch > 0 && ev > 0 && sg > 0 && ge > 0 && ho > 0, "vectors present");
+        check(ed > 0 && sch > 0 && ev > 0 && sg > 0 && ge > 0 && ho > 0 && ln > 0, "vectors present");
 
         // Malformed input never throws.
         check(!SadakaCrypto.ed25519Verify(new byte[31], new byte[0], new byte[64]), "Ed25519: short key rejected");
@@ -154,7 +162,7 @@ public class CryptoCheck {
         }
 
         System.out.println((failed == 0 ? "JAVA CHECK OK: " : "JAVA CHECK FAILED: ") + passed + " passed, " + failed + " failed"
-            + " (Ed25519 " + ed + ", Schnorr " + sch + ", signing " + sg + ", Nostr ids " + ev + ", Roughtime " + rt + ", gestures " + ge + ", holds " + ho + ")");
+            + " (Ed25519 " + ed + ", Schnorr " + sch + ", signing " + sg + ", Nostr ids " + ev + ", Roughtime " + rt + ", gestures " + ge + ", holds " + ho + ", payout addresses " + ln + ")");
         System.exit(failed == 0 ? 0 : 1);
     }
 

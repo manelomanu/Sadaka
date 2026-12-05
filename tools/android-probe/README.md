@@ -4,7 +4,7 @@ Sources of the app, package `org.sadaka.probe`. They go into an ordinary Android
 
 | File here | Where it goes in the project |
 |---|---|
-| `MainActivity.kt`, `SadakaConfig.kt`, `SadakaCrypto.java`, `Roughtime.java`, `Nostr.java`, `Challenge.java` | `app/src/main/java/org/sadaka/probe/` |
+| `MainActivity.kt`, `SadakaConfig.kt`, `SadakaCrypto.java`, `Roughtime.java`, `Nostr.java`, `Challenge.java`, `Payout.java` | `app/src/main/java/org/sadaka/probe/` |
 | `project/AndroidManifest.xml` | `app/src/main/AndroidManifest.xml` |
 | `project/app.build.gradle.kts` | `app/build.gradle.kts` |
 | `project/data_extraction_rules.xml` | `app/src/main/res/xml/data_extraction_rules.xml` |

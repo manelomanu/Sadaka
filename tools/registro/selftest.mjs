@@ -4,7 +4,7 @@ import { fetchAllRecords, looksLikeRecord } from './nostr-fetch.mjs';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { payAll } from './pay-run.mjs';
+import { payAll, planSplit, loadSplits } from './pay-run.mjs';
 import { createServer } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
 import { createHash } from 'node:crypto';
@@ -97,9 +97,37 @@ const ev = (i, t) => ({ id: 'id' + i, created_at: t, content: '{}' });
   check(st2[0].held === 100 && st2[1].held === 10 && st2[1].got === 0, 'relays: the count of what each relay holds does not depend on the order they are asked in');
 }
 {
+  // Anyone can publish to a relay. Two ways of making it lose records without any error
+  // (cold audit, C-2), both of which must now be REPORTED so that the relay does not count:
+  const sorted = (events, cap) => ({ async querySync(_r, f) { return events.filter((e) => f.until === undefined || e.created_at <= f.until).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1)).slice(0, Math.min(cap, f.limit ?? cap)); } });
+  const honest = Array.from({ length: 50 }, (_, i) => ev('h' + String(i).padStart(3, '0'), 1000 + i));
+  // 1) 600 junk events in the very second of one record, sorting before it: that record cannot be reached.
+  const victim = honest[20];
+  const junkSecond = Array.from({ length: 600 }, (_, i) => ev('a' + String(i).padStart(4, '0'), victim.created_at));
+  let r = await fetchAllRecords(sorted([...honest, ...junkSecond], 500), ['r'], {});
+  check(!r.events.some((e) => e.id === victim.id) && /truncated/.test(r.stats[0].error || ''), 'relays: a second flooded beyond what the relay returns is reported as truncated (the record in it cannot be reached)');
+  // 2) the honest records buried under more junk than the tool will read.
+  const junkMany = Array.from({ length: 3000 }, (_, i) => ev('j' + i, 5000 + i));
+  r = await fetchAllRecords(sorted([...honest, ...junkMany, ev('x1', 9001)], 500), ['r'], {}, { maxPerRelay: 2000 });
+  check(honest.every((h) => !r.events.some((e) => e.id === h.id)) && /truncated/.test(r.stats[0].error || ''), 'relays: stopping at the cap is reported as truncated, not as "this is all there is"');
+  r = await fetchAllRecords(sorted([...honest, ...junkMany], 500), ['r'], {}, { maxPages: 3 });
+  check(/truncated/.test(r.stats[0].error || ''), 'relays: running out of pages is reported as truncated');
+  // And an ordinary relay, read to the end, is NOT reported: few records, some sharing a second.
+  const few = [ev('a', 100), ev('b', 100), ev('c', 100), ev('d', 101), ev('e', 99)];
+  r = await fetchAllRecords(sorted(few, 500), ['r'], {});
+  check(r.events.length === 5 && r.stats[0].error === null, 'relays: a relay read to the end is not reported as truncated');
+  r = await fetchAllRecords(sorted(Array.from({ length: 1234 }, (_, i) => ev('n' + i, 10_000 + Math.floor(i / 3))), 100), ['r'], {});
+  check(r.events.length === 1234 && r.stats[0].error === null, 'relays: 1234 records, three per second, through a relay that returns 100 at a time: all read, nothing reported');
+  // What another relay already gave says nothing about this one: each is read to its own end.
+  const both = Array.from({ length: 300 }, (_, i) => ev('s' + String(i).padStart(3, '0'), 2000 + Math.floor(i / 10)));
+  const pool = { async querySync(relays, f) { return sorted(relays[0] === 'full' ? both : both.filter((_, i) => i % 2 === 0), 40).querySync(relays, f); } };
+  r = await fetchAllRecords(pool, ['half', 'full'], {});
+  check(r.events.length === 300 && r.stats[1].held === 300 && r.stats[0].held === 150, 'relays: the second relay is walked on its own account (it holds records the first did not give)');
+}
+{
   const endless = { n: 0, async querySync() { this.n++; return [ev('x' + this.n, 1_000_000 - this.n)]; } };
-  const { events } = await fetchAllRecords(endless, ['r'], {}, { maxPages: 20 });
-  check(events.length === 20, 'paging: bounded even if a relay never runs out');
+  const { events, stats } = await fetchAllRecords(endless, ['r'], {}, { maxPages: 20 });
+  check(events.length === 20 && /truncated/.test(stats[0].error || ''), 'paging: bounded even if a relay never runs out, and reported as not read to the end');
 }
 check(looksLikeRecord({ id: 'a', created_at: 1, content: '{"v":1}' }) && !looksLikeRecord({ id: 'a', created_at: 1, content: 'x'.repeat(300_000) })
   && !looksLikeRecord({ id: 'a', created_at: 1, content: 'hello' }) && !looksLikeRecord(null), 'pre-filter: oversized or non-JSON content is dropped before verification');
@@ -360,6 +388,79 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: 30078, created_at: t, tags:
   const again = []; await payAll({ ...base, dir: dir2, rows: rows.slice(0, 1), resolve: async () => ({ bolt11: 'i' }), payInvoice: async (d) => { again.push(d); return { preimage: 'x' }; } });
   check(r5.paid === 0 && r5.unknown === 1 && again.length === 0, 'paying: an answer without a preimage is treated as unknown, not as paid');
   rmSync(dir, { recursive: true, force: true }); rmSync(dir2, { recursive: true, force: true });
+}
+
+// ---------- the app's versionCode and the minimum the donor accepts move together (cold audit, M-2) ----------
+{
+  const gradle = readFileSync(new URL('../android-probe/project/app.build.gradle.kts', import.meta.url), 'utf8');
+  const code = Number(/versionCode\s*=\s*(\d+)/.exec(gradle)?.[1]);
+  const { APP_MIN_VERSION, MIN_RECORD_VERSION } = await import('./common.mjs');
+  const { MAX_RECORD_VERSION, HOLD_MS_V7 } = await import('../attest-verify/verify-challenge.mjs');
+  const java = readFileSync(new URL('../android-probe/Challenge.java', import.meta.url), 'utf8');
+  const kt = readFileSync(new URL('../android-probe/MainActivity.kt', import.meta.url), 'utf8');
+  check(code === APP_MIN_VERSION, `versions: the app's versionCode (${code}) is the minimum the donor accepts (${APP_MIN_VERSION}); an older build must not pass`);
+  check(Number(/\.put\("v", (\d+)\)\s+\.put\("event", o\.event\)\s+\.put\("opening_id"/.exec(kt)?.[1]) === MAX_RECORD_VERSION && MIN_RECORD_VERSION === MAX_RECORD_VERSION, 'versions: the record version the app writes is the one the donor requires');
+  check(Number(/HOLD_MS = (\d+)/.exec(java)?.[1]) === HOLD_MS_V7, 'versions: the hold time in the app is the one the verifier requires');
+}
+
+// ---------- the split is decided once (cold audit, A-1) ----------
+{
+  const quiet = () => {}; let clock = 5000;
+  const people = (names) => names.map((n) => ({ key: 'k-' + n, nostr: 'ev-' + n, cobro: n + '@example.org' }));
+  const first = people(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']);
+  const late = people(['k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't']);
+  const dir = mkdtempSync(join(tmpdir(), 'sadaka-split-'));
+  let spent = 0;
+  const base = { event: 's', totalSats: 1000, dir, log: quiet, now: () => clock++, resolve: async (c, msats) => ({ bolt11: `inv-${c}-${msats}` }),
+    payInvoice: async (dest, msats) => { spent += msats / 1000; return { preimage: 'p' }; } };
+  // Ten people share 1000 sats. Then ten more records are published and the donor runs the tool again.
+  let r = await payAll({ ...base, rows: first });
+  check(r.paid === 10 && spent === 1000, 'split: ten people, 100 sats each');
+  r = await payAll({ ...base, rows: [...first, ...late] });
+  check(spent === 1000 && r.late === 10 && r.paid === 10, `split: records published after the split are NOT paid on top of the total (spent ${spent} of 1000)`);
+  check(loadSplits(dir, 's').length === 1 && loadSplits(dir, 's')[0].porCabeza === 100 && loadSplits(dir, 's')[0].keys.length === 10, 'split: the first paying run leaves the split on disk');
+  // Another total for the same event is refused, with nothing paid.
+  r = await payAll({ ...base, totalSats: 5000, rows: [...first, ...late] });
+  check(spent === 1000 && /already split/.test(r.refused || ''), 'split: running again with another total is refused');
+  // New money for those who came later: an explicit new split, only among them.
+  r = await payAll({ ...base, totalSats: 500, newSplit: true, rows: [...first, ...late] });
+  check(spent === 1500 && r.paid === 20 && loadSplits(dir, 's').length === 2 && loadSplits(dir, 's')[1].porCabeza === 50 && loadSplits(dir, 's')[1].keys.every((k) => late.some((p) => p.key === k)),
+    'split: --nuevo-reparto shares NEW money among the newcomers only');
+  r = await payAll({ ...base, totalSats: 500, rows: [...first, ...late] });
+  check(spent === 1500 && r.paid === 20, 'split: after that, everyone keeps the amount of their own split and nobody is paid again');
+  r = await payAll({ ...base, totalSats: 700, newSplit: true, rows: [...first, ...late] });
+  check(spent === 1500 && /nobody new/.test(r.refused || ''), 'split: a new split with nobody new is refused');
+  // If N shrinks between runs (records hidden the second time), those left do not get a bigger share.
+  const dir2 = mkdtempSync(join(tmpdir(), 'sadaka-split-')); spent = 0;
+  await payAll({ ...base, dir: dir2, rows: first, payInvoice: async (dest, msats) => { if (/-[f-j]@/.test(dest.bolt11)) throw new Error('down'); spent += msats / 1000; return { preimage: 'p' }; } });
+  r = await payAll({ ...base, dir: dir2, rows: first.slice(5, 8) });
+  check(spent === 800 && r.paid === 3, 'split: fewer records visible on a later run does not raise anyone\'s share');
+  // The plan itself.
+  const p0 = planSplit([], first, 1000);
+  check(p0.splits.length === 1 && p0.amounts.get('k-a') === 100 && planSplit([], first, 5).problem && planSplit([], [{ cobro: 'x' }], 10).problem, 'split: plan for a first run; a total too small or a record without a key is a problem');
+  rmSync(dir, { recursive: true, force: true }); rmSync(dir2, { recursive: true, force: true });
+}
+
+// ---------- a doubtful payment is retried with the same invoice (cold audit, M-1) ----------
+{
+  const quiet = () => {}; let clock = 9000;
+  const dir = mkdtempSync(join(tmpdir(), 'sadaka-hold-'));
+  const rows = [{ key: 'k-eve', nostr: 'ev-eve', cobro: 'eve@example.org' }];
+  let asked = 0; const sent = [];
+  const base = { event: 'h', totalSats: 100, rows, dir, log: quiet, now: () => clock++, resolve: async () => ({ bolt11: 'invoice-' + (++asked) }) };
+  // The recipient's server holds the payment: the wallet never answers.
+  let r = await payAll({ ...base, payInvoice: async (dest) => { sent.push(dest.bolt11); throw Object.assign(new Error('NWC timeout'), { uncertain: true }); } });
+  check(r.unknown === 1 && asked === 1 && sent[0] === 'invoice-1', 'hold: a payment that gets no answer is left in doubt');
+  r = await payAll({ ...base, payInvoice: async (dest) => { sent.push(dest.bolt11); return { preimage: 'x' }; } });
+  check(r.unknown === 1 && sent.length === 1, 'hold: it is not repeated on its own');
+  // The donor retries: the SAME invoice goes out, no new one is requested.
+  r = await payAll({ ...base, retryUncertain: true, payInvoice: async (dest) => { sent.push(dest.bolt11); throw new Error('invoice expired'); } });
+  check(asked === 1 && sent.at(-1) === 'invoice-1' && r.unknown === 1 && r.failed === 0, 'hold: the retry sends the same invoice; if that fails, the payment stays in doubt and no fresh invoice is asked for');
+  r = await payAll({ ...base, retryUncertain: true, payInvoice: async (dest) => { sent.push(dest.bolt11); return { preimage: 'x' }; } });
+  check(asked === 1 && sent.at(-1) === 'invoice-1' && r.paid === 1, 'hold: when the same invoice goes through, it is paid once');
+  r = await payAll({ ...base, retryUncertain: true, payInvoice: async (dest) => { sent.push(dest.bolt11); return { preimage: 'x' }; } });
+  check(sent.length === 3 && r.paid === 1, 'hold: and never again');
+  rmSync(dir, { recursive: true, force: true });
 }
 
 // ---------- sealing with OpenTimestamps: calendars inside this process ----------

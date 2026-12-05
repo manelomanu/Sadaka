@@ -177,7 +177,10 @@ const LIMITS = { lateMs: 10_000, durationMs: 40_000, holdMs: 700 };
 export const LOCATION_CHECKS = ['gps', 'gps_en_zona', 'gps_no_simulado', 'red_no_simulada', 'red_coincide', 'red_independiente'];
 // The newest record version this verifier knows how to check. A record that declares a later
 // one was made under rules this code has never seen: it is rejected, not read with old rules.
-export const MAX_RECORD_VERSION = 6;
+export const MAX_RECORD_VERSION = 7;
+// v7: each gesture is HELD this long (ms) out of the 6 s of its window (Challenge.java, HOLD_MS):
+// more than half the window, so that one person cannot do it on two phones in turn.
+export const HOLD_MS_V7 = 3500;
 
 const sha256 = (b) => createHash('sha256').update(b).digest();
 const int = (x) => Number.isSafeInteger(x);
@@ -256,6 +259,11 @@ export function checkTranscriptShape(t, { minVersion = 1 } = {}) {
     if (!z || typeof z !== 'object' || !['lat_min_udeg', 'lat_max_udeg', 'lon_min_udeg', 'lon_max_udeg'].every((k) => int(z[k])) || typeof (z.pais ?? '') !== 'string') problems.push('event zone missing or malformed');
     if (t.usb_debugging_off !== true) problems.push('the app did not certify that USB debugging was off');
   }
+  if (v >= 7) {
+    if (t.hold_ms !== HOLD_MS_V7) problems.push(`gestures were not held for the required time (${HOLD_MS_V7} ms)`);
+    if (t.external_pointer_off !== true) problems.push('the app did not certify that no external pointing device was connected');
+    if (t.multi_window_off !== true) problems.push('the app did not certify that it was alone on the screen');
+  }
   if (v >= 4) for (const k of ['loc_inicio', 'loc_final']) {
     const L = t[k];
     if (L && (typeof L !== 'object' || !int(L.hora_ms) || typeof L.resultado !== 'string')) problems.push(`malformed location (${k})`);
@@ -295,11 +303,16 @@ export function checkLocations(t) {
 }
 
 // One lookup per block, shared by all the records of an event.
+// Whoever answers this is trusted to say whether a block exists and when it was mined. By default
+// a public explorer; a donor with their own node can point SADAKA_EXPLORER at their own instance
+// (same web API as mempool.space / Esplora, e.g. http://127.0.0.1:3006/api) and trust nobody.
+const EXPLORER = (process.env.SADAKA_EXPLORER || 'https://mempool.space/api').trim().replace(/\/+$/, '');
+if (!/^https?:\/\/[^\s]+$/.test(EXPLORER)) throw new Error('SADAKA_EXPLORER must be an http(s) address');
 const blockCache = new Map();
 async function fetchBlock(hash) {
   if (!blockCache.has(hash)) {
     blockCache.set(hash, (async () => {
-      const res = await fetch(`https://mempool.space/api/block/${hash}`, { signal: AbortSignal.timeout(15_000) });
+      const res = await fetch(`${EXPLORER}/block/${hash}`, { redirect: 'error', signal: AbortSignal.timeout(15_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const b = await res.json();
       if (!Number.isSafeInteger(b.height) || !Number.isSafeInteger(b.timestamp) || b.id !== hash) throw new Error('unexpected answer');
@@ -364,6 +377,8 @@ export async function verifyChallenge(dir, { online = false, strictBlock = false
     t.events.forEach((e, k) => {
       const a = t.slot_base_ms + k * t.slot_ms;
       if (e.slot !== k || e.abs_ms < a || e.abs_ms >= a + t.slot_ms) problems.push(`gesture ${k + 1} outside its window`);
+      // v7: a gesture is recorded when its hold COMPLETES, so it cannot be earlier than the hold itself.
+      else if (t.v >= 7 && e.abs_ms < a + HOLD_MS_V7) problems.push(`gesture ${k + 1} was recorded before it could have been held for ${HOLD_MS_V7} ms`);
       const cs = expected.diags[k] === 0 ? [[180, 120], [820, 880]] : [[820, 120], [180, 880]];
       const hit = cs.every(([cx, cy]) => (e.touches || []).some(([x, y]) => Math.abs(x - cx) < 220 && Math.abs(y - cy) < 160));
       if (!hit) problems.push(`gesture ${k + 1}: there are not two fingers on the circles`);
@@ -382,7 +397,7 @@ export async function verifyChallenge(dir, { online = false, strictBlock = false
   notes.push(`samples: ${rows.length}, ${hz.toFixed(0)} Hz`);
   let prevT = 0;
   for (const e of t.events) {
-    const win = rows.filter(([ms]) => ms > e.t_ms - LIMITS.holdMs && ms <= e.t_ms && ms >= prevT);
+    const win = rows.filter(([ms]) => ms > e.t_ms - (t.v >= 7 ? HOLD_MS_V7 : LIMITS.holdMs) && ms <= e.t_ms && ms >= prevT);
     const okFrac = win.length ? win.filter(([, x, y, z]) => holds(e.gesture, x, y, z, t.v)).length / win.length : 0;
     if (okFrac < 0.9) problems.push(`the sensor does not show ${e.gesture} held at t=${e.t_ms} ms (${(okFrac * 100).toFixed(0)}%)`);
     prevT = e.t_ms;

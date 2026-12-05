@@ -1,7 +1,7 @@
 package org.sadaka.probe;
 
 /**
- * The physical challenge (record version 6): which gestures a phone must do, and when a
+ * The physical challenge (record version 7): which gestures a phone must do, and when a
  * gesture counts as held. Kept in Java, with no Android dependency, so it is checked outside
  * the phone against the donor's verifier (attest-verify/verify-challenge.mjs, same rules).
  *
@@ -24,6 +24,15 @@ public final class Challenge {
     private Challenge() {}
 
     public static final int COUNT = 5;
+    /**
+     * How long a gesture must be held (pose + both thumbs on the circles), in ms, out of the 6 s of
+     * its window. More than half the window on purpose: with the 0.7 s of the first versions a
+     * person could do the gesture on one phone, put it down and do it on a second phone inside
+     * the same window, and collect twice. Two holds of this length do not fit in one window.
+     */
+    public static final int HOLD_MS = 3500;
+    /** A lapse shorter than this (a sensor reading on the edge, a thumb that slips) does not restart the hold. */
+    public static final int HOLD_GAP_MS = 200;
     public static final float MIN_G = 6.0f;
     public static final float FLOOR_Z = -3.5f, FLOOR_MAX_ROLL = 4.0f, UPRIGHT_MIN_Z = -2.0f;
     static final String[] NAMES = { "IZQUIERDA", "DERECHA", "DE PIE", "TECHO", "SUELO" };

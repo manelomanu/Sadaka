@@ -15,7 +15,7 @@ const { finalizeEvent, generateSecretKey, verifyEvent } = await import(pathToFil
 const work = mkdtempSync(join(tmpdir(), 'sadaka-java-'));
 try {
   writeFileSync(join(work, 'vectors.txt'), execFileSync(process.execPath, [join(here, 'make-vectors.mjs'), ...process.argv.slice(2)]));
-  execFileSync('javac', ['--release', '11', '-d', join(work, 'out'), ...['SadakaCrypto', 'Roughtime', 'Nostr', 'Challenge'].map((f) => join(here, '..', f + '.java')), join(here, 'CryptoCheck.java')], { stdio: 'inherit' });
+  execFileSync('javac', ['--release', '11', '-d', join(work, 'out'), ...['SadakaCrypto', 'Roughtime', 'Nostr', 'Challenge', 'Payout'].map((f) => join(here, '..', f + '.java')), join(here, 'CryptoCheck.java')], { stdio: 'inherit' });
   const relay = await startTestRelay();
   for (let i = 0; i < 7; i++) relay.add(finalizeEvent({ kind: 30078, created_at: 1_800_000_000 + i, tags: [['t', 'sadaka-open']], content: 'x'.repeat(i * 12_000) }, generateSecretKey()));
   relay.add(finalizeEvent({ kind: 30078, created_at: 1_800_000_100, tags: [['t', 'other']], content: '' }, generateSecretKey()));

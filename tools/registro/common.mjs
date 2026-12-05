@@ -38,10 +38,16 @@ export const BOOT_KEYS_B64 = GRAPHENEOS_BOOT_KEYS_HEX.map((h) => Buffer.from(h, 
 // so a donor cannot yet confirm that this public source matches the signed APK.
 export const APP_PACKAGE = 'org.sadaka.probe';
 export const APP_SIGNATURE_DIGESTS_B64 = ['VHQzcGfux1mDU50DDDKQeQ6zMwA+yvv1wopyyaA4HqA='];
-export const APP_MIN_VERSION = 3;      // versionCode attested by the chip (3: event opening, checked time, three-axis gestures)
+// versionCode attested by the chip. It is what really tells builds apart (the record version is
+// only what the app says of itself), so EVERY security change in the app raises versionCode in
+// app.build.gradle.kts and this number with it (selftest.mjs checks they match): otherwise an
+// older APK, signed with the same key, would still be accepted and would skip the fix.
+//   3: event opening, checked time, three-axis gestures
+//   4: gestures held 3.5 s, no external pointing devices, no split screen, time on the monotonic clock
+export const APP_MIN_VERSION = 4;
 // Older record versions prove much less (v1: no independent time, no two-finger check, no
 // location), so they are not accepted for payment.
-export const MIN_RECORD_VERSION = 6; // v5: made against a signed event opening; v6: gestures on three axes
+export const MIN_RECORD_VERSION = 7; // v5: signed event opening; v6: gestures on three axes; v7: gestures held for most of their window
 // Phones launched with Android 13 or later get an individual, short-lived attestation key
 // from Google (Remote Key Provisioning); since April 2026 those chains end in this newer
 // Google root (ECDSA P-384). Phones launched with Android 12 or earlier carry a factory key

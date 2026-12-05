@@ -7,7 +7,13 @@
 //    first and then asks for it explicitly;
 //  - the receipts file is written BEFORE each payment leaves and after every result, so an
 //    interruption at any point leaves a trace.
-import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
+//  - the split is decided ONCE: the first paying run freezes the total, the amount per person
+//    and who is in it (reparto-<event>.json). Later runs pay that list, that amount. Without
+//    this, every run would divide the whole total again among whoever is there at that moment:
+//    records published after the first payments would be paid on top, beyond the total;
+//  - a payment in doubt is retried with THE SAME invoice, never a fresh one: a recipient's
+//    server can hold a payment unsettled, wait for the retry and then collect both.
+import { readFileSync, writeFileSync, readdirSync, existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { show } from './safe-text.mjs'; // addresses and error texts come from strangers
 
@@ -18,49 +24,104 @@ const prefix = (event) => `comprobantes-${event}-`;
 // to recognise receipts written by earlier versions.)
 const idsOf = (r) => [r.key ? `key:${r.key}` : null, `${r.nostr}|${r.cobro}`].filter(Boolean);
 
-/** What previous runs of this event left on disk: who was paid, and whose payment is in doubt. */
+/**
+ * What previous runs of this event left on disk: who was paid, whose payment is in doubt, and
+ * the invoice each doubtful payment was sent to (`invoices`: id -> { bolt11, sats }).
+ */
 export function loadPreviousReceipts(dir, event) {
-  const paid = new Set(), uncertain = new Set();
-  for (const f of readdirSync(dir).filter((f) => f.startsWith(prefix(event)) && f.endsWith('.json'))) {
+  const paid = new Set(), uncertain = new Set(), invoices = new Map();
+  for (const f of readdirSync(dir).filter((f) => f.startsWith(prefix(event)) && f.endsWith('.json')).sort()) {
     try {
       for (const c of JSON.parse(readFileSync(join(dir, f), 'utf8')).comprobantes || []) {
-        if (c.preimage && !c.uncertain) idsOf(c).forEach((id) => paid.add(id)); else if (c.uncertain) idsOf(c).forEach((id) => uncertain.add(id));
+        if (c.preimage && !c.uncertain) idsOf(c).forEach((id) => paid.add(id));
+        else if (c.uncertain) idsOf(c).forEach((id) => { uncertain.add(id); if (typeof c.bolt11 === 'string') invoices.set(id, { bolt11: c.bolt11, sats: c.sats }); });
       }
     } catch {}
   }
   for (const id of paid) uncertain.delete(id);
-  return { paid, uncertain };
+  return { paid, uncertain, invoices };
+}
+
+// ---------- the split, decided once ----------
+const planFile = (dir, event) => join(dir, `reparto-${event}.json`);
+/** The splits already decided for this event: [{ creado, totalSats, porCabeza, keys }], oldest first. */
+export function loadSplits(dir, event) {
+  const f = planFile(dir, event);
+  if (!existsSync(f)) return [];
+  const doc = JSON.parse(readFileSync(f, 'utf8')); // a damaged file must stop the run, not look like "no split yet"
+  if (!doc || !Array.isArray(doc.repartos)) throw new Error(`unreadable split file ${f}`);
+  return doc.repartos;
+}
+function saveSplits(dir, event, repartos) {
+  const f = planFile(dir, event), tmp = f + '.tmp';
+  writeFileSync(tmp, JSON.stringify({ event, repartos }, null, 2));
+  renameSync(tmp, f); // all or nothing
+}
+/**
+ * Who is paid how much in this run. Pure: reads nothing, writes nothing.
+ *  - no split yet: everyone verified now shares `totalSats` (this becomes the first split);
+ *  - a split exists: its people keep its amount; whoever appeared later is NOT in it;
+ *  - newSplit: `totalSats` is NEW money, shared among those who are in no split yet.
+ * Returns { splits (to save), amounts: Map key -> sats, late: rows left out, problem }.
+ */
+export function planSplit(splits, rows, totalSats, { newSplit = false, now = Date.now } = {}) {
+  const amounts = new Map();
+  for (const sp of splits) for (const k of sp.keys) if (!amounts.has(k)) amounts.set(k, sp.porCabeza);
+  const outside = rows.filter((r) => !amounts.has(r.key));
+  const add = (people) => {
+    const porCabeza = Math.floor(totalSats / people.length);
+    if (porCabeza <= 0) return { splits, amounts, late: outside, problem: 'the total is less than the number of people to share it among' };
+    const sp = { creado: new Date(now()).toISOString(), totalSats, porCabeza, keys: people.map((r) => r.key) };
+    for (const k of sp.keys) amounts.set(k, porCabeza);
+    return { splits: [...splits, sp], amounts, late: [], problem: null };
+  };
+  if (rows.some((r) => typeof r.key !== 'string' || !r.key)) return { splits, amounts, late: [], problem: 'a record without a key cannot be put in a split' };
+  if (!splits.length) return rows.length ? add(rows) : { splits, amounts, late: [], problem: null };
+  if (newSplit) return outside.length ? add(outside) : { splits, amounts, late: [], problem: 'there is nobody new to share a new split among' };
+  const last = splits.at(-1);
+  if (totalSats !== last.totalSats) return { splits, amounts, late: outside, problem: `this event was already split (${last.totalSats} sats, ${last.porCabeza} each, on ${last.creado}). Repeat with --total=${last.totalSats} to finish paying that split, or add --nuevo-reparto to share NEW money among those who came later` };
+  return { splits, amounts, late: outside, problem: null };
 }
 
 /**
  * rows: the verified records ({ key, nostr, cobro }). resolve(cobro, msats) -> invoice data;
  * payInvoice(dest, msats) -> { preimage }. An error with `.uncertain === true` means "it may
- * have been paid". Returns { paid, unknown, failed, file }.
+ * have been paid". `totalSats` is shared as planSplit says (the split is frozen on disk before
+ * anything is paid). Returns { paid, unknown, failed, late, file, refused }.
  */
-export async function payAll({ rows, event, totalSats, perHead, dir, resolve, payInvoice, retryUncertain = false, log = console.log, now = Date.now }) {
+export async function payAll({ rows, event, totalSats, dir, resolve, payInvoice, retryUncertain = false, newSplit = false, log = console.log, now = Date.now }) {
+  const plan = planSplit(loadSplits(dir, event), rows, totalSats, { newSplit, now });
+  if (plan.problem) { log(`  NOT PAYING: ${plan.problem}`); return { paid: 0, unknown: 0, failed: 0, late: plan.late.length, file: null, refused: plan.problem }; }
+  saveSplits(dir, event, plan.splits); // before any money moves
+  for (const r of plan.late) log(`  ⏳ ${show(r.cobro, 120)}  appeared after the split was made: not in it (a new split needs --nuevo-reparto and new money)`);
+  const todo = rows.filter((r) => plan.amounts.has(r.key));
   const before = loadPreviousReceipts(dir, event);
-  const msats = perHead * 1000;
   const file = join(dir, `${prefix(event)}${now()}.json`);
   const comprobantes = [];
   let paid = 0, unknown = 0, failed = 0;
-  const flush = () => writeFileSync(file, JSON.stringify({ event, totalSats, porCabeza: perHead, pagados: paid, de: rows.length, comprobantes }, null, 2));
-  for (const r of rows) {
-    const ids = idsOf(r);
+  const flush = () => writeFileSync(file, JSON.stringify({ event, pagados: paid, de: todo.length, comprobantes }, null, 2));
+  for (const r of todo) {
+    const ids = idsOf(r), sats = plan.amounts.get(r.key), msats = sats * 1000;
     if (ids.some((id) => before.paid.has(id))) { log(`  ⏭  ${show(r.cobro, 120)}  already paid in a previous run`); paid++; continue; }
-    if (ids.some((id) => before.uncertain.has(id)) && !retryUncertain) {
-      log(`  ⚠️  ${show(r.cobro, 120)}  a previous run sent this payment and never learnt the outcome: NOT paying again. Check your wallet; if it did not go out, repeat with --reintentar-dudosos`);
+    const doubtful = ids.some((id) => before.uncertain.has(id));
+    if (doubtful && !retryUncertain) {
+      log(`  ⚠️  ${show(r.cobro, 120)}  a previous run sent this payment and never learnt the outcome: NOT paying again. Check your wallet; ONLY if it shows that payment as FAILED (not pending), repeat with --reintentar-dudosos`);
       unknown++; continue;
     }
     let entry = null;
     try {
-      const dest = await resolve(r.cobro, msats);
+      // A doubtful payment goes to the invoice it was sent to the first time: the same payment
+      // cannot be collected twice. A fresh invoice would be a second, independent payment.
+      const kept = doubtful ? ids.map((id) => before.invoices.get(id)).find(Boolean) : null;
+      if (kept && kept.sats !== sats) throw new Error('the invoice kept from the earlier attempt is for another amount');
+      const dest = kept ? { bolt11: kept.bolt11 } : await resolve(r.cobro, msats);
       // From here on money may move: leave a trace BEFORE asking the wallet.
-      entry = { cobro: r.cobro, sats: perHead, preimage: null, uncertain: true, nostr: r.nostr, key: r.key };
+      entry = { cobro: r.cobro, sats, preimage: null, uncertain: true, nostr: r.nostr, key: r.key, ...(dest.bolt11 ? { bolt11: dest.bolt11 } : {}) };
       comprobantes.push(entry); flush();
       const res = await payInvoice(dest, msats);
       if (res?.preimage) {
         entry.preimage = res.preimage; delete entry.uncertain; paid++;
-        log(`  ✅ ${show(r.cobro, 120)}  preimage ${show(res.preimage, 16)}…`);
+        log(`  ✅ ${show(r.cobro, 120)}  ${sats} sats  preimage ${show(res.preimage, 16)}…`);
       } else {
         // The wallet answered without a proof of payment: do not count it, do not repeat it blindly.
         entry.error = 'the wallet answered without a preimage'; unknown++;
@@ -71,14 +132,19 @@ export async function payAll({ rows, event, totalSats, perHead, dir, resolve, pa
       if (entry && e?.uncertain) {
         entry.error = msg; unknown++;
         log(`  ⚠️  ${show(r.cobro, 120)}  ${show(msg)} — outcome UNKNOWN: it may have been paid. Check your wallet before repeating.`);
+      } else if (entry && entry.bolt11 && before.invoices.size && ids.some((id) => before.invoices.has(id))) {
+        // The retry of a doubtful payment failed outright (expired invoice, or the wallet says it is
+        // already paid or still in flight). It stays in doubt: asking for a new invoice now could pay twice.
+        entry.error = msg; unknown++;
+        log(`  ⚠️  ${show(r.cobro, 120)}  ${show(msg)} — the earlier payment is still in doubt and no new invoice is requested. Settle it by hand from your wallet's history.`);
       } else {
         failed++;
-        if (entry) { delete entry.uncertain; entry.error = msg; } else comprobantes.push({ cobro: r.cobro, sats: perHead, error: msg, nostr: r.nostr, key: r.key });
+        if (entry) { delete entry.uncertain; entry.error = msg; } else comprobantes.push({ cobro: r.cobro, sats, error: msg, nostr: r.nostr, key: r.key });
         log(`  ❌ ${show(r.cobro, 120)}  ${show(msg)}`);
       }
     }
     flush();
   }
   flush();
-  return { paid, unknown, failed, file };
+  return { paid, unknown, failed, late: plan.late.length, file, refused: null };
 }
