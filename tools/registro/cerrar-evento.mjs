@@ -21,6 +21,7 @@ import { newPool } from './nostr-pool.mjs';
 import { fetchAllRecords, looksLikeRecord } from './nostr-fetch.mjs';
 import { verifyRecord, recordFilterForClosing, loadRevocationList } from './verificar-registro.mjs';
 import { fetchTipBlock } from '../attest-verify/verify-challenge.mjs';
+import { orderBlockProblems, maxChallengeHeight } from './payout-rules.mjs';
 import { stampDigest } from './ots-stamp.mjs';
 import { RELAYS, KIND, eventTag, arg, OPERATOR_PUBKEYS, REVOCATION_URL, MAX_RECORD_BYTES } from './common.mjs';
 import { openingD, pickOpening, EVENT_NAME } from './opening.mjs';
@@ -103,13 +104,12 @@ if (truncated.length) { console.error('\nA relay could not show everything it ho
 // verified above, so the tip must sit above all of them. The donor repeats both checks.
 let orderBlock = null;
 try {
-  const alturas = fetched.events.map((e) => {
+  const maxAltura = maxChallengeHeight(fetched.events.map((e) => {
     try { return JSON.parse(JSON.parse(e.content).transcript).block_height; } catch { return null; }
-  }).filter(Number.isSafeInteger);
-  const maxAltura = alturas.length ? Math.max(...alturas) : null;
+  }));
   const tip = await fetchTipBlock();
-  if (tip.timestamp * 1000 < opening.instantMs) throw new Error(`the explorer's latest block (${tip.height}) is older than the event's instant`);
-  if (maxAltura !== null && tip.height <= maxAltura) throw new Error(`the explorer's latest block (${tip.height}) is not above the challenge's block (${maxAltura}): its hash already existed when the records were made`);
+  const malo = orderBlockProblems(tip, { instantMs: opening.instantMs, maxChallengeHeight: maxAltura });
+  if (malo.length) throw new Error(`the explorer's latest block will not do: ${malo[0]}`);
   orderBlock = { hash: tip.hash, height: tip.height, timestamp: tip.timestamp };
   console.log(`Order:    block ${tip.height} (${tip.hash.slice(0, 12)}…) decides the order of the cap per shared factory key`);
 } catch (e) {

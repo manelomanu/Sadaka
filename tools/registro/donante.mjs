@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { newPool } from './nostr-pool.mjs';
 import { RELAYS, KIND, eventTag, arg, APP_SIGNATURE_DIGESTS_B64, REVOCATION_URL,
   MAX_PAYOUTS_PER_SHARED_KEY, OPERATOR_PUBKEYS, MIN_OS_PATCH_LEVEL, MIN_RELAYS_TO_PAY } from './common.mjs';
-import { applyPayoutRules } from './payout-rules.mjs';
+import { applyPayoutRules, orderBlockProblems, maxChallengeHeight } from './payout-rules.mjs';
 import { pickOpening, openingD, EVENT_NAME } from './opening.mjs';
 import { pickClosing, closingD } from './closing.mjs';
 import { fetchAllRecords, fetchByIds, looksLikeRecord } from './nostr-fetch.mjs';
@@ -141,20 +141,16 @@ if (closing?.orderBlock) {
       const b = await fetchBlock(closing.orderBlock.hash);
       if (b.height !== closing.orderBlock.height) throw new Error(`the block is at height ${b.height}, not ${closing.orderBlock.height}`);
       if (b.timestamp !== closing.orderBlock.timestamp) throw new Error('the block time in the closing is not the block\'s');
-      if (opening && b.timestamp * 1000 < opening.instantMs) throw new Error('the block is older than the event: an order anyone could have aimed for');
-      // And it has to come LATER IN THE CHAIN than every block a challenge was derived from. The
-      // line above compares timestamps, and a block timestamp is not a clock: consensus only asks
-      // that it beat the median of the previous eleven and stay under two hours ahead of network
-      // time. So a block MINED BEFORE the instant can carry a timestamp after it, and naming that
-      // one would seed the order with a hash that already existed when the records were made —
-      // exactly what the seed exists to prevent. Heights cannot be post-dated: each record's own
-      // height is checked against the explorer in verify-challenge.mjs.
-      const alturas = rows.map((r) => r.bloque).filter(Number.isSafeInteger);
-      const maxAltura = alturas.length ? Math.max(...alturas) : null;
-      if (maxAltura !== null && b.height <= maxAltura) {
-        throw new Error(`the block is at height ${b.height}, not above the challenge's block (${maxAltura}): its hash already existed when the records were made`);
-      }
-      if (b.timestamp * 1000 > closing.closedAtMs + 2 * 3600_000) throw new Error('the block is from well after the closing');
+      // The rule itself lives in payout-rules.mjs, so the operator who picked this block and the
+      // donor who checks it apply the same one. It asks for a timestamp at or after the instant
+      // AND a height above every challenge block: a block timestamp is not a clock, so "after
+      // the instant" alone can be a block that already existed when the records were made.
+      const malo = orderBlockProblems(b, {
+        instantMs: opening ? opening.instantMs : null,
+        maxChallengeHeight: maxChallengeHeight(rows.map((r) => r.bloque)),
+        closedAtMs: closing.closedAtMs,
+      });
+      if (malo.length) throw new Error(malo[0]);
       orderSeed = closing.orderBlock.hash;
     } catch (e) { orderProblems.push('the block that decides the order of the cap does not hold up: ' + (e?.message || String(e))); }
   }

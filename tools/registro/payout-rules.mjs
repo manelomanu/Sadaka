@@ -28,6 +28,54 @@ export function classifyChain(chain, individualRootSpkiSha256) {
 }
 
 /**
+ * Is this block fit to seed the order of the cap? Pure, and the ONLY copy of the rule: the
+ * operator applies it when picking the tip to name in a closing (cerrar-evento.mjs) and the donor
+ * applies it to whatever the closing names (donante.mjs). Written once because a rule written
+ * twice is a rule that drifts, and a donor that refuses what the operator published means an
+ * event nobody can be paid for.
+ *
+ * What is asked, and why it is two things and not one:
+ *  - a timestamp at or after the event's instant, and
+ *  - a height strictly above every block a challenge of this event was derived from.
+ *
+ * A block timestamp is not a clock. Consensus asks only that it beat the median of the previous
+ * eleven and stay under about two hours ahead of network time, so a block mined BEFORE the
+ * instant can carry a timestamp after it — and seeding the order with a hash that already existed
+ * when the records were made is the one thing the seed exists to prevent. Heights cannot be
+ * post-dated, and each record's height is checked against the explorer when it is verified.
+ *
+ * Declared limit: a block mined shortly before the instant, already above the challenge block and
+ * post-dated past the instant, passes both. The challenge block is at most three hours older than
+ * the instant and usually minutes, so the window is narrow, not zero.
+ *
+ * @param block  { height, timestamp } as the explorer gives it (timestamp in seconds)
+ * @param instantMs           the event's instant, or null if unknown
+ * @param maxChallengeHeight  the highest challenge block of the event, or null if unknown
+ * @param closedAtMs          when the closing says it was made, or null not to check it
+ * @returns string[] — empty means the block can seed the order
+ */
+export function orderBlockProblems(block, { instantMs = null, maxChallengeHeight = null, closedAtMs = null } = {}) {
+  const p = [];
+  if (!block || !Number.isSafeInteger(block.height) || !Number.isSafeInteger(block.timestamp)) return ['the block is not a block'];
+  if (instantMs !== null && block.timestamp * 1000 < instantMs) {
+    p.push(`block ${block.height} is older than the event's instant: an order anyone could have aimed for`);
+  }
+  if (maxChallengeHeight !== null && block.height <= maxChallengeHeight) {
+    p.push(`block ${block.height} is not above the challenge's block (${maxChallengeHeight}): its hash already existed when the records were made`);
+  }
+  if (closedAtMs !== null && block.timestamp * 1000 > closedAtMs + 2 * 3600_000) {
+    p.push(`block ${block.height} is from well after the closing`);
+  }
+  return p;
+}
+
+/** The highest block any of these records derived its gestures from, or null if none say. */
+export const maxChallengeHeight = (alturas) => {
+  const h = (alturas || []).filter(Number.isSafeInteger);
+  return h.length ? Math.max(...h) : null;
+};
+
+/**
  * Marks duplicates and applies the cap. Mutates and returns the rows.
  *
  * The order is deterministic, so every donor reaches the same result whatever order the relays

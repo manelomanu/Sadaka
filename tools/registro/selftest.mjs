@@ -1,5 +1,5 @@
 // Self-test of the donor tool's rules that need no network:  node selftest.mjs
-import { applyPayoutRules } from './payout-rules.mjs';
+import { applyPayoutRules, orderBlockProblems, maxChallengeHeight } from './payout-rules.mjs';
 import { KIND } from './common.mjs';
 import { fetchAllRecords, looksLikeRecord } from './nostr-fetch.mjs';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -569,6 +569,32 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: KIND, created_at: t, tags: 
   check(checkClosingContent({ ...good, order_block: { hash: 'b'.repeat(64), height: 1, timestamp: 1, extra: 1 } }).length > 0, 'cap order: unknown fields in the block are refused');
   const { order_block, ...without } = good;
   check(checkClosingContent(without).length === 0, 'cap order: a closing from before this rule is still valid (it just cannot resist a grinder)');
+
+  // Which blocks may seed the order. The operator applies this when picking one and the donor
+  // when checking it, from the same function, so the two cannot drift apart.
+  const INST = 1_796_500_000_000, RETO = 978_932;        // instant, and the challenge's block
+  const seg = (ms) => Math.floor(ms / 1000);
+  const ok = (b) => orderBlockProblems(b, { instantMs: INST, maxChallengeHeight: RETO }).length === 0;
+  check(ok({ height: RETO + 1, timestamp: seg(INST) + 300 }), 'order block: later in the chain and after the instant is accepted');
+  check(ok({ height: RETO + 9, timestamp: seg(INST) + 300 }), 'order block: it need not be the very next block, only a later one');
+  check(ok({ height: RETO + 1, timestamp: seg(INST) }), 'order block: a block stamped exactly at the instant is accepted');
+  check(!ok({ height: RETO + 1, timestamp: seg(INST) - 1 }), 'order block: a timestamp before the instant is refused');
+  // The one this rule exists for: timestamps are not clocks, so a block MINED BEFORE the instant
+  // can carry a timestamp after it. Its hash already existed when the records were made, and
+  // seeding the order with it is what lets a leaked factory key take every place under the cap.
+  check(!ok({ height: RETO, timestamp: seg(INST) + 7200 }), 'order block: the challenge\'s own block is refused however late it claims to be');
+  check(!ok({ height: RETO - 1, timestamp: seg(INST) + 7200 }), 'order block: an earlier block post-dated past the instant is refused');
+  check(!ok({ height: RETO + 1, timestamp: 'luego' }), 'order block: something that is not a block is refused');
+  check(orderBlockProblems({ height: RETO + 1, timestamp: seg(INST) + 300 }, { instantMs: INST, maxChallengeHeight: RETO, closedAtMs: INST + 60_000 }).length === 0,
+    'order block: a block from just after the closing is accepted');
+  check(orderBlockProblems({ height: RETO + 1, timestamp: seg(INST) + 10 * 3600 }, { instantMs: INST, maxChallengeHeight: RETO, closedAtMs: INST + 60_000 }).length > 0,
+    'order block: a block from well after the closing is refused');
+  // Without the records' heights (an old closing, or nothing verified) the height rule cannot be
+  // applied and only the clock remains: weaker, but it must not crash or refuse everything.
+  check(orderBlockProblems({ height: 1, timestamp: seg(INST) + 300 }, { instantMs: INST, maxChallengeHeight: null }).length === 0,
+    'order block: with no challenge height known, only the instant is checked');
+  check(maxChallengeHeight([RETO, RETO - 5, null, 'x', undefined]) === RETO, 'order block: the highest challenge block is the one that counts');
+  check(maxChallengeHeight([]) === null && maxChallengeHeight(undefined) === null, 'order block: no heights at all means no height rule');
 }
 
 // ---------- a flood of junk cannot stop an event from being closed ----------
