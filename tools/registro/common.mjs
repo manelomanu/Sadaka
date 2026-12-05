@@ -55,6 +55,18 @@ export const MAX_PAYOUTS_PER_SHARED_KEY = 200;
 // Pilot: the operator's key. The same list is compiled into the app (SadakaConfig.kt).
 // Empty = no opening can be trusted, so nothing is paid.
 export const OPERATOR_PUBKEYS = ['ce1b66b74a83590a46f83d5ed8db99c8c75e61845c539d60cf3440bc5c9892b9'];
+// Oldest Android security patch a phone may run to be paid, as the chip reports it (YYYYMM, e.g.
+// 202501), or null for no limit. A chip that attests correctly can still sit on a system with
+// known holes; but a limit shuts out exactly the old phones people in a crisis are most likely to
+// have. No limit in the prototype: to be decided with pilot data (the donor tool prints the oldest
+// and newest patch among the verified phones).
+export const MIN_OS_PATCH_LEVEL = null;
+// Relays that must have answered before anything is paid. The share of each person is total ÷ N,
+// and N is whatever the relays returned: a single relay could hide records and so change who is
+// paid and how much. Records are merged across all the relays that answer; with fewer than this
+// many, paying is refused. (A donor who configures one relay of their own in SADAKA_RELAYS has
+// chosen to trust it.)
+export const MIN_RELAYS_TO_PAY = 2;
 // Google's list of revoked attestation certificates (leaked or compromised keys).
 export const REVOCATION_URL = 'https://android.googleapis.com/attestation/status';
 

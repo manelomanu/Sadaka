@@ -6,8 +6,9 @@
 //  - a record with missing fields or an old version must be rejected;
 //  - the policy must tell "our app" by its signing certificate, not by its name.
 import { checkPolicy } from './verify.mjs';
-import { verifyRtEntry, verifyRtChain, checkTranscriptShape, RT_SERVERS, agreeingTimes, compareWithOpening, deriveGestures, holds6 } from './verify-challenge.mjs';
-import { randomBytes } from 'node:crypto';
+import { verifyRtEntry, verifyRtChain, checkTranscriptShape, RT_SERVERS, agreeingTimes, compareWithOpening, deriveGestures, holds6,
+  gesturesFromSeed6, checkLocations, LOCATION_CHECKS, MAX_RECORD_VERSION } from './verify-challenge.mjs';
+import { randomBytes, createHash } from 'node:crypto';
 
 let failed = 0;
 const check = (cond, what) => { if (!cond) { failed++; console.error('FAIL  ' + what); } };
@@ -23,8 +24,8 @@ function msg(obj) {
   return Buffer.concat([head, ...tags.map((t) => obj[t])]);
 }
 const z = (n) => Buffer.alloc(n);
-const entry = ({ root = z(32), path = z(0), pubk = z(32), sig = z(64), midp = z(8) } = {}) => {
-  const req = msg({ NONC: z(32), PAD: z(8) });
+const entry = ({ root = z(32), path = z(0), pubk = z(32), sig = z(64), midp = z(8), nonce = z(32) } = {}) => {
+  const req = msg({ NONC: nonce, PAD: z(8) });
   const srep = msg({ ROOT: root, MIDP: midp, RADI: z(4) });
   const cert = msg({ DELE: msg({ PUBK: pubk, MINT: z(8), MAXT: z(8) }), SIG: sig });
   const resp = msg({ SREP: srep, CERT: cert, SIG: z(64), PATH: path, INDX: z(4) });
@@ -55,6 +56,13 @@ for (const [name, e] of Object.entries(malformed)) {
   check(r.times.length === 0 && r.problems.length > 0, 'a chain of junk entries yields no valid time');
   check(verifyRtChain('nope', null).problems.length > 0, 'a chain that is not a list is rejected');
   check(verifyRtChain(Array(1000).fill(entry()), null).problems.length > 0, 'an oversized chain is rejected');
+  // The same server twice is not two servers (second audit, H01). The second entry is correctly
+  // chained to the first, so the only thing wrong with this chain is the repetition.
+  const first = entry();
+  const second = entry({ nonce: createHash('sha512').update(Buffer.concat([Buffer.from(first.response, 'base64'), z(32)])).digest().subarray(0, 32) });
+  const twice = verifyRtChain([first, second], null);
+  check(twice.problems.some((p) => /appears twice/.test(p)) && !twice.problems.some((p) => /not chained/.test(p)), 'a chain that asks the same time server twice is rejected for that reason');
+  check(!verifyRtChain([first], null).problems.length, '(control) the same chain with that server once raises no problem of its own');
 }
 
 // ---------- shape and version of the record ----------
@@ -77,6 +85,9 @@ check(checkTranscriptShape({ ...good, duration_ms: NaN }).length > 0, 'a NaN dur
 check(checkTranscriptShape({ ...good, events: [{ gesture: 'IZQUIERDA' }] }).length > 0, 'a gesture event without timing is rejected');
 check(checkTranscriptShape({ ...good, loc_final: { resultado: 'DENTRO' } }).length > 0, 'a location without its time is rejected');
 check(checkTranscriptShape(null).length > 0 && checkTranscriptShape('x').length > 0, 'a record that is not an object is rejected');
+// A version this verifier has never seen is not read with the old rules (second audit, L01).
+check(checkTranscriptShape({ ...good, v: MAX_RECORD_VERSION + 1 }, { minVersion: 4 }).some((p) => /newer than this verifier/.test(p)), 'a record of a future version is rejected');
+check(checkTranscriptShape({ ...good, v: 2 ** 40 }, { minVersion: 4 }).length > 0 && checkTranscriptShape({ ...good, v: 6.5 }, { minVersion: 4 }).length > 0, 'an absurd or fractional version is rejected');
 
 // ---------- v5: the record is tied to the event opening ----------
 const zona = { lat_min_udeg: 41_300_000, lat_max_udeg: 41_500_000, lon_min_udeg: 2_000_000, lon_max_udeg: 2_300_000, pais: 'es' };
@@ -112,6 +123,13 @@ check(agree(T(100, 1), T(101, 1), T(300, 1), T(301, 1)) === '', 'time rule: two 
 check(agree(T(100, 5), T(108, 5), T(116, 5)) === '', 'time rule: a chain of overlaps is not agreement');
 check(agree(T(100, 5), T(108, 5), T(104, 1)) === '100,104,108', 'time rule: all three share a moment');
 check(agree() === '', 'time rule: no answers, no time');
+// Each server counts once (second audit, H01): answers that overlap are not agreement if they
+// come from the same server.
+const S = (server, mid, radi) => ({ server, mid, radi });
+check(agreeingTimes([S('a', 100, 1), S('a', 100, 1)]).length === 0, 'time rule: one server answering twice is not two servers');
+check(agreeingTimes([S('a', 100, 1), S('a', 101, 1), S('a', 102, 1)]).length === 0, 'time rule: one server answering three times is still one server');
+check(agreeingTimes([S('a', 100, 1), S('a', 100, 1), S('b', 100, 1)]).length === 0, 'time rule: a list with a repeated server gives no time, even next to another server');
+check(agreeingTimes([S('a', 100, 1), S('b', 100, 1)]).length === 2, 'time rule: two different servers that agree do give a time');
 
 // ---------- v6: gestures on three axes ----------
 {
@@ -124,6 +142,18 @@ check(agree() === '', 'time rule: no answers, no time');
       || !g.some((x) => ROLL.includes(x)) || !g.some((x) => PITCH.includes(x))) okShape = false;
   }
   check(okShape, 'v6 gestures: five, never the same twice in a row, always at least one roll and one screen-up/down');
+  // The same three guarantees for EVERY sequence the derivation can produce, not a sample
+  // (second audit, M03). The gestures depend on the seed only through seed[0] mod 5, seed[1..4]
+  // mod 4 and the low bit of seed[5]: 5 x 4^4 x 2 = 2560 cases cover them all.
+  let cases = 0, broken = 0; const distinct = new Set();
+  for (let a = 0; a < 5; a++) for (let b = 0; b < 4; b++) for (let c = 0; c < 4; c++) for (let d = 0; d < 4; d++) for (let e = 0; e < 4; e++) for (let bit = 0; bit < 2; bit++) {
+    const seed = Buffer.alloc(32); seed.set([a, b, c, d, e, bit]);
+    const g = gesturesFromSeed6(seed);
+    cases++; distinct.add(g.join(','));
+    if (g.length !== 5 || g.some((x) => !ALL.includes(x)) || g.some((x, k) => k > 0 && x === g[k - 1]) || !g.some((x) => ROLL.includes(x)) || !g.some((x) => PITCH.includes(x))) broken++;
+  }
+  check(cases === 2560 && broken === 0, `v6 gestures: all ${cases} possible derivations keep the three guarantees (${broken} broken)`);
+  check(distinct.size > 1000, `v6 gestures: plenty of different sequences (${distinct.size})`);
   check(seen.size === 5, 'v6 gestures: the five orientations all come up');
   check(JSON.stringify(deriveGestures('00'.repeat(32), Buffer.alloc(91, 7), 6)) === JSON.stringify(deriveGestures('00'.repeat(32), Buffer.alloc(91, 7), 6)), 'v6 gestures: the same block and key always give the same gestures');
   // No fixed position of the phone satisfies two different gestures.
@@ -141,6 +171,27 @@ check(agree() === '', 'time rule: no answers, no time');
   check(holds6('SUELO', ...lean(25)) && !holds6('DE PIE', ...lean(25)) && !holds6('SUELO', ...lean(10)) && holds6('DE PIE', ...lean(10)), 'v6 gestures: leaning 25° forward is SUELO, 10° is still DE PIE');
   check(!holds6('SUELO', ...lean(15)) && !holds6('DE PIE', ...lean(15)), 'v6 gestures: between the two there is a gap where neither counts');
   check(!holds6('SUELO', 4.5, 7, -4.5), 'v6 gestures: SUELO does not count while the phone is rolled to a side');
+}
+
+// ---------- location: the verdict must be backed by its checks (second audit, M01) ----------
+{
+  const allYes = Object.fromEntries(LOCATION_CHECKS.map((k) => [k, 'SI']));
+  const L = (over = {}, checks = { ...allYes, pais_operador: 'SI' }) => ({ comprobaciones: checks, resultado: 'DENTRO', hora_ms: good.instant_ms + 1000, compromiso_datos: 'ab'.repeat(32), ...over });
+  const rec = (inicio, final = L({ hora_ms: good.instant_ms + 50_000 }), z = zona) => ({ v: 6, instant_ms: good.instant_ms, zona: z, loc_inicio: inicio, loc_final: final });
+  const bad = (t) => checkLocations(t).problems;
+  check(bad(rec(L())).length === 0, 'location: DENTRO with every check passed is accepted');
+  check(bad(rec(L({}, { ...allYes, pais_operador: 'SI', gps_en_zona: 'NO' }))).some((p) => /failed checks/.test(p)), 'location: DENTRO with a failed check (outside the zone) is rejected');
+  check(bad(rec(L({}, { ...allYes, pais_operador: 'SI', gps_no_simulado: 'NO' }))).length > 0, 'location: DENTRO with a simulated GPS is rejected');
+  check(bad(rec(L({}, { ...allYes, pais_operador: 'SI', red_coincide: 'SIN DATO' }))).length > 0, 'location: DENTRO with a check that has no data is rejected');
+  check(bad(rec(L({}, {}))).some((p) => /without the checks/.test(p)), 'location: DENTRO with no checks at all is rejected');
+  check(bad(rec(L({ comprobaciones: undefined }))).length > 0 && bad(rec(L({ comprobaciones: ['SI'] }))).length > 0 && bad(rec(L({ comprobaciones: 'SI' }))).length > 0, 'location: DENTRO with a missing or malformed list of checks is rejected');
+  for (const k of LOCATION_CHECKS) { const c = { ...allYes, pais_operador: 'SI' }; delete c[k]; check(bad(rec(L({}, c))).length > 0, `location: DENTRO without the check ${k} is rejected`); }
+  check(bad(rec(L({}, allYes))).some((p) => /pais_operador/.test(p)), 'location: the country check is required when the event names a country');
+  check(bad(rec(L({}, allYes), L({ hora_ms: good.instant_ms + 50_000 }, allYes), { ...zona, pais: '' })).length === 0, 'location: no country in the event, no country check required');
+  check(bad(rec(L(), L({ hora_ms: good.instant_ms + 50_000 }, { ...allYes, pais_operador: 'NO' }))).length > 0, 'location: the verdict at the END is held to the same rule');
+  check(bad(rec(L({ resultado: 'DUDOSO' }))).length > 0 && bad(rec(L({ resultado: 'RECHAZADO' }))).length > 0 && bad(rec(undefined)).length > 0, 'location: any verdict other than DENTRO, or none, is rejected');
+  check(bad(rec(L({ compromiso_datos: 'xyz' }))).length > 0 && bad(rec(L({ hora_ms: good.instant_ms - 61_000 }))).length > 0, 'location: no data commitment, or taken outside the challenge, is rejected');
+  check(bad(rec(L({ hora_ms: good.instant_ms + 60_000 }))).some((p) => /impossible order/.test(p)), 'location: the end before the start is rejected');
 }
 
 // ---------- policy: "our app" ----------
@@ -171,4 +222,4 @@ check(checkPolicy(kd({ sig: 'c29tZW9uZS1lbHNlcy1jZXJ0aWZpY2F0ZQ==' }), { ...poli
 }
 
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
-console.log('SELF-TEST OK: malformed time answers, record shape and version, event opening, time rule, app identity');
+console.log('SELF-TEST OK: malformed time answers, record shape and version, event opening, time rule, gestures, location checks, app identity');

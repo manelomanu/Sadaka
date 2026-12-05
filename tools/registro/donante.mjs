@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { newPool } from './nostr-pool.mjs';
 import { verifyEvent } from 'nostr-tools/pure';
 import { RELAYS, KIND, eventTag, arg, BOOT_KEYS_B64, APP_PACKAGE, APP_SIGNATURE_DIGESTS_B64, APP_MIN_VERSION, MIN_RECORD_VERSION, REVOCATION_URL,
-  INDIVIDUAL_KEY_ROOT_SPKI_SHA256, MAX_PAYOUTS_PER_SHARED_KEY, OPERATOR_PUBKEYS } from './common.mjs';
+  INDIVIDUAL_KEY_ROOT_SPKI_SHA256, MAX_PAYOUTS_PER_SHARED_KEY, OPERATOR_PUBKEYS, MIN_OS_PATCH_LEVEL, MIN_RELAYS_TO_PAY } from './common.mjs';
 import { classifyChain, applyPayoutRules } from './payout-rules.mjs';
 import { pickOpening, openingD } from './opening.mjs';
 import { fetchAllRecords, looksLikeRecord } from './nostr-fetch.mjs';
@@ -80,6 +80,9 @@ const reached = fetched.stats.filter((s) => !s.error).length;
 if (reached === 0) console.log('⚠️  No relay could be reached: this is NOT "no records", it is "could not look". Check the connection.');
 else if (reached < RELAYS.length) console.log(`(${reached} of ${RELAYS.length} relays answered; records published only on the others are not seen)`);
 const uniq = fetched.events;
+// Relays can hide records, never forge them. What they returned is merged; a relay holding
+// fewer than the merged set is missing some (or hiding them), and it is said.
+for (const s of fetched.stats) if (!s.error && s.held < uniq.length) console.log(`(${s.relay} returned ${s.held} of the ${uniq.length} entries found; the others cover for it)`);
 console.log(`Event "${show(event)}": ${uniq.length} records found on Nostr` + (fetched.dropped ? ` (${fetched.dropped} ignored: not records of this event)` : '') + '\n');
 
 const rows = [];
@@ -101,8 +104,9 @@ for (const ev of uniq) {
     // 1) the phone: authentic chip, our app, verified boot, mandatory fingerprint
     const a = verifyAttestation(c.chain_pem, { roots, revoked, at: new Date(t.instant_ms),
       policy: { packageName: APP_PACKAGE, signatureDigestsB64: APP_SIGNATURE_DIGESTS_B64, minAppVersion: APP_MIN_VERSION,
-        requireBiometric: true, biometricOnly: true, requireAuthPerUse: true, allowedBootKeysB64: BOOT_KEYS_B64 } });
+        requireBiometric: true, biometricOnly: true, requireAuthPerUse: true, allowedBootKeysB64: BOOT_KEYS_B64, minOsPatchLevel: MIN_OS_PATCH_LEVEL } });
     row.problems.push(...a.problems.map((p) => 'chip: ' + p));
+    row.patch = a.keyDescription?.hardwareEnforced?.osPatchLevel ?? null;
     // 2) the challenge: person, time, gestures, location
     const r = await verifyChallenge(d, { online: online || ejecutar, strictBlock: ejecutar, minVersion: MIN_RECORD_VERSION, opening });
     row.problems.push(...r.problems);
@@ -136,6 +140,10 @@ if (junk && !verbose) console.log(`(${junk} entries could not be read as records
 const pay = rows.filter((r) => r.ok);
 console.log(`\nVerified, to be paid: ${pay.length}`);
 pay.forEach((r) => console.log(`  ${show(r.cobro, 120)}`));
+{ // Data for the patch-level policy (MIN_OS_PATCH_LEVEL in common.mjs): how old the verified phones' systems are.
+  const patches = pay.map((r) => r.patch).filter((p) => Number.isSafeInteger(p)).sort((a, b) => a - b);
+  if (patches.length) console.log(`Android security patch of the verified phones: oldest ${patches[0]}, newest ${patches.at(-1)}` + (patches.length < pay.length ? ` (${pay.length - patches.length} do not report it)` : ''));
+}
 
 // --- Payment v1: direct promise, non-custodial (pagos.mjs). YOUR wallet pays over NWC; this tool touches no funds. ---
 if (totalSats > 0 && pay.length > 0) {
@@ -154,6 +162,7 @@ if (totalSats > 0 && pay.length > 0) {
   if (!revoked) blockers.push("Google's revocation list could not be downloaded");
   if (!APP_SIGNATURE_DIGESTS_B64.length) blockers.push('no app signature is configured (APP_SIGNATURE_DIGESTS_B64 in common.mjs)');
   if (reached === 0) blockers.push('no relay could be reached');
+  else if (reached < Math.min(MIN_RELAYS_TO_PAY, RELAYS.length)) blockers.push(`only ${reached} of ${RELAYS.length} relays answered: a single relay could be hiding records, which changes who is paid and how much. Try again, or check with netcheck.mjs`);
   if (blockers.length) {
     console.log('\nNOT PAYING:'); blockers.forEach((b) => console.log('  - ' + b));
     process.exit(1);

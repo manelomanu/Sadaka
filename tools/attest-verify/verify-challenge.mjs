@@ -104,6 +104,7 @@ export function verifyRtChain(arr, bind) {
   const problems = [], times = [], discarded = [];
   if (!Array.isArray(arr) || arr.length > MAX_RT_ENTRIES) return { problems: ['malformed list of time responses'], times, discarded };
   let prev = null;
+  const answered = new Set();
   for (const e of arr) {
     let nonce = null, expected = null;
     try {
@@ -114,6 +115,10 @@ export function verifyRtChain(arr, bind) {
     if (!nonce || !expected || !nonce.equals(expected)) { problems.push(`${String(e?.server).slice(0, 32)}: nonce not chained`); continue; }
     if (!e.response) continue;
     prev = Buffer.from(e.response, 'base64'); // the phone chains with any response received
+    // Each server is asked once (the app does exactly that). A second answer from the same
+    // server is not a second opinion: it would let ONE server pass for two that agree.
+    if (answered.has(e.server)) { problems.push(`${String(e.server).slice(0, 32)}: the same time server appears twice`); continue; }
+    answered.add(e.server);
     const r = verifyRtEntry(e);
     // An invalid response is discarded as if the server had not answered (a minimum of valid ones is required separately).
     if (!r.ok) { discarded.push(`${e.server} (${r.problems.join(', ')})`); continue; }
@@ -142,10 +147,13 @@ export function compareWithOpening(t, o) {
  * The rule for trusting a time (decided 2026-12-05): it counts only if at least two different
  * servers agree, i.e. their intervals [mid-radi, mid+radi] overlap. A server that disagrees with
  * the rest is ignored. If the answers split into rival groups of the same size, nobody can tell
- * which is right and the result is empty. Same rule as the app (Roughtime.java, agreeing()).
+ * which is right and the result is empty. Each server counts once: a list where the same server
+ * appears twice gives no time at all. Same rule as the app (Roughtime.java, agreeing()).
  * Returns the largest group of agreeing servers (at least 2), or [].
  */
 export function agreeingTimes(times) {
+  // "Two servers" means two different servers: with a repeated one there is nothing to count.
+  if (new Set(times.map((t) => t.server)).size !== times.length) return [];
   let best = [], tie = false;
   const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
   // Intervals that pairwise overlap share a point, and the left end of one of them is such a point.
@@ -163,22 +171,39 @@ const NAMES = ['IZQUIERDA', 'DERECHA', 'DE PIE', 'PLANO'];
 // Same rules as the app (tools/android-probe/Challenge.java).
 const NAMES6 = ['IZQUIERDA', 'DERECHA', 'DE PIE', 'TECHO', 'SUELO'];
 const LIMITS = { lateMs: 10_000, durationMs: 40_000, holdMs: 700 };
+// What the app checks before it says a location is inside the zone (MainActivity.kt, computeLoc):
+// a GPS fix, inside the zone, not simulated; a network fix, not simulated, that agrees with the
+// GPS and is not a copy of it. Plus the mobile network's country when the opening names one.
+export const LOCATION_CHECKS = ['gps', 'gps_en_zona', 'gps_no_simulado', 'red_no_simulada', 'red_coincide', 'red_independiente'];
+// The newest record version this verifier knows how to check. A record that declares a later
+// one was made under rules this code has never seen: it is rejected, not read with old rules.
+export const MAX_RECORD_VERSION = 6;
 
 const sha256 = (b) => createHash('sha256').update(b).digest();
 const int = (x) => Number.isSafeInteger(x);
 
+/**
+ * v6 gestures from the 32-byte seed. Three guarantees, for EVERY seed (selftest.mjs walks all
+ * the sequences this can produce): five gestures, never the same twice in a row, and at least
+ * one roll (IZQUIERDA/DERECHA) and one screen-up/down (TECHO/SUELO).
+ * Why replacing the middle gesture breaks nothing: the two replacements cannot both apply (that
+ * would need five times "DE PIE", which cannot repeat); the replaced gesture's neighbours are of
+ * another kind, so nothing ends up repeated; and the first two gestures differ, so between them
+ * they already hold the kind that is not being added.
+ */
+export function gesturesFromSeed6(seed) {
+  const g = [seed[0] % 5];
+  for (let k = 1; k < 5; k++) g.push((g[k - 1] + 1 + (seed[k] % 4)) % 5); // never the same twice in a row
+  if (!g.some((x) => x >= 3)) g[2] = 3 + (seed[5] & 1);
+  if (!g.some((x) => x <= 1)) g[2] = seed[5] & 1;
+  const out = g.map((x) => NAMES6[x]);
+  out.diags = [0, 1, 2, 3, 4].map((i) => seed[8 + i] & 1);
+  return out;
+}
+
 export function deriveGestures(blockHash, pubDer, v = 1) {
   const seed = sha256(Buffer.concat([Buffer.from(blockHash, 'utf8'), pubDer]));
-  if (v >= 6) {
-    const g = [seed[0] % 5];
-    for (let k = 1; k < 5; k++) g.push((g[k - 1] + 1 + (seed[k] % 4)) % 5); // never the same twice in a row
-    // Every challenge has at least one roll and one screen-up/down (see Challenge.java).
-    if (!g.some((x) => x >= 3)) g[2] = 3 + (seed[5] & 1);
-    if (!g.some((x) => x <= 1)) g[2] = seed[5] & 1;
-    const out = g.map((x) => NAMES6[x]);
-    out.diags = [0, 1, 2, 3, 4].map((i) => seed[8 + i] & 1);
-    return out;
-  }
+  if (v >= 6) return gesturesFromSeed6(seed);
   if (v >= 3) { // v3: no PLANO, and one diagonal of circles per gesture
     let prev = seed[0] % 3;
     const g = [NAMES[prev]];
@@ -215,6 +240,7 @@ export function checkTranscriptShape(t, { minVersion = 1 } = {}) {
   if (!t || typeof t !== 'object') return ['record is not an object'];
   const v = t.v === undefined ? 1 : t.v; // the first records carried no version field
   if (!int(v) || v < 1) problems.push('bad record version');
+  else if (v > MAX_RECORD_VERSION) problems.push(`record version ${v} is newer than this verifier understands (${MAX_RECORD_VERSION}): update the tool`);
   else if (v < minVersion) problems.push(`record version ${v} is older than the minimum accepted (${minVersion})`);
   for (const k of ['instant_ms', 'late_ms', 'duration_ms']) if (!int(t[k])) problems.push(`field ${k} missing or not an integer`);
   for (const k of ['pubkey', 'block_hash', 'start_sig']) if (typeof t[k] !== 'string') problems.push(`field ${k} missing`);
@@ -235,6 +261,37 @@ export function checkTranscriptShape(t, { minVersion = 1 } = {}) {
     if (L && (typeof L !== 'object' || !int(L.hora_ms) || typeof L.resultado !== 'string')) problems.push(`malformed location (${k})`);
   }
   return problems;
+}
+
+/**
+ * The two location verdicts of a record (at the start and at the end of the challenge). They are
+ * computed on the attested phone and signed in the record; what is checked here is that each one
+ * is complete and consistent, and taken during the challenge. Returns { problems, notes }.
+ */
+export function checkLocations(t) {
+  const problems = [], notes = [];
+  const inst = t.instant_ms;
+  for (const [name, L] of [['start', t.loc_inicio], ['end', t.loc_final]]) {
+    if (!L) { problems.push(`location at ${name} missing`); continue; }
+    const checks = L.comprobaciones && typeof L.comprobaciones === 'object' && !Array.isArray(L.comprobaciones) ? L.comprobaciones : {};
+    const bad = Object.entries(checks).filter(([, v]) => v !== 'SI').map(([k, v]) => `${String(k).slice(0, 32)}=${String(v).slice(0, 16)}`);
+    notes.push(`location at ${name}: ${L.resultado}${bad.length ? ' (' + bad.join(', ') + ')' : ''}`);
+    if (L.resultado !== 'DENTRO') problems.push(`location at ${name}: ${L.resultado}`);
+    else {
+      // The verdict alone is not taken on trust: every check behind it must be there and passed.
+      // (The app says DENTRO only with all of them at SI; this holds it to that.)
+      if (bad.length) problems.push(`location at ${name}: says DENTRO with failed checks (${bad.join(', ')})`);
+      if (t.v >= 5) {
+        const required = [...LOCATION_CHECKS, ...((t.zona || {}).pais ? ['pais_operador'] : [])];
+        const missing = required.filter((k) => !Object.hasOwn(checks, k));
+        if (missing.length) problems.push(`location at ${name}: says DENTRO without the checks ${missing.join(', ')}`);
+      }
+    }
+    if (!/^[0-9a-f]{64}$/.test(L.compromiso_datos || '')) problems.push(`location at ${name}: no data commitment`);
+    if (L.hora_ms < inst - 60_000 || L.hora_ms > inst + 120_000) problems.push(`location at ${name} taken outside the challenge window`);
+  }
+  if (t.loc_inicio && t.loc_final && t.loc_inicio.hora_ms > t.loc_final.hora_ms) problems.push('locations in an impossible order');
+  return { problems, notes };
 }
 
 // One lookup per block, shared by all the records of an event.
@@ -382,16 +439,8 @@ export async function verifyChallenge(dir, { online = false, strictBlock = false
       if (int(z.lat_min_udeg)) notes.push(`zone: ${z.lat_min_udeg / 1e6}..${z.lat_max_udeg / 1e6} N, ${z.lon_min_udeg / 1e6}..${z.lon_max_udeg / 1e6} E, country ${z.pais || '(not checked)'}`);
     } else if (typeof z.lat !== 'number' || typeof z.lon !== 'number' || !z.radio_m) problems.push('event zone missing');
     else notes.push(`zone: radius ${z.radio_m / 1000} km, country ${z.pais || '?'}`);
-    const inst = t.instant_ms;
-    for (const [name, L] of [['start', t.loc_inicio], ['end', t.loc_final]]) {
-      if (!L) { problems.push(`location at ${name} missing`); continue; }
-      const bad = Object.entries(L.comprobaciones || {}).filter(([, v]) => v !== 'SI').map(([k, v]) => `${k}=${v}`);
-      notes.push(`location at ${name}: ${L.resultado}${bad.length ? ' (' + bad.join(', ') + ')' : ''}`);
-      if (L.resultado !== 'DENTRO') problems.push(`location at ${name}: ${L.resultado}`);
-      if (!/^[0-9a-f]{64}$/.test(L.compromiso_datos || '')) problems.push(`location at ${name}: no data commitment`);
-      if (L.hora_ms < inst - 60_000 || L.hora_ms > inst + 120_000) problems.push(`location at ${name} taken outside the challenge window`);
-    }
-    if (t.loc_inicio && t.loc_final && t.loc_inicio.hora_ms > t.loc_final.hora_ms) problems.push('locations in an impossible order');
+    const loc = checkLocations(t);
+    problems.push(...loc.problems); notes.push(...loc.notes);
   }
 
   // 6) block

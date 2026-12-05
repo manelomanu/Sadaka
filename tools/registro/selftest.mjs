@@ -13,7 +13,9 @@ import { show } from './safe-text.mjs';
 import { parseOpening, pickOpening, openingD, OPENING_TAG, madridToMs } from './opening.mjs';
 import { newPool } from './nostr-pool.mjs';
 import { startTestRelay } from './test-relay.mjs';
-import { nwcPagar, testInvoice } from './pagos.mjs';
+import { nwcPagar, testInvoice, requestJson, resolverCobro } from './pagos.mjs';
+import http from 'node:http';
+import { gzipSync } from 'node:zlib';
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import { encrypt, decrypt } from 'nostr-tools/nip04';
 
@@ -84,6 +86,15 @@ const ev = (i, t) => ({ id: 'id' + i, created_at: t, content: '{}' });
   const pool = { async querySync(relays, f) { if (relays[0] === 'down') throw new Error('down'); return good.querySync(relays, f); } };
   const { events, stats } = await fetchAllRecords(pool, ['down', 'ok'], {});
   check(events.length === 2 && stats[0].error === 'down', 'paging: a relay that fails does not stop the others');
+}
+{
+  // A relay that hides records: the merge across relays covers for it, and it shows in the counts.
+  const full = Array.from({ length: 100 }, (_, i) => ev(i, 20_000 + i));
+  const pool = { async querySync(relays, f) { return fakeRelay(relays[0] === 'honest' ? full : full.slice(0, 10), 40).querySync(relays, f); } };
+  const { events, stats } = await fetchAllRecords(pool, ['censor', 'honest'], {});
+  check(events.length === 100 && stats[0].held === 10 && stats[1].held === 100, 'relays: one that returns 10 of 100 records does not hide the other 90, and its count says so');
+  const { stats: st2 } = await fetchAllRecords(pool, ['honest', 'censor'], {});
+  check(st2[0].held === 100 && st2[1].held === 10 && st2[1].got === 0, 'relays: the count of what each relay holds does not depend on the order they are asked in');
 }
 {
   const endless = { n: 0, async querySync() { this.n++; return [ev('x' + this.n, 1_000_000 - this.n)]; } };
@@ -187,6 +198,8 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: 30078, created_at: t, tags:
       const req = JSON.parse(await decrypt(walletSk, clientPub, e.content)); seen.push(req);
       if (mode === 'silent') return;
       const body = mode === 'pay' ? { result_type: 'pay_invoice', result: { preimage: 'ab'.repeat(32) } }
+        : mode === 'wrong-proof' ? { result_type: 'pay_invoice', result: { preimage: 'cd'.repeat(32) } }
+        : mode === 'no-proof' ? { result_type: 'pay_invoice', result: {} }
         : mode === 'refuse' ? { result_type: 'pay_invoice', error: { code: 'INSUFFICIENT_BALANCE', message: 'not enough funds' } }
         : null;
       const content = body ? await encrypt(walletSk, clientPub, JSON.stringify(body)) : 'garbage';
@@ -199,6 +212,11 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: 30078, created_at: t, tags:
 
   let r = await attempt(relay.url, { timeoutMs: 5000 });
   check(r.res?.preimage === 'ab'.repeat(32) && seen.at(-1)?.method === 'pay_invoice' && seen.at(-1)?.params.invoice === inv, 'NWC: a payment the wallet confirms returns its preimage');
+  // "Paid" must come with the proof: the preimage of THIS invoice (second audit, M04).
+  mode = 'wrong-proof'; r = await attempt(relay.url, { timeoutMs: 5000 });
+  check(r.err?.uncertain === true && /not the one of this invoice/.test(r.err.message), 'NWC: "paid" with a preimage that is not this invoice\'s is reported as UNKNOWN, not as paid');
+  mode = 'no-proof'; r = await attempt(relay.url, { timeoutMs: 5000 });
+  check(r.err?.uncertain === true, 'NWC: "paid" without any preimage is reported as UNKNOWN, not as paid');
   mode = 'refuse'; r = await attempt(relay.url, { timeoutMs: 5000 });
   check(r.err && !r.err.uncertain && /not enough funds/.test(r.err.message), 'NWC: a payment the wallet refuses is a plain failure (safe to retry)');
   mode = 'silent'; r = await attempt(relay.url, { timeoutMs: 800 });
@@ -211,6 +229,86 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: 30078, created_at: t, tags:
   mode = 'pay'; r = await (async () => { try { return { res: await nwcPagar(nwc(relay.url), { bolt11: inv, amountMsats: 22_000 }, { timeoutMs: 2000 }) }; } catch (e) { return { err: e }; } })();
   check(r.err && !r.err.uncertain && seen.length === before, 'NWC: an invoice for another amount never reaches the wallet');
   wsub.close(); wpool.close([relay.url]); await relay.close();
+}
+
+// ---------- asking the recipient's payment server: a stranger's server ----------
+// A stand-in server on 127.0.0.1. The transport is plain http and the address check is relaxed
+// ONLY through the test hooks of requestJson; the code path (one lookup, bound to the socket) is the real one.
+{
+  const metadata = JSON.stringify([['text/plain', 'Sadaka'], ['text/identifier', 'ana@pay.example.org']]);
+  const hashOf = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
+  let invoiceFor = (amount) => testInvoice(`lnbc${amount / 100}n`, false, { descriptionHash: hashOf(metadata) });
+  const hits = [];
+  const srv = createServer((req, res) => {
+    hits.push(req.headers.host + req.url);
+    const u = new URL(req.url, 'http://x');
+    const json = (o, headers = {}) => { res.writeHead(200, { 'content-type': 'application/json', ...headers }); res.end(typeof o === 'string' || Buffer.isBuffer(o) ? o : JSON.stringify(o)); };
+    if (u.pathname === '/.well-known/lnurlp/ana') return json({ tag: 'payRequest', callback: 'https://cb.example.org/pay', minSendable: 1000, maxSendable: 10_000_000, metadata });
+    if (u.pathname === '/.well-known/lnurlp/nometa') return json({ tag: 'payRequest', callback: 'https://cb.example.org/pay', minSendable: 1000, maxSendable: 10_000_000 });
+    if (u.pathname === '/pay') return json({ pr: invoiceFor(Number(u.searchParams.get('amount'))) });
+    if (u.pathname === '/redirect') { res.writeHead(302, { location: 'https://internal.example.org/secret' }); return res.end(); }
+    if (u.pathname === '/huge') return json('{"x":"' + 'y'.repeat(200_000) + '"}');
+    if (u.pathname === '/bomb') return json(gzipSync(Buffer.from('{"x":"' + 'y'.repeat(5_000_000) + '"}')), { 'content-encoding': 'gzip' });
+    if (u.pathname === '/gzip') return json(gzipSync(Buffer.from('{"ok":true}')), { 'content-encoding': 'gzip' });
+    if (u.pathname === '/text') return json('hello');
+    if (u.pathname === '/array') return json('[1,2]');
+    if (u.pathname === '/slow') return; // never answers
+    res.writeHead(404); res.end();
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  const local = [{ address: '127.0.0.1', family: 4 }];
+  let lookups = 0;
+  const hooks = (over = {}) => ({ transport: http, port, isBlocked: () => false, resolve: async () => { lookups++; return local; }, ...over });
+  const tryJson = async (path, h = hooks()) => { try { return { doc: await requestJson('https://pay.example.org' + path, h) }; } catch (e) { return { err: e }; } };
+
+  // One name lookup per request, and it is the connection's own (second audit, H02).
+  lookups = 0; let r = await tryJson('/gzip');
+  check(r.doc?.ok === true && lookups === 1, `payment server: one request makes exactly one name lookup (made ${lookups})`);
+  // DNS rebinding: a public address on the first lookup, a private one from then on. There is no second lookup to poison.
+  let n = 0; hits.length = 0;
+  const rebinding = hooks({ isBlocked: (ip) => ip !== '127.0.0.1', resolve: async () => (n++ === 0 ? local : [{ address: '10.0.0.5', family: 4 }]) });
+  r = await tryJson('/gzip', rebinding);
+  check(r.doc?.ok === true && n === 1 && hits.length === 1, 'payment server: the socket connects to the address that was checked; a name that changes afterwards is never asked again');
+  r = await tryJson('/gzip', rebinding);
+  check(r.err && /private address/.test(r.err.message) && hits.length === 1, 'payment server: once the name points to a private address the request is refused before connecting');
+  // With the real address check, a name that resolves to this machine is refused and the server sees nothing.
+  hits.length = 0; r = await tryJson('/gzip', { transport: http, port, resolve: async () => local });
+  check(r.err && /private address/.test(r.err.message) && hits.length === 0, 'payment server: a name that resolves to 127.0.0.1 is refused, and nothing reaches the local port');
+  r = await tryJson('/gzip', { transport: http, port, resolve: async () => [{ address: '93.184.216.34', family: 4 }, { address: '192.168.1.10', family: 4 }] });
+  check(r.err && /private address/.test(r.err.message) && hits.length === 0, 'payment server: one private address among public ones is enough to refuse');
+  // A hostile or broken server.
+  r = await tryJson('/redirect'); check(r.err && /redirect/.test(r.err.message), 'payment server: a redirect is not followed');
+  r = await tryJson('/huge'); check(r.err && /too large/.test(r.err.message), 'payment server: an oversized answer is cut off');
+  r = await tryJson('/bomb'); check(r.err && /too large/.test(r.err.message), 'payment server: a small answer that unpacks into a huge one is refused');
+  r = await tryJson('/text'); check(!!r.err, 'payment server: an answer that is not JSON is refused');
+  r = await tryJson('/array'); check(r.err && /unexpected/.test(r.err.message), 'payment server: JSON that is not an object is refused');
+  r = await tryJson('/nothing'); check(r.err && /HTTP 404/.test(r.err.message), 'payment server: an error status is reported');
+  const t0 = Date.now(); r = await tryJson('/slow', hooks({ timeoutMs: 400 }));
+  check(r.err && /in time/.test(r.err.message) && Date.now() - t0 < 3000, 'payment server: a server that never answers is given up on');
+  for (const bad of ['http://pay.example.org/x', 'https://pay.example.org:8443/x', 'https://user:pw@pay.example.org/x', 'https://127.0.0.1/x', 'https://localhost/x', 'https://[::1]/x']) {
+    let threw = false; try { await requestJson(bad, hooks()); } catch { threw = true; }
+    check(threw, `payment server: ${bad} is never requested`);
+  }
+
+  // The whole LNURL-pay exchange: the invoice must be for the amount AND tied to this address (second audit, H04).
+  const pay = async (addr = 'ana@pay.example.org') => { try { return { dest: await resolverCobro(addr, 21_000, hooks()) }; } catch (e) { return { err: e }; } };
+  hits.length = 0; r = await pay();
+  check(typeof r.dest?.bolt11 === 'string' && hits.length === 2 && hits[0].startsWith('pay.example.org/') && hits[1].startsWith('cb.example.org/pay?amount=21000'), 'LNURL: a well-behaved server yields an invoice (address looked up, then its callback asked for the exact amount)');
+  invoiceFor = (amount) => testInvoice(`lnbc${amount / 100}n`, false, { descriptionHash: hashOf(metadata + ' ') });
+  r = await pay(); check(r.err && /description hash that is not/.test(r.err.message), 'LNURL: an invoice whose description hash is present but wrong is refused');
+  invoiceFor = (amount) => testInvoice(`lnbc${amount / 100}n`, false, { description: 'Wallet of Satoshi: ana' });
+  r = await pay(); check(typeof r.dest?.bolt11 === 'string', 'LNURL: an invoice with a plain text description and no hash (e.g. Wallet of Satoshi) is accepted');
+  invoiceFor = (amount) => testInvoice(`lnbc${amount / 100}n`);
+  r = await pay(); check(typeof r.dest?.bolt11 === 'string', 'LNURL: an invoice with neither hash nor description is accepted (the amount and the proof of payment still bind it)');
+  invoiceFor = (amount) => testInvoice(`lnbc${amount / 100 + 1}n`, false, { descriptionHash: hashOf(metadata) });
+  r = await pay(); check(r.err && /msat of the split/.test(r.err.message), 'LNURL: an invoice for another amount is refused');
+  invoiceFor = () => 'not an invoice';
+  r = await pay(); check(!!r.err, 'LNURL: something that is not an invoice is refused');
+  invoiceFor = (amount) => testInvoice(`lnbc${amount / 100}n`, false, { descriptionHash: hashOf(metadata) });
+  r = await pay('nometa@pay.example.org'); check(r.err && /no description/.test(r.err.message), 'LNURL: a server that describes no payment is refused');
+  r = await pay(); check(typeof r.dest?.bolt11 === 'string', '(control) the well-behaved server still works at the end');
+  srv.closeAllConnections?.(); await new Promise((res) => srv.close(res));
 }
 
 // ---------- the paying loop: nobody twice, unknown outcomes, receipts on disk ----------
@@ -293,5 +391,5 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: 30078, created_at: t, tags:
 }
 
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
-console.log('SELF-TEST OK: payout rules, relay paging, a relay that is down, paying over NWC (confirmed / refused / unknown), the paying loop (nobody twice), OpenTimestamps sealing, and the event opening');
+console.log('SELF-TEST OK: payout rules, relay paging, a relay that is down, the recipient\'s payment server (bound connection, LNURL), paying over NWC (confirmed with proof / refused / unknown), the paying loop (nobody twice), OpenTimestamps sealing, and the event opening');
 process.exit(0);

@@ -13,3 +13,16 @@
 **LNURLcash** (donor commitment layer, under study): its author considers it viable ("like a DLC; the verifier is the oracle"). k-of-n via **MuSig2** (one Taproot leaf per subset of k oracles) or **FROST** (native threshold). Pending: confirm the contract can express "total ÷ N", not just "pay whoever the oracle signs". (Correction vs the old doc: LNURLcash is **not** rejected; in v2 it is the preferred donor-commitment path.)
 
 Wallets with BOLT12 (Nov 2026): Phoenix yes (first receipt opens a channel, ~1% + mining). Breez SDK receives in its Liquid version. Spark/WoS unconfirmed.
+
+## What the v1 donor tool checks about a payment, and what it cannot
+
+`tools/registro/pagos.mjs`, when the payout address is a Lightning address:
+
+- The invoice is for exactly the person's share. It is checked when it arrives and again right before the wallet is asked to pay.
+- If the invoice carries a description hash (LNURL-pay, LUD-06), it must be the hash of this address's metadata, which ties the invoice to the request. Wallets that instead put a plain text description (Wallet of Satoshi among them), as BOLT11 allows, are accepted: there is no hash to check, and the amount and the proof of payment still bind the invoice.
+- The request to the recipient's server goes over one connection to a public address that was checked, with no redirects and a size limit.
+- "Paid" counts only with the preimage of that invoice's payment hash. Any other answer from the wallet is recorded as unknown and is never repeated blindly.
+
+**What it cannot check: where the provider sends the money.** A Lightning address is served by the recipient's wallet provider, and that server writes the invoice. A dishonest or compromised provider can issue an invoice that pays itself, and nothing in the invoice would show it. The person chooses that provider and trusts it, as with any hosted wallet. Sadaka adds no trust of its own here, but it cannot remove this one.
+
+A BOLT12 offer removes that trust, because the offer names the node that must sign the invoice. But the tool hands an offer to the wallet as it is and cannot inspect the invoice the wallet then receives: for offers, the exact amount and the proof of payment rest on the wallet.

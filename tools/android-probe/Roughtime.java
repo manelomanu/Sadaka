@@ -147,11 +147,14 @@ public final class Roughtime {
      * The rule for trusting a time (decided 2026-12-05): it counts only if at least two different
      * servers agree, i.e. their intervals [mid-radi, mid+radi] overlap. A server that disagrees with
      * the rest is ignored. If the answers split into two different groups of the same size, nobody
-     * can tell which one is right and the result is empty.
+     * can tell which one is right and the result is empty. Each server counts once: a list where
+     * the same server appears twice gives no time at all (one server is never "two that agree").
      *
      * Returns the largest group of servers that agree (at least 2), or an empty list.
      */
     public static List<Time> agreeing(List<Time> times) {
+        java.util.Set<String> names = new java.util.HashSet<>();
+        for (Time t : times) if (!names.add(t.server)) return new ArrayList<>();
         List<Time> best = new ArrayList<>();
         boolean tie = false;
         // Intervals that pairwise overlap share a point, and the left end of one of them is such a

@@ -108,7 +108,29 @@ public class CryptoCheck {
         check(agree(t(100, 1), t(101, 1), t(300, 1), t(301, 1)).isEmpty(), "time rule: two rival pairs give no time");
         check(agree(t(100, 5), t(108, 5), t(116, 5)).isEmpty(), "time rule: a chain of overlaps is not agreement (1st and 3rd do not overlap)");
         check(agree(t(100, 5), t(108, 5), t(104, 1)).equals("100,104,108"), "time rule: all three share a moment");
+        // Each server counts once (second audit, H01).
+        check(Roughtime.agreeing(list(newTime("a", 100, 1), newTime("a", 100, 1))).isEmpty(), "time rule: one server answering twice is not two servers");
+        check(Roughtime.agreeing(list(newTime("a", 100, 1), newTime("a", 100, 1), newTime("b", 100, 1))).isEmpty(), "time rule: a list with a repeated server gives no time");
+        check(Roughtime.agreeing(list(newTime("a", 100, 1), newTime("b", 100, 1))).size() == 2, "time rule: two different servers that agree do give a time");
         check(Roughtime.medianSeconds(list(t(100, 1), t(101, 1), t(104, 1))) == 101.0, "median of three");
+
+        // Gestures: the three guarantees for EVERY sequence the derivation can produce (second audit, M03).
+        // They depend on the seed only through seed[0] mod 5, seed[1..4] mod 4 and the low bit of seed[5].
+        int cases = 0, broken = 0;
+        for (int g0 = 0; g0 < 5; g0++) for (int b = 0; b < 4; b++) for (int c = 0; c < 4; c++) for (int d = 0; d < 4; d++) for (int e = 0; e < 4; e++) for (int bit = 0; bit < 2; bit++) {
+            byte[] seed = new byte[32];
+            seed[0] = (byte) g0; seed[1] = (byte) b; seed[2] = (byte) c; seed[3] = (byte) d; seed[4] = (byte) e; seed[5] = (byte) bit;
+            String[] g = Challenge.gestures(seed);
+            boolean roll = false, pitch = false, repeat = false;
+            for (int k = 0; k < g.length; k++) {
+                if (g[k].equals("IZQUIERDA") || g[k].equals("DERECHA")) roll = true;
+                if (g[k].equals("TECHO") || g[k].equals("SUELO")) pitch = true;
+                if (k > 0 && g[k].equals(g[k - 1])) repeat = true;
+            }
+            cases++;
+            if (g.length != 5 || !roll || !pitch || repeat) broken++;
+        }
+        check(cases == 2560 && broken == 0, "gestures: all " + cases + " possible derivations keep the three guarantees (" + broken + " broken)");
         check(Roughtime.medianSeconds(list(t(100, 1), t(103, 1))) == 101.5, "median of two");
 
         // Optional: a real WebSocket conversation with a relay (the self-test runs one locally).
