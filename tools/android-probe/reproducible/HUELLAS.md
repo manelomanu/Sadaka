@@ -6,7 +6,7 @@ pinned toolchain. Anyone can recompute the fingerprint and compare.
 
 | versionCode | Fingerprint | Commit | Toolchain | Reproduced |
 |---|---|---|---|---|
-| 4 | `080ccd43b90029ffd6a8f2d6284b6bdac2265d158ebfb0ce01aab1cc410e1646` (859 entries) | the commit that adds this row | `construir.sh`: image `sha256:d8f38a1b…` (JDK 21), Gradle 9.6.0 (`bbaeb2fe…`), cmdline-tools `c71a5ad0…`, platform 37.0, build-tools 36.0.0, AGP 9.5.3 | **Three times on one machine, with different inputs** (5-dic-2026): see below. Not yet on a second machine |
+| 4 | `080ccd43b90029ffd6a8f2d6284b6bdac2265d158ebfb0ce01aab1cc410e1646` (859 entries) | the commit that adds this row | `construir.sh`: image `sha256:d8f38a1b…` (JDK 21), Gradle 9.6.0 (`bbaeb2fe…`), cmdline-tools `c71a5ad0…`, platform 37.0, build-tools 36.0.0, AGP 9.5.3, and every library artifact by SHA-256 (`gradle/verification-metadata.xml`) | **Three times on one machine, with different inputs** (5-dic-2026): see below. Not yet on a second machine |
 | 4 (not distributed) | `417cb4b626fd5ca439c273f1b008d8aabe5f241e45a2d8dfa59ef596d4a47aa4` | (built before this was set up) | Android Studio on the author's laptop | **No**: built by hand, with `dependenciesInfo` and `vcsInfo` still in. It only ever ran on the author's own phone, during the pilot test of 5-dic-2026, and was replaced by the row above. It is written down so that an APK with versionCode 4 and this fingerprint is recognizable as what it is: not the release |
 
 The distributed APK of versionCode 4 is the first row. The release certificate is
@@ -38,8 +38,14 @@ published — only the sources and four templates were.
 Then the APK of (3) was signed with the release key and compared against the unsigned one,
 entry by entry: identical. Signing adds its own block and changes no file inside.
 
-What this still does not rule out: anything specific to this laptop — a cached artifact, a library
-that resolved to something else that day, a Docker layer built from a mirror. That is what a second
-machine would rule out, and nobody has run `construir.sh` on one yet. Until then the honest claim
+A fourth build, with the libraries pinned by SHA-256, gave the same fingerprint again — and
+altering one of those checksums on purpose stopped the build ("Dependency verification failed for
+configuration ':app:releaseRuntimeClasspath'"), which is how we know the pinning is enforced and
+not just a file sitting there.
+
+What this still does not rule out: anything specific to this laptop — a Docker layer built from a
+mirror, or a library that was already something other than what Google published on the day its
+checksum was measured here. That is what a second machine would rule out, and nobody has run
+`construir.sh` on one yet. Until then the honest claim
 is *deterministic here, across different toolchains, and the signed APK holds exactly what the
 container built* — not *reproducible*.

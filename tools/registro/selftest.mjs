@@ -485,6 +485,13 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: 30078, created_at: t, tags:
     const bad = tracked.filter((f) => /(^|\/)(gradlew(\.bat)?|gradle-wrapper\.(jar|properties)|gradle-daemon-jvm\.properties|keystore\.properties|local\.properties)$/.test(f));
     check(bad.length === 0, `reproducible: nothing published lets the build download its own JDK or Gradle${bad.length ? ' (found ' + bad.join(', ') + ')' : ''}`);
   }
+  // The library checksums. This is the kind of protection that gets switched off by accident: a
+  // <trusted-artifacts> catch-all, or verify-metadata turned to false, and the file is decoration.
+  const verif = there('gradle/verification-metadata.xml') ? readFileSync(new URL('gradle/verification-metadata.xml', probe), 'utf8') : '';
+  check(/<verify-metadata>true<\/verify-metadata>/.test(verif) && (verif.match(/<sha256 /g) || []).length > 300,
+    'reproducible: every library artifact is pinned by its SHA-256 (gradle/verification-metadata.xml)');
+  check(!/<trusted-artifacts>|<trusted-key|<trusting /.test(verif),
+    'reproducible: no blanket trust is configured that would skip those checksums');
   const settings = readFileSync(new URL('settings.gradle.kts', probe), 'utf8');
   // The word appears in a comment there explaining why it is gone; what must not appear is the plugin.
   check(!/foojay-resolver/i.test(settings.replace(/\/\/[^\n]*/g, '')), 'reproducible: the foojay toolchain resolver plugin is not in settings.gradle.kts');

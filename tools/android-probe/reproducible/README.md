@@ -68,6 +68,7 @@ same thing:
 | Gradle 9.6.0 | SHA-256 `bbaeb2fe…` (Gradle publishes it at gradle.org/release-checksums) | `Dockerfile` |
 | Android command-line tools | SHA-256 `c71a5ad0…` (measured 5-dic-2026) | `Dockerfile` |
 | Android plugin 9.5.3 and the libraries | exact versions | `gradle/libs.versions.toml` |
+| Every library artifact that is downloaded | SHA-256 of each file (319 components, 544 artifacts) | `gradle/verification-metadata.xml` |
 | Android platform 37.0 and build-tools 36.0.0 | installed by exact version inside the image | `Dockerfile` |
 
 **The container decides the toolchain, and the project cannot override it.** This is not a detail:
@@ -81,9 +82,16 @@ a Gradle of its own the same way), and `construir.sh` deletes both from its copy
 passed on the command line still carries them. The build log now prints the JDK and the Gradle it
 is using, so nobody has to take this paragraph's word for it.
 
-What is still not pinned by content is the library tree: the versions in `gradle/libs.versions.toml`
-are exact, but Gradle resolves them against Google's and Maven Central's servers at build time.
-See "What is still missing".
+**The libraries are pinned by content, not only by version.** `gradle/verification-metadata.xml`
+holds the SHA-256 of every file Gradle downloads, and Gradle refuses to build if one of them does
+not match — checked by altering one checksum, which fails the build with "Dependency verification
+failed for configuration ':app:releaseRuntimeClasspath'". What this does *not* prove is that those
+artifacts are what Google and Maven Central published: the checksums were taken from what those
+servers served on 5-dic-2026, on this machine. It is trust-on-first-use. What it gives is that
+every build from now on, here or anywhere, uses exactly those bytes — so a republished artifact,
+or a mirror serving something else, stops the build instead of silently changing the APK. To add a
+library on purpose: `gradle --write-verification-metadata sha256 :app:assembleRelease`, then read
+the diff before committing it.
 
 Google serves the command-line tools under a name that says "latest", so the name pins nothing
 and the checksum does all the work. If Google replaces that file, the build **stops** with a
@@ -117,12 +125,14 @@ To move the base image: `docker pull eclipse-temurin:21-jdk-jammy` and then
   `HUELLAS.md`). But the property that matters is two *different* machines agreeing. Until someone
   else runs `construir.sh` and gets the fingerprint in `HUELLAS.md`, nothing here rules out
   something specific to this laptop.
-- **The library tree is pinned by version, not by content.** `gradle :app:dependencies --write-locks`
-  would freeze the whole resolved tree and the lock file should be committed; better still would be
-  an image that already carries the resolved dependencies, so that the build runs with `--offline`
-  and touches the network not at all. Until then, the build fetches libraries from Google's and
-  Maven Central's servers while it runs.
+- The build still downloads the libraries while it runs. Their content is pinned (see above), so
+  nothing can change underneath, but an image that already carried them would let the build run
+  with `--offline` and touch the network not at all — and would survive those servers going away.
 - The build also looks for `platform-tools`, which the image does not carry and which `sdkmanager`
   can only install as "whatever is newest" — so it is left out on purpose rather than pinned
   badly. The build goes on without it (it is only needed for `adb`) and says so in the log.
+- The checksums of the libraries, of the command-line tools and of the base image were all measured
+  on the author's machine. They stop anything from changing from now on; they do not prove that
+  what was measured was what the publishers published. Signature verification (PGP) and a second
+  machine measuring the same files are what would.
 - Longer term, the release key should not live on a laptop (HSM, or Play App Signing).
