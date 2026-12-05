@@ -1,3 +1,11 @@
+import java.util.Properties
+
+// Release signing. The keystore and its passwords live in keystore.properties (git-ignored,
+// never committed); the signing key itself is kept outside the project. Without that file the
+// project still builds (debug), it just cannot produce a release APK that donors accept.
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply { if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) } }
+
 plugins {
     alias(libs.plugins.android.application)
 }
@@ -19,11 +27,26 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (keystorePropsFile.exists()) {
+            create("release") {
+                storeFile = file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (keystorePropsFile.exists()) signingConfig = signingConfigs.getByName("release")
+            // R8 optimization is OFF: the experimental AGP 9 "optimization" mode produced invalid
+            // bytecode (IllegalAccessError in androidx startup) on the pilot device. The prototype
+            // does not need shrinking. If it is turned on later, use proper keep rules and test on
+            // a device, not this mode.
             optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
+                enable = false
             }
         }
     }

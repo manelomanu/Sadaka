@@ -33,10 +33,11 @@ export const BOOT_KEYS_B64 = GRAPHENEOS_BOOT_KEYS_HEX.map((h) => Buffer.from(h, 
 // signing certificate (base64, exactly as the chip reports it). Without this check the
 // whole proof (person, two hands, location) can be fabricated by a home-made app.
 //
-// NOTE: the digest below is the DEVELOPMENT build key used in the prototype tests.
-// Replace it with the release key (kept off the laptop) before any real event.
+// SHA-256 (base64) of the RELEASE signing certificate. Only an APK signed with that key is
+// accepted: a home-made or debug-signed build is rejected. Reproducible build is still pending,
+// so a donor cannot yet confirm that this public source matches the signed APK.
 export const APP_PACKAGE = 'org.sadaka.probe';
-export const APP_SIGNATURE_DIGESTS_B64 = ['x/pq6fjUBfICIhrGdkcUfRuoAuBlhFcqOGegMJAhjTc='];
+export const APP_SIGNATURE_DIGESTS_B64 = ['VHQzcGfux1mDU50DDDKQeQ6zMwA+yvv1wopyyaA4HqA='];
 export const APP_MIN_VERSION = 3;      // versionCode attested by the chip (3: event opening, checked time, three-axis gestures)
 // Older record versions prove much less (v1: no independent time, no two-finger check, no
 // location), so they are not accepted for payment.
