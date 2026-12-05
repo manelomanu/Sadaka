@@ -494,6 +494,7 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: KIND, created_at: t, tags: 
   const { MAX_RECORD_VERSION, HOLD_MS_V7 } = await import('../attest-verify/verify-challenge.mjs');
   const java = readFileSync(new URL(src + 'Challenge.java', import.meta.url), 'utf8');
   const kt = readFileSync(new URL(src + 'MainActivity.kt', import.meta.url), 'utf8');
+  const java2 = readFileSync(new URL(src + 'Roughtime.java', import.meta.url), 'utf8');
   check(code === APP_MIN_VERSION, `versions: the app's versionCode (${code}) is the minimum the donor accepts (${APP_MIN_VERSION}); an older build must not pass`);
   check(Number(/\.put\("v", (\d+)\)\s+\.put\("event", o\.event\)\s+\.put\("opening_id"/.exec(kt)?.[1]) === MAX_RECORD_VERSION && MIN_RECORD_VERSION === MAX_RECORD_VERSION, 'versions: the record version the app writes is the one the donor requires');
   check(Number(/HOLD_MS = (\d+)/.exec(java)?.[1]) === HOLD_MS_V7, 'versions: the hold time in the app is the one the verifier requires');
@@ -508,6 +509,19 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: KIND, created_at: t, tags: 
   const { MAX_BLOCK_TARGET_HEX } = await import('./common.mjs');
   const appTarget = /const val MAX_BLOCK_TARGET = "([0-9a-f]{64})"/.exec(cfg)?.[1];
   check(appTarget === MAX_BLOCK_TARGET_HEX, 'versions: the app and the donor require the same work from a block header');
+  // Los servidores de hora y QUIÉN los publica: la app y el donante tienen que tener la misma
+  // lista. Si no, la app puede dar por buena una hora sostenida por dos servidores que para el
+  // donante son el mismo operador, y el reto se pierde después de hacerlo (auditoría, B3).
+  const { RT_SERVER_INFO, MIN_TIME_OPERATORS } = await import('../attest-verify/verify-challenge.mjs');
+  const appServers = [...kt.matchAll(/Rt\("([^"]+)",\s*"([^"]+)",\s*"([^"]+)",\s*(\d+),\s*"([^"]+)"\)/g)]
+    .map(([, nombre, operador, , , clave]) => ({ nombre, operador, clave }));
+  check(appServers.length === Object.keys(RT_SERVER_INFO).length,
+    `versions: the app and the donor list the same number of time servers (app ${appServers.length}, donor ${Object.keys(RT_SERVER_INFO).length})`);
+  check(appServers.every((s) => RT_SERVER_INFO[s.nombre]?.operador === s.operador && RT_SERVER_INFO[s.nombre]?.pubkey === s.clave),
+    'versions: for every time server, the app and the donor agree on its key and on who publishes it');
+  const appMinOper = Number(/MIN_TIME_OPERATORS = (\d+)/.exec(java2)?.[1]);
+  check(appMinOper === MIN_TIME_OPERATORS,
+    `versions: the app and the donor require the same number of time operators (app ${appMinOper}, donor ${MIN_TIME_OPERATORS})`);
   // And that kind must stay REGULAR. On an addressable kind (30000..39999) the operator can
   // replace a published opening and relays drop the first one, so the terms of an event could be
   // changed after the fact with nothing public to show it; on a replaceable one (10000..19999) the

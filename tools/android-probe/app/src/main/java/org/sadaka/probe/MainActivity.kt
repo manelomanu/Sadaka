@@ -84,14 +84,18 @@ class MainActivity : Activity(), SensorEventListener {
     private val h = Handler(Looper.getMainLooper())
 
     // ---------- time servers (Roughtime) ----------
-    private class Rt(val name: String, val host: String, val port: Int, pubB64: String) {
+    // `operador`: quién publica el servidor, por su dominio de registro. La hora solo cuenta si
+    // coinciden operadores DISTINTOS, no solo nombres distintos (auditoría, B3): dos servidores
+    // del mismo operador son una sola hora. Tiene que ser lo mismo que RT_SERVER_INFO en
+    // attest-verify/verify-challenge.mjs, y el selftest comprueba que lo es.
+    private class Rt(val name: String, val operador: String, val host: String, val port: Int, pubB64: String) {
         val pub: ByteArray = Base64.decode(pubB64, Base64.DEFAULT)
     }
     private val servers = listOf(
-        Rt("cloudflare", "roughtime.cloudflare.com", 2003, "0GD7c3yP8xEc4Zl2zeuN2SlLvDVVocjsPSL8/Rl/7zg="),
-        Rt("int08h", "roughtime.int08h.com", 2002, "AW5uAoTSTDfG5NfY1bTh08GUnOqlRb+HVhbJ3ODJvsE="),
-        Rt("roughtime.se", "roughtime.se", 2002, "S3AzfZJ5CjSdkJ21ZJGbxqdYP/SoE8fXKY0+aicsehI="),
-        Rt("txryan", "time.txryan.com", 2002, "iBVjxg/1j7y1+kQUTBYdTabxCppesU/07D4PMDJk2WA="),
+        Rt("cloudflare", "cloudflare.com", "roughtime.cloudflare.com", 2003, "0GD7c3yP8xEc4Zl2zeuN2SlLvDVVocjsPSL8/Rl/7zg="),
+        Rt("int08h", "int08h.com", "roughtime.int08h.com", 2002, "AW5uAoTSTDfG5NfY1bTh08GUnOqlRb+HVhbJ3ODJvsE="),
+        Rt("roughtime.se", "roughtime.se", "roughtime.se", 2002, "S3AzfZJ5CjSdkJ21ZJGbxqdYP/SoE8fXKY0+aicsehI="),
+        Rt("txryan", "txryan.com", "time.txryan.com", 2002, "iBVjxg/1j7y1+kQUTBYdTabxCppesU/07D4PMDJk2WA="),
     )
     // The checked time is tied to the clock that counts since boot (which nobody can set), not to
     // the wall clock: changing the phone's date and time after the measurement moves nothing.
@@ -304,7 +308,7 @@ class MainActivity : Activity(), SensorEventListener {
             val t0 = SystemClock.elapsedRealtime()
             val resp = rtSend(s, req) ?: continue
             val t1 = SystemClock.elapsedRealtime()
-            val t = Roughtime.verify(s.name, s.pub, req, resp) ?: continue
+            val t = Roughtime.verify(s.name, s.operador, s.pub, req, resp) ?: continue
             got.add(Pair(t, (t0 + t1) / 2))
         }
         val group = Roughtime.agreeing(got.map { it.first })
@@ -319,7 +323,7 @@ class MainActivity : Activity(), SensorEventListener {
         val resp = o.optString("response", "")
         val s = servers.firstOrNull { it.name == o.optString("server") }
         if (resp.isEmpty() || s == null) null
-        else Roughtime.verify(s.name, s.pub, unb64(o.getString("request")), unb64(resp))
+        else Roughtime.verify(s.name, s.operador, s.pub, unb64(o.getString("request")), unb64(resp))
     }
 
     // Chain of queries: each nonce comes from the previous response (RFC 10049). If bind != null, the

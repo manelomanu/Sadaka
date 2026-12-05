@@ -71,7 +71,8 @@ export const APP_SIGNATURE_DIGESTS_B64 = ['VHQzcGfux1mDU50DDDKQeQ6zMwA+yvv1wopyy
 //      time on the monotonic clock. First versionCode with a reproducible build (HUELLAS.md).
 //   5: openings, closings and records on a regular Nostr kind, which nobody can rewrite (see KIND)
 //   6: the block header travels inside the record, and the app checks it itself (M5)
-export const APP_MIN_VERSION = 6;
+//   7: a time counts only if servers of DIFFERENT OPERATORS agree, not just different names (B3)
+export const APP_MIN_VERSION = 7;
 // Older record versions prove much less (v1: no independent time, no two-finger check, no
 // location), so they are not accepted for payment.
 export const MIN_RECORD_VERSION = 8; // v5: signed event opening; v6: gestures on three axes; v7: gestures held for most of their window; v8: the block header travels in the record

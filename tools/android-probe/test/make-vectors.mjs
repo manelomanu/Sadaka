@@ -18,6 +18,7 @@ const { isLightningAddress } = await import(pathToFileURL(join(here, '../../regi
 // Taken from the tools, not copied: the vectors must carry the kind the app really publishes on.
 const { KIND, MAX_BLOCK_TARGET_HEX } = await import(pathToFileURL(join(here, '../../registro/common.mjs')).href);
 const { objetivoDesdeBits, hashDeCabecera, comprobarCabecera } = await import(pathToFileURL(join(here, '../../attest-verify/cabecera-bloque.mjs')).href);
+const { agreeingTimes, MIN_TIME_OPERATORS } = await import(pathToFileURL(join(here, '../../attest-verify/verify-challenge.mjs')).href);
 
 const hex = (b) => Buffer.from(b).toString('hex');
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
@@ -116,6 +117,32 @@ for (let i = 0; i < 2000; i++) {
   // El suelo de trabajo va ANTES de las cabeceras: Java lo lee de este vector, y si
   // llegase después, las comprobaciones de cabecera se harían sin suelo (y pasarían
   // cabeceras de dificultad de 2009). Lo cazó el propio cross-check.
+  // La regla de la hora (auditoría, B3): el grupo que coincide tiene que venir de operadores
+  // distintos. Está implementada dos veces —en Java para la app y aquí para el donante— y estos
+  // vectores las comparan: una diferencia es un reto que una acepta y la otra rechaza.
+  const casosHora = [
+    [['a:uno.com:100:1'], ''],
+    [['a:uno.com:100:1', 'b:dos.com:100:1'], '100,100'],
+    [['a:uno.com:100:1', 'b:uno.com:100:1'], ''],                        // mismo operador
+    [['a:uno.com:100:1', 'b:uno.com:100:1', 'c:dos.com:100:1'], '100,100,100'],
+    [['a:uno.com:100:1', 'b:uno.com:100:1', 'c:dos.com:500:1'], ''],     // el segundo operador discrepa
+    [['a:uno.com:100:1', 'b:dos.com:101:1', 'c:tres.com:500:1'], '100,101'],
+    [['a:uno.com:100:1', 'b:dos.com:300:1'], ''],
+    [['a:uno.com:100:1', 'b:dos.com:101:1', 'c:tres.com:300:1', 'd:cuatro.com:301:1'], ''], // grupos rivales
+    [['a:uno.com:100:5', 'b:dos.com:108:5', 'c:tres.com:116:5'], ''],    // cadena, no acuerdo
+    [['a:uno.com:100:5', 'b:dos.com:108:5', 'c:tres.com:104:1'], '100,108,104'],
+    [['a::100:1', 'b:dos.com:100:1'], ''],                               // sin operador conocido
+    [['a:uno.com:100:1', 'a:uno.com:100:1'], ''],                        // el mismo servidor dos veces
+  ];
+  for (const [entrada, _esperado] of casosHora) {
+    const times = entrada.map((x) => {
+      const [server, operador, mid, radi] = x.split(':');
+      return { server, operador: operador || null, mid: Number(mid), radi: Number(radi) };
+    });
+    const salida = agreeingTimes(times).map((t) => t.mid).join(',');
+    lines.push(`TIMERULE|${entrada.join(',')}|${salida}`);
+  }
+  lines.push(`MINOPER|${MIN_TIME_OPERATORS}`);
   lines.push(`MAXTARGET|${MAX_BLOCK_TARGET_HEX}`);
   // Cabeceras completas: la real, el génesis, y la real con un byte cambiado.
   const real = '00a00220321e4d05777fed5cb281b705908a9d2a60065411709c00000000000000000000aef5f840c9b6a2ff09eb4aab32b2b4aede7e7af8078daf356e41d45afc44f73df964146ba3f001171ee6255b';

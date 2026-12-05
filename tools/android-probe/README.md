@@ -33,7 +33,11 @@ with no Android dependency.
   published a second opening and the relays would have dropped the first, changing the instant or
   the zone of an event after the fact with nothing public to show it.
 - Every Roughtime answer is **checked on the phone** before its time is used, and a time counts
-  only if **two servers agree**.
+  only if servers of **two different operators** agree — not just two different names. Who
+  publishes each server is declared in the list, by its domain of record, and the same list and
+  the same rule live on the donor's side; a selftest keeps them identical. Declared limit: two
+  different domains could still be the same people, and that cannot be checked from here, so the
+  rule is a floor, not a guarantee of two independent parties.
 - The challenge is refused while **USB or wireless debugging** is on, and a touch counts only if it
   is a finger on the phone's **own** touchscreen (nothing external, nothing virtual).
 - The gestures use **three axes** (roll left/right, upright, screen to the ceiling/floor). A gesture

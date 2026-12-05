@@ -16,12 +16,40 @@ import { splitPem } from './verify.mjs';
 
 // ---------- Roughtime (RFC 10049 and drafts) ----------
 // Public keys of the accepted servers: they are NOT taken from the phone.
-export const RT_SERVERS = {
-  'cloudflare': '0GD7c3yP8xEc4Zl2zeuN2SlLvDVVocjsPSL8/Rl/7zg=',
-  'int08h': 'AW5uAoTSTDfG5NfY1bTh08GUnOqlRb+HVhbJ3ODJvsE=',
-  'roughtime.se': 'S3AzfZJ5CjSdkJ21ZJGbxqdYP/SoE8fXKY0+aicsehI=',
-  'txryan': 'iBVjxg/1j7y1+kQUTBYdTabxCppesU/07D4PMDJk2WA=',
+// Los servidores de hora aceptados, con su clave y QUIÉN los publica.
+//
+// El `operador` no es decoración: la regla de la hora exige que coincidan servidores de
+// operadores DISTINTOS, no solo con nombres distintos (auditoría, B3). Mientras eso no estuviera
+// escrito, añadir mañana un segundo servidor de Cloudflare a esta lista convertía «dos servidores
+// que coinciden» en «un operador dos veces», y la regla valía la mitad de lo que parecía, en
+// silencio.
+//
+// El operador se identifica por el DOMINIO DE REGISTRO que publica la clave, porque es lo único
+// que cualquiera puede comprobar por su cuenta. Límite declarado: dos dominios distintos pueden
+// ser la misma gente, y eso no hay forma de comprobarlo desde aquí. Así que MIN_TIME_OPERATORS es
+// un suelo —«al menos tantos dominios distintos»—, no una garantía de tantas partes
+// independientes. Lo que sí impide es el caso fácil y silencioso: el mismo dominio contado dos
+// veces.
+//
+// roughtime.se: anunciado por Marcus Dansarie, alojado por STUPI AB (Estocolmo), julio de 2019
+// (groups.google.com/a/chromium.org/g/proto-roughtime, hilo «New server: roughtime.se»).
+export const RT_SERVER_INFO = {
+  'cloudflare': { pubkey: '0GD7c3yP8xEc4Zl2zeuN2SlLvDVVocjsPSL8/Rl/7zg=', operador: 'cloudflare.com' },
+  'int08h': { pubkey: 'AW5uAoTSTDfG5NfY1bTh08GUnOqlRb+HVhbJ3ODJvsE=', operador: 'int08h.com' },
+  'roughtime.se': { pubkey: 'S3AzfZJ5CjSdkJ21ZJGbxqdYP/SoE8fXKY0+aicsehI=', operador: 'roughtime.se' },
+  'txryan': { pubkey: 'iBVjxg/1j7y1+kQUTBYdTabxCppesU/07D4PMDJk2WA=', operador: 'txryan.com' },
 };
+/** Nombre → clave, como antes (el resto del código solo necesita la clave). */
+export const RT_SERVERS = Object.fromEntries(
+  Object.entries(RT_SERVER_INFO).map(([n, i]) => [n, i.pubkey]),
+);
+/** Quién publica cada servidor; un nombre que no esté en la lista no tiene operador conocido. */
+export const rtOperator = (nombre) => RT_SERVER_INFO[nombre]?.operador ?? null;
+/**
+ * Cuántos operadores DISTINTOS tienen que coincidir para que una hora cuente. Dos: una hora
+ * sostenida por un solo operador es una hora que un solo operador puede mover.
+ */
+export const MIN_TIME_OPERATORS = 2;
 const H32 = (...b) => createHash('sha512').update(Buffer.concat(b)).digest().subarray(0, 32);
 const H64 = (...b) => createHash('sha512').update(Buffer.concat(b)).digest();
 const ed = (raw) => createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw]), format: 'der', type: 'spki' });
@@ -146,16 +174,23 @@ export function compareWithOpening(t, o) {
 }
 
 /**
- * The rule for trusting a time (decided 2026-12-05): it counts only if at least two different
- * servers agree, i.e. their intervals [mid-radi, mid+radi] overlap. A server that disagrees with
- * the rest is ignored. If the answers split into rival groups of the same size, nobody can tell
- * which is right and the result is empty. Each server counts once: a list where the same server
- * appears twice gives no time at all. Same rule as the app (Roughtime.java, agreeing()).
- * Returns the largest group of agreeing servers (at least 2), or [].
+ * The rule for trusting a time (decided 2026-12-05, operators formalized 5-dic-2026 for B3): it
+ * counts only if answers from at least MIN_TIME_OPERATORS DIFFERENT OPERATORS agree, i.e. their
+ * intervals [mid-radi, mid+radi] overlap. A server that disagrees with the rest is ignored. If the
+ * answers split into rival groups of the same size, nobody can tell which is right and the result
+ * is empty. Each server counts once: a list where the same server appears twice gives no time at
+ * all — and now neither does a list where two servers turn out to be the same operator.
+ * Same rule as the app (Roughtime.java, agreeing()).
+ * Returns the largest group of agreeing servers, or [].
  */
 export function agreeingTimes(times) {
   // "Two servers" means two different servers: with a repeated one there is nothing to count.
   if (new Set(times.map((t) => t.server)).size !== times.length) return [];
+  // El operador puede venir en el propio dato (así se comparan las dos implementaciones de esta
+  // regla, en Java y aquí, con los mismos vectores) o de la lista. Un servidor sin operador
+  // conocido no puede sostener una hora: no se sabe si es independiente de ningún otro.
+  const oper = (t) => t.operador ?? rtOperator(t.server);
+  if (times.some((t) => !oper(t))) return [];
   let best = [], tie = false;
   const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
   // Intervals that pairwise overlap share a point, and the left end of one of them is such a point.
@@ -165,7 +200,10 @@ export function agreeingTimes(times) {
     if (g.length > best.length) { best = g; tie = false; }
     else if (g.length === best.length && !same(g, best)) tie = true;
   }
-  return best.length < 2 || tie ? [] : best;
+  if (tie) return [];
+  // Y el grupo tiene que venir de operadores distintos, no solo de nombres distintos.
+  const operadores = new Set(best.map((t) => oper(t)));
+  return operadores.size < MIN_TIME_OPERATORS ? [] : best;
 }
 
 const NAMES = ['IZQUIERDA', 'DERECHA', 'DE PIE', 'PLANO'];

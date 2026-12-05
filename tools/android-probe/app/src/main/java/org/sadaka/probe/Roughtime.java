@@ -24,7 +24,17 @@ public final class Roughtime {
     /** A checked answer: time in seconds and its radius in seconds. */
     public static final class Time {
         public final String server; public final long mid; public final long radi;
-        Time(String server, long mid, long radi) { this.server = server; this.mid = mid; this.radi = radi; }
+        /**
+         * Quién publica este servidor (su dominio de registro). La regla de la hora exige
+         * operadores DISTINTOS, no solo nombres distintos: dos servidores del mismo operador son
+         * una sola hora, y contarlos como dos deja la regla valiendo la mitad (auditoría, B3).
+         * `null` cuando no se sabe, y entonces no puede sostener ninguna hora.
+         */
+        public final String operador;
+        Time(String server, long mid, long radi) { this(server, mid, radi, null); }
+        Time(String server, long mid, long radi, String operador) {
+            this.server = server; this.mid = mid; this.radi = radi; this.operador = operador;
+        }
         public long lo() { return mid - radi; }
         public long hi() { return mid + radi; }
         @Override public String toString() { return server + "@" + mid + "±" + radi; }
@@ -87,12 +97,21 @@ public final class Roughtime {
      * Checks one answer to `request` from the server whose long-term key is `serverPub`.
      * Returns the time, or null if anything is wrong (a bad answer is treated as no answer).
      */
+    /**
+     * Sin operador: la hora que devuelve no puede sostener nada por sí sola (agreeing() la
+     * descarta). Se mantiene para quien solo quiera comprobar una respuesta suelta.
+     */
     public static Time verify(String server, byte[] serverPub, byte[] request, byte[] response) {
-        try { return verifyUnsafe(server, serverPub, request, response); }
+        return verify(server, null, serverPub, request, response);
+    }
+
+    /** `operador`: quién publica el servidor (su dominio de registro). Ver Time.operador. */
+    public static Time verify(String server, String operador, byte[] serverPub, byte[] request, byte[] response) {
+        try { return verifyUnsafe(server, operador, serverPub, request, response); }
         catch (RuntimeException e) { return null; }
     }
 
-    private static Time verifyUnsafe(String server, byte[] serverPub, byte[] request, byte[] response) {
+    private static Time verifyUnsafe(String server, String operador, byte[] serverPub, byte[] request, byte[] response) {
         if (serverPub == null || serverPub.length != 32 || request == null || response == null || response.length > 8192) return null;
         Map<String, byte[]> reqMsg = parseMsg(body(request));
         Map<String, byte[]> top = parseMsg(body(response));
@@ -140,7 +159,7 @@ public final class Roughtime {
         if (Long.compareUnsigned(mid, lo) < 0 || Long.compareUnsigned(mid, hi) > 0) return null;
         long r = ByteBuffer.wrap(radi).order(ByteOrder.LITTLE_ENDIAN).getInt(0) & 0xffffffffL;
         if (Long.compareUnsigned(mid, 10_000_000_000L) > 0) { mid = Long.divideUnsigned(mid, 1_000_000L); r = (r + 999_999) / 1_000_000; } // drafts: microseconds
-        return new Time(server, mid, r);
+        return new Time(server, mid, r, operador);
     }
 
     /**
@@ -152,9 +171,14 @@ public final class Roughtime {
      *
      * Returns the largest group of servers that agree (at least 2), or an empty list.
      */
+    /** Operadores distintos que tienen que coincidir: MIN_TIME_OPERATORS en verify-challenge.mjs. */
+    public static final int MIN_TIME_OPERATORS = 2;
+
     public static List<Time> agreeing(List<Time> times) {
         java.util.Set<String> names = new java.util.HashSet<>();
         for (Time t : times) if (!names.add(t.server)) return new ArrayList<>();
+        // Sin operador conocido no se sabe si un servidor es independiente de otro: no cuenta.
+        for (Time t : times) if (t.operador == null || t.operador.isEmpty()) return new ArrayList<>();
         List<Time> best = new ArrayList<>();
         boolean tie = false;
         // Intervals that pairwise overlap share a point, and the left end of one of them is such a
@@ -165,7 +189,11 @@ public final class Roughtime {
             if (g.size() > best.size()) { best = g; tie = false; }
             else if (g.size() == best.size() && !sameMembers(g, best)) tie = true;
         }
-        if (best.size() < 2 || tie) return new ArrayList<>();
+        if (tie) return new ArrayList<>();
+        // Y el grupo tiene que venir de operadores distintos, no solo de nombres distintos.
+        java.util.Set<String> operadores = new java.util.HashSet<>();
+        for (Time t : best) operadores.add(t.operador);
+        if (operadores.size() < MIN_TIME_OPERATORS) return new ArrayList<>();
         return best;
     }
 

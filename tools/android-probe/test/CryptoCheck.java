@@ -33,7 +33,7 @@ public class CryptoCheck {
     static String unb64(String s) { return new String(Base64.getDecoder().decode(s), StandardCharsets.UTF_8); }
 
     public static void main(String[] a) throws Exception {
-        int ed = 0, sch = 0, ev = 0, rt = 0, sg = 0, ge = 0, ho = 0, ln = 0, bi = 0, he = 0;
+        int ed = 0, sch = 0, ev = 0, rt = 0, sg = 0, ge = 0, ho = 0, ln = 0, bi = 0, he = 0, tr = 0;
         String maxTarget = null;
         for (String line : Files.readAllLines(Paths.get(a[0]), StandardCharsets.UTF_8)) {
             if (line.isEmpty()) continue;
@@ -96,6 +96,27 @@ public class CryptoCheck {
                     check(app == f[2].equals("1"), "payout address vector " + ln + ": app says " + app + ", donor says " + f[2] + " for [" + addr.replaceAll("[^\\x20-\\x7e]", "?") + "]");
                     break;
                 }
+                case "MINOPER": {
+                    check(Roughtime.MIN_TIME_OPERATORS == Integer.parseInt(f[1]),
+                        "time rule: the app requires " + Roughtime.MIN_TIME_OPERATORS + " operators, the donor " + f[1]);
+                    break;
+                }
+                case "TIMERULE": {
+                    tr++;
+                    List<Roughtime.Time> ts = new ArrayList<>();
+                    for (String parte : f[1].split(",")) {
+                        String[] c = parte.split(":", -1);
+                        ts.add(newTime(c[0], c[1].isEmpty() ? null : c[1], Long.parseLong(c[2]), Long.parseLong(c[3])));
+                    }
+                    List<Long> mids = new ArrayList<>();
+                    for (Roughtime.Time x : Roughtime.agreeing(ts)) mids.add(x.mid);
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < mids.size(); i++) { if (i > 0) sb.append(','); sb.append(mids.get(i)); }
+                    String esperado = f.length > 2 ? f[2] : "";
+                    check(sb.toString().equals(esperado),
+                        "time rule vector " + tr + " (" + f[1] + "): app [" + sb + "], donor verifier [" + esperado + "]");
+                    break;
+                }
                 case "MAXTARGET": {
                     maxTarget = f[1];
                     break;
@@ -147,6 +168,16 @@ public class CryptoCheck {
         check(Roughtime.agreeing(list(newTime("a", 100, 1), newTime("a", 100, 1))).isEmpty(), "time rule: one server answering twice is not two servers");
         check(Roughtime.agreeing(list(newTime("a", 100, 1), newTime("a", 100, 1), newTime("b", 100, 1))).isEmpty(), "time rule: a list with a repeated server gives no time");
         check(Roughtime.agreeing(list(newTime("a", 100, 1), newTime("b", 100, 1))).size() == 2, "time rule: two different servers that agree do give a time");
+        // Operadores distintos, no solo nombres distintos (auditoría, B3).
+        check(Roughtime.agreeing(list(newTime("a", "mismo.com", 100, 1), newTime("b", "mismo.com", 100, 1))).isEmpty(),
+            "time rule: two servers of the SAME operator are one time, not two");
+        check(Roughtime.agreeing(list(newTime("a", "mismo.com", 100, 1), newTime("b", "mismo.com", 100, 1), newTime("c", "otro.com", 100, 1))).size() == 3,
+            "time rule: with a second operator in the group, the group counts");
+        check(Roughtime.agreeing(list(newTime("a", "mismo.com", 100, 1), newTime("b", "mismo.com", 100, 1), newTime("c", "otro.com", 500, 1))).isEmpty(),
+            "time rule: a second operator that disagrees does not make the pair independent");
+        check(Roughtime.agreeing(list(newTime("a", null, 100, 1), newTime("b", "otro.com", 100, 1))).isEmpty(),
+            "time rule: a server with no known operator cannot hold up a time");
+        check(Roughtime.MIN_TIME_OPERATORS == 2, "time rule: two operators are required");
         check(Roughtime.medianSeconds(list(t(100, 1), t(101, 1), t(104, 1))) == 101.0, "median of three");
 
         // Gestures: the three guarantees for EVERY sequence the derivation can produce (second audit, M03).
@@ -192,18 +223,20 @@ public class CryptoCheck {
         }
 
         System.out.println((failed == 0 ? "JAVA CHECK OK: " : "JAVA CHECK FAILED: ") + passed + " passed, " + failed + " failed"
-            + " (Ed25519 " + ed + ", Schnorr " + sch + ", signing " + sg + ", Nostr ids " + ev + ", Roughtime " + rt + ", gestures " + ge + ", holds " + ho + ", payout addresses " + ln + ", block bits " + bi + ", block headers " + he + ")");
+            + " (Ed25519 " + ed + ", Schnorr " + sch + ", signing " + sg + ", Nostr ids " + ev + ", Roughtime " + rt + ", gestures " + ge + ", holds " + ho + ", payout addresses " + ln + ", block bits " + bi + ", block headers " + he + ", time rule " + tr + ")");
         System.exit(failed == 0 ? 0 : 1);
     }
 
     static byte[] concat(byte[] a, byte[] b) { byte[] o = new byte[a.length + b.length]; System.arraycopy(a, 0, o, 0, a.length); System.arraycopy(b, 0, o, a.length, b.length); return o; }
     static int n = 0;
     static Roughtime.Time t(long mid, long radi) { return newTime("s" + (n++), mid, radi); }
-    static Roughtime.Time newTime(String s, long mid, long radi) {
+    /** Cada servidor con su propio operador, como en la lista real. */
+    static Roughtime.Time newTime(String s, long mid, long radi) { return newTime(s, s + ".example", mid, radi); }
+    static Roughtime.Time newTime(String s, String operador, long mid, long radi) {
         try {
-            java.lang.reflect.Constructor<Roughtime.Time> c = Roughtime.Time.class.getDeclaredConstructor(String.class, long.class, long.class);
+            java.lang.reflect.Constructor<Roughtime.Time> c = Roughtime.Time.class.getDeclaredConstructor(String.class, long.class, long.class, String.class);
             c.setAccessible(true);
-            return c.newInstance(s, mid, radi);
+            return c.newInstance(s, mid, radi, operador);
         } catch (Exception e) { throw new RuntimeException(e); }
     }
     static List<Roughtime.Time> list(Roughtime.Time... ts) { return new ArrayList<>(Arrays.asList(ts)); }

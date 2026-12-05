@@ -125,7 +125,9 @@ check(compareWithOpening({ ...good5, zona: { ...zona, pais: '' } }, { ...opening
 
 // ---------- the time rule: at least two servers that agree ----------
 // (the same cases as the app's own check, tools/android-probe/test/CryptoCheck.java)
-const T = (mid, radi) => ({ server: 's' + mid, mid, radi });
+// Cada servidor con su propio operador, como en la lista real (si no, la regla de B3 los
+// descarta por no saber si son independientes, que es justo lo que debe hacer).
+const T = (mid, radi) => ({ server: 's' + mid, operador: 's' + mid + '.example', mid, radi });
 const agree = (...ts) => agreeingTimes(ts).map((x) => x.mid).sort((a, b) => a - b).join(',');
 check(agree(T(100, 1), T(101, 1), T(500, 1)) === '100,101', 'time rule: the outlier is ignored');
 check(agree(T(100, 1), T(101, 1), T(102, 1), T(500, 1)) === '100,101,102', 'time rule: the largest group wins');
@@ -137,7 +139,7 @@ check(agree(T(100, 5), T(108, 5), T(104, 1)) === '100,104,108', 'time rule: all 
 check(agree() === '', 'time rule: no answers, no time');
 // Each server counts once (second audit, H01): answers that overlap are not agreement if they
 // come from the same server.
-const S = (server, mid, radi) => ({ server, mid, radi });
+const S = (server, mid, radi) => ({ server, operador: server + '.example', mid, radi });
 check(agreeingTimes([S('a', 100, 1), S('a', 100, 1)]).length === 0, 'time rule: one server answering twice is not two servers');
 check(agreeingTimes([S('a', 100, 1), S('a', 101, 1), S('a', 102, 1)]).length === 0, 'time rule: one server answering three times is still one server');
 check(agreeingTimes([S('a', 100, 1), S('a', 100, 1), S('b', 100, 1)]).length === 0, 'time rule: a list with a repeated server gives no time, even next to another server');
@@ -234,6 +236,35 @@ check(checkPolicy(kd({ sig: 'c29tZW9uZS1lbHNlcy1jZXJ0aWZpY2F0ZQ==' }), { ...poli
 }
 
 
+// ---------- La hora: operadores distintos, no solo nombres distintos (B3) ----------
+{
+  const { RT_SERVER_INFO, rtOperator, MIN_TIME_OPERATORS } = await import('./verify-challenge.mjs');
+  const t = (server, operador, mid, radi = 1) => ({ server, operador, mid, radi });
+  check(MIN_TIME_OPERATORS === 2, 'time: two different operators are required');
+  // Todos los servidores de la lista declaran quién los publica, y son todos distintos: si
+  // mañana alguien añade un segundo servidor del mismo operador, esto lo dice en vez de dejar
+  // que «dos servidores que coinciden» siga valiendo lo mismo que antes.
+  const nombres = Object.keys(RT_SERVER_INFO);
+  check(nombres.every((n) => typeof rtOperator(n) === 'string' && rtOperator(n).length > 0),
+    'time: every server in the list says who publishes it');
+  const operadores = new Set(nombres.map(rtOperator));
+  check(operadores.size === nombres.length,
+    `time: no two servers in the list share an operator (${nombres.length} servers, ${operadores.size} operators)`);
+  check(operadores.size >= MIN_TIME_OPERATORS,
+    'time: the list has at least as many operators as the rule requires');
+  // La regla.
+  check(agreeingTimes([t('a', 'uno.com', 100), t('b', 'dos.com', 100)]).length === 2, 'time: two operators that agree give a time');
+  check(agreeingTimes([t('a', 'uno.com', 100), t('b', 'uno.com', 100)]).length === 0, 'time: two servers of the same operator are one time, not two');
+  check(agreeingTimes([t('a', 'uno.com', 100), t('b', 'uno.com', 100), t('c', 'dos.com', 100)]).length === 3, 'time: a second operator in the group makes it count');
+  check(agreeingTimes([t('a', 'uno.com', 100), t('b', 'uno.com', 100), t('c', 'dos.com', 500)]).length === 0, 'time: a second operator that disagrees does not make the pair independent');
+  check(agreeingTimes([t('a', null, 100), t('b', 'dos.com', 100)]).length === 0, 'time: a server with no known operator cannot hold up a time');
+  // Y un servidor que no está en la lista tampoco tiene operador: no cuenta.
+  check(agreeingTimes([{ server: 'desconocido', mid: 100, radi: 1 }, { server: 'cloudflare', mid: 100, radi: 1 }]).length === 0,
+    'time: a server that is not in the list cannot hold up a time');
+  check(agreeingTimes([{ server: 'cloudflare', mid: 100, radi: 1 }, { server: 'int08h', mid: 100, radi: 1 }]).length === 2,
+    'time: two servers of the real list still agree as before');
+}
+
 // ---------- La cabecera del bloque, comprobada sin red (M5) ----------
 {
   const { comprobarCabecera, hashDeCabecera, objetivoDesdeBits, leerCabecera } = await import('./cabecera-bloque.mjs');
@@ -296,4 +327,4 @@ check(checkPolicy(kd({ sig: 'c29tZW9uZS1lbHNlcy1jZXJ0aWZpY2F0ZQ==' }), { ...poli
 }
 
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
-console.log('SELF-TEST OK: malformed time answers, record shape and version, event opening, time rule, gestures, location checks, app identity, block header');
+console.log('SELF-TEST OK: malformed time answers, record shape and version, event opening, time rule, gestures, location checks, app identity, block header, time operators');
