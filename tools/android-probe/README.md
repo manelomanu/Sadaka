@@ -13,17 +13,21 @@ Sources of the app, package `org.sadaka.probe`. They go into an ordinary Android
 No library is added: signatures (Ed25519, BIP340), the Roughtime check, the small Nostr client and
 the rules of the challenge are in the four Java files, with no Android dependency.
 
-## What the app enforces (record version 6)
+## What the app enforces (record version 7)
 
 - The event (instant and zone) comes from an **opening signed by an operator key** compiled into
   the app (`SadakaConfig.kt`); the relays only carry it. The app no longer picks its own zone or instant.
 - Every Roughtime answer is **checked on the phone** before its time is used, and a time counts
   only if **two servers agree**.
 - The challenge is refused while **USB or wireless debugging** is on, and a touch counts only if it
-  is a finger on the phone's own touchscreen.
+  is a finger on the phone's **own** touchscreen (nothing external, nothing virtual).
 - The gestures use **three axes** (roll left/right, upright, screen to the ceiling/floor). A gesture
   counts only while its axis carries most of gravity, so no fixed position satisfies two gestures:
   a phone on a stand, or a rig that only rocks sideways, cannot follow the sequence.
+- The **two thumbs do not leave the screen** between the first gesture and the last (a second and
+  a half of grace to reposition). Letting go is what one person needs in order to do the same on a
+  second phone, so this is what stops one person from collecting twice. External pointing devices
+  (a touchscreen, mouse or pen over USB or Bluetooth) and split screen are refused as well.
 - The phone **publishes its own record** to the relays (throwaway Nostr key): no computer is needed.
 - The raw location stays in the app's private storage, **encrypted at rest** with an AES-256-GCM
   key kept in the Android Keystore (non-exportable), and backups are off. Only its salted commitment
@@ -46,7 +50,16 @@ passwords stay out of the repo: copy `project/keystore.properties.example` to
 `SadakaProbe/keystore.properties`, point it at the keystore (kept outside the project) and fill the
 passwords. Without that file the project still builds in debug.
 
-## Not reproducible yet
+## Reproducible build
 
-The build is not reproducible, so a donor cannot yet confirm that this source matches the signed
-APK. Pending before a real event, together with moving the key off the laptop (HSM / Play App Signing).
+The signature proves WHO built the APK; what proves WHAT is inside it is being able to build this
+source and get the same APK. `reproducible/` has the recipe (a pinned container), the comparison
+tool and the fingerprint of each release:
+
+    node reproducible/comparar-apk.mjs --huella <apk>          # fingerprint of an APK
+    node reproducible/comparar-apk.mjs <built.apk> <signed.apk>  # are they the same code?
+
+Signing does not change the entries of an APK, so a build with no key can be compared with the
+distributed signed one. The build already avoids what would make it differ from machine to
+machine (`dependenciesInfo` and `vcsInfo` off, no R8). **Nobody has reproduced a build yet**, and
+the container's versions are not pinned: see `reproducible/README.md`, "What is still missing".

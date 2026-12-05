@@ -25,6 +25,7 @@ Prototype tested on real phones (Pixel + GrapheneOS). **Pre-mainnet**: on signet
 No phone, wallet or network needed (Node 20+ and Python 3.10+):
 - `cd tools/registro && npm install --omit=optional && npm test` — donor tool: payout rules, relay paging, paying over NWC against a wallet simulated in-process, sealing, and the verifier's defences.
 - `cd tools/android-probe/test && node run-check.mjs` — the app's own checks (signatures, time rule, Nostr), against independent implementations. Needs a JDK.
+- `node tools/android-probe/reproducible/comparar-apk.mjs --huella <apk>` — the fingerprint of an APK's content, to compare with the one published for that release (`tools/android-probe/reproducible/HUELLAS.md`).
 - `cd corroborator && python3 -m pytest -q` — event detector.
 - `npm install && npm test` at the root — demonstration PWA.
 
