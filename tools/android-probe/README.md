@@ -1,17 +1,22 @@
 # Challenge app (Android prototype)
 
-Sources of the app, package `org.sadaka.probe`. They go into an ordinary Android Studio project:
+**This folder is the Android project**, package `org.sadaka.probe`: the sources are in
+`app/src/main/java/org/sadaka/probe/`, and the gradle files, the manifest and the resources are
+here beside them. There is no second copy anywhere, which is the point: what is published is what
+is compiled, so the fingerprints in `reproducible/HUELLAS.md` mean something.
 
-| File here | Where it goes in the project |
-|---|---|
-| `MainActivity.kt`, `SadakaConfig.kt`, `SadakaCrypto.java`, `Roughtime.java`, `Nostr.java`, `Challenge.java`, `Payout.java` | `app/src/main/java/org/sadaka/probe/` |
-| `project/AndroidManifest.xml` | `app/src/main/AndroidManifest.xml` |
-| `project/app.build.gradle.kts` | `app/build.gradle.kts` |
-| `project/data_extraction_rules.xml` | `app/src/main/res/xml/data_extraction_rules.xml` |
-| `project/keystore.properties.example` | copy to `keystore.properties` (project root), fill in, keep out of git |
+To build it:
+
+- **as it is distributed**: `reproducible/construir.sh` (a pinned container, no arguments needed);
+- **in Android Studio**: open this folder. It carries no Gradle wrapper on purpose — a wrapper
+  downloads a Gradle of its own, which is one more thing the build would take from the network —
+  so either point Studio at a Gradle 9.6.0 of your own, or make the wrapper yourself with
+  `gradle wrapper --gradle-version 9.6.0` (it stays out of git). For a release APK, copy
+  `keystore.properties.example` to `keystore.properties` and fill it in; it is git-ignored, and
+  without it the project still builds in debug.
 
 No library is added: signatures (Ed25519, BIP340), the Roughtime check, the small Nostr client and
-the rules of the challenge are in the four Java files, with no Android dependency.
+the rules of the challenge are in five Java files, with no Android dependency.
 
 ## What the app enforces (record version 7)
 
@@ -46,9 +51,10 @@ against the vectors and against a relay started in the same process. Needs Node 
 
 Release builds are signed with the key whose SHA-256 is in `APP_SIGNATURE_DIGESTS_B64`
 (`tools/registro/common.mjs`); a debug or home-made build is rejected by donors. The key and its
-passwords stay out of the repo: copy `project/keystore.properties.example` to
-`SadakaProbe/keystore.properties`, point it at the keystore (kept outside the project) and fill the
-passwords. Without that file the project still builds in debug.
+passwords stay out of the repo: copy `keystore.properties.example` to `keystore.properties`, point
+it at the keystore (kept outside the project) and fill in the passwords. Without that file the
+project still builds in debug. The release procedure itself — build in the container, then sign —
+is in `reproducible/README.md`.
 
 ## Reproducible build
 

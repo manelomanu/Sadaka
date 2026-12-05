@@ -23,7 +23,7 @@ release can publish its fingerprint and anyone can check it with one command.
 ## Checking an APK (what a donor does)
 
     # 1. the content is the published code
-    ./construir.sh /path/to/the/android/studio/project
+    ./construir.sh
     node comparar-apk.mjs salida/app-release-unsigned.apk /path/to/app-release.apk
 
     # 2. and it is signed by Sadaka's key
@@ -64,11 +64,26 @@ same thing:
 
 | What | Pinned by | Where |
 |---|---|---|
-| JDK 21 (the version Android Studio ships) | image digest `sha256:d8f38a1b…` | `Dockerfile` |
+| JDK 21 | image digest `sha256:d8f38a1b…` | `Dockerfile` |
+| Gradle 9.6.0 | SHA-256 `bbaeb2fe…` (Gradle publishes it at gradle.org/release-checksums) | `Dockerfile` |
 | Android command-line tools | SHA-256 `c71a5ad0…` (measured 5-dic-2026) | `Dockerfile` |
-| Gradle 9.6.0 | `distributionSha256Sum` | the project's `gradle/wrapper/gradle-wrapper.properties` |
-| Android plugin 9.5.3 and the libraries | exact versions | the project's `gradle/libs.versions.toml` |
+| Android plugin 9.5.3 and the libraries | exact versions | `gradle/libs.versions.toml` |
 | Android platform 37.0 and build-tools 36.0.0 | installed by exact version inside the image | `Dockerfile` |
+
+**The container decides the toolchain, and the project cannot override it.** This is not a detail:
+until 5-dic-2026 the build quietly downloaded its own JDK. Android Studio had left a
+`gradle/gradle-daemon-jvm.properties` in the project asking for Java 25, with foojay URLs to fetch
+it, so Gradle pulled `OpenJDK25U-jdk_x64_linux_hotspot_25-any-vendor-25.0.3_9.tar.gz` mid-build and
+compiled with that — not with the JDK in the image, whose digest this README claimed pinned the
+compiler. "Any vendor", resolved on the day of the build, is the opposite of pinned. Three things
+were changed: that file is not published, the Gradle wrapper is not published either (it downloads
+a Gradle of its own the same way), and `construir.sh` deletes both from its copy in case a project
+passed on the command line still carries them. The build log now prints the JDK and the Gradle it
+is using, so nobody has to take this paragraph's word for it.
+
+What is still not pinned by content is the library tree: the versions in `gradle/libs.versions.toml`
+are exact, but Gradle resolves them against Google's and Maven Central's servers at build time.
+See "What is still missing".
 
 Google serves the command-line tools under a name that says "latest", so the name pins nothing
 and the checksum does all the work. If Google replaces that file, the build **stops** with a
@@ -81,6 +96,11 @@ To move the base image: `docker pull eclipse-temurin:21-jdk-jammy` and then
 
 ## What this source already does to help
 
+- **The whole project is published**, in standard layout, with one copy of each source. Before
+  5-dic-2026 the repository held the seven source files and four templates, and a builder had to
+  assemble a Studio project around them — which means the `settings.gradle.kts`, the
+  `gradle.properties`, the library catalogue and every resource that went into the released APK
+  were not published at all, and nobody outside could have reproduced anything.
 - `dependenciesInfo` off: AGP otherwise puts a blob in the APK that depends on the machine (and
   tells Google what libraries the app uses).
 - `vcsInfo` off: otherwise the commit the build came from is stamped into the APK, so two
@@ -91,14 +111,18 @@ To move the base image: `docker pull eclipse-temurin:21-jdk-jammy` and then
 
 ## What is still missing
 
-- **Nobody has reproduced a build on a second machine yet.** On the author's laptop the recipe is
-  deterministic (two builds, same fingerprint) and the signed APK holds exactly what the container
-  built — both checked on 5-dic-2026, see `HUELLAS.md`. But the property that matters is two
-  *different* machines agreeing. Until someone else runs `construir.sh` and gets the fingerprint in
-  `HUELLAS.md`, nothing here rules out something specific to this laptop.
-- The build still reaches the network once for `platform-tools`, which Gradle looks for and the
-  image does not carry (the build goes on without it). Installing it in the `Dockerfile` would
-  make the build fully offline.
-- Library dependencies are pinned by version, not locked: `./gradlew :app:dependencies --write-locks`
-  would freeze the whole resolved tree, and the lock file should be committed.
+- **Nobody has reproduced a build on a second machine yet.** On the author's laptop three builds
+  with deliberately different inputs — two JDKs, two Gradles, two project directories — all gave
+  the same fingerprint, and the signed APK holds exactly what the container built (5-dic-2026, see
+  `HUELLAS.md`). But the property that matters is two *different* machines agreeing. Until someone
+  else runs `construir.sh` and gets the fingerprint in `HUELLAS.md`, nothing here rules out
+  something specific to this laptop.
+- **The library tree is pinned by version, not by content.** `gradle :app:dependencies --write-locks`
+  would freeze the whole resolved tree and the lock file should be committed; better still would be
+  an image that already carries the resolved dependencies, so that the build runs with `--offline`
+  and touches the network not at all. Until then, the build fetches libraries from Google's and
+  Maven Central's servers while it runs.
+- The build also looks for `platform-tools`, which the image does not carry and which `sdkmanager`
+  can only install as "whatever is newest" — so it is left out on purpose rather than pinned
+  badly. The build goes on without it (it is only needed for `adb`) and says so in the log.
 - Longer term, the release key should not live on a laptop (HSM, or Play App Signing).

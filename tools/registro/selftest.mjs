@@ -1,7 +1,9 @@
 // Self-test of the donor tool's rules that need no network:  node selftest.mjs
 import { applyPayoutRules } from './payout-rules.mjs';
 import { fetchAllRecords, looksLikeRecord } from './nostr-fetch.mjs';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { payAll, planSplit, loadSplits } from './pay-run.mjs';
@@ -446,15 +448,46 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: 30078, created_at: t, tags:
 
 // ---------- the app's versionCode and the minimum the donor accepts move together (cold audit, M-2) ----------
 {
-  const gradle = readFileSync(new URL('../android-probe/project/app.build.gradle.kts', import.meta.url), 'utf8');
+  const src = '../android-probe/app/src/main/java/org/sadaka/probe/';
+  const gradle = readFileSync(new URL('../android-probe/app/build.gradle.kts', import.meta.url), 'utf8');
   const code = Number(/versionCode\s*=\s*(\d+)/.exec(gradle)?.[1]);
   const { APP_MIN_VERSION, MIN_RECORD_VERSION } = await import('./common.mjs');
   const { MAX_RECORD_VERSION, HOLD_MS_V7 } = await import('../attest-verify/verify-challenge.mjs');
-  const java = readFileSync(new URL('../android-probe/Challenge.java', import.meta.url), 'utf8');
-  const kt = readFileSync(new URL('../android-probe/MainActivity.kt', import.meta.url), 'utf8');
+  const java = readFileSync(new URL(src + 'Challenge.java', import.meta.url), 'utf8');
+  const kt = readFileSync(new URL(src + 'MainActivity.kt', import.meta.url), 'utf8');
   check(code === APP_MIN_VERSION, `versions: the app's versionCode (${code}) is the minimum the donor accepts (${APP_MIN_VERSION}); an older build must not pass`);
   check(Number(/\.put\("v", (\d+)\)\s+\.put\("event", o\.event\)\s+\.put\("opening_id"/.exec(kt)?.[1]) === MAX_RECORD_VERSION && MIN_RECORD_VERSION === MAX_RECORD_VERSION, 'versions: the record version the app writes is the one the donor requires');
   check(Number(/HOLD_MS = (\d+)/.exec(java)?.[1]) === HOLD_MS_V7, 'versions: the hold time in the app is the one the verifier requires');
+}
+
+// ---------- the published project is the one that is built, and it cannot fetch a toolchain ----------
+// Two ways the reproducible build quietly stops being reproducible: a second copy of the sources
+// (the one that is published drifts from the one that is compiled), and a file that lets Gradle
+// download a JDK or a Gradle of its own at build time. Both are checked here, not trusted.
+{
+  const probe = new URL('../android-probe/', import.meta.url);
+  const there = (p) => existsSync(new URL(p, probe));
+  check(there('app/src/main/java/org/sadaka/probe/MainActivity.kt') && there('app/build.gradle.kts')
+    && there('settings.gradle.kts') && there('gradle/libs.versions.toml') && there('app/src/main/res/values/themes.xml'),
+    'reproducible: the whole Android project is published (sources, gradle files and resources), so a stranger can build it');
+  check(!there('MainActivity.kt') && !there('project/app.build.gradle.kts'),
+    'reproducible: there is only ONE copy of the app sources in the repository');
+  // These two are asked of GIT, not of the disk: opening the project in Android Studio writes a
+  // wrapper and a daemon-JVM criteria file back, and that is fine as long as they are not
+  // published — the container deletes them from its copy anyway.
+  let tracked = null;
+  try {
+    // fileURLToPath, not URL.pathname: the repository can sit in a directory with spaces in its
+    // name, and pathname would hand git a path full of %20.
+    tracked = execFileSync('git', ['ls-files', 'tools/android-probe'], { cwd: fileURLToPath(new URL('../../', import.meta.url)), encoding: 'utf8' }).split('\n');
+  } catch (e) { console.log(`SKIP  reproducible: cannot ask git what is published (${e.message.split('\n')[0]})`); }
+  if (tracked) {
+    const bad = tracked.filter((f) => /(^|\/)(gradlew(\.bat)?|gradle-wrapper\.(jar|properties)|gradle-daemon-jvm\.properties|keystore\.properties|local\.properties)$/.test(f));
+    check(bad.length === 0, `reproducible: nothing published lets the build download its own JDK or Gradle${bad.length ? ' (found ' + bad.join(', ') + ')' : ''}`);
+  }
+  const settings = readFileSync(new URL('settings.gradle.kts', probe), 'utf8');
+  // The word appears in a comment there explaining why it is gone; what must not appear is the plugin.
+  check(!/foojay-resolver/i.test(settings.replace(/\/\/[^\n]*/g, '')), 'reproducible: the foojay toolchain resolver plugin is not in settings.gradle.kts');
 }
 
 // ---------- the split is decided once (cold audit, A-1) ----------

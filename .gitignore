@@ -45,3 +45,16 @@ tools/registro/apertura-*.json.ots
 tools/registro/cierre-*.json
 tools/registro/cierre-*.json.ots
 tools/android-probe/reproducible/salida/
+# Local build of the Android project (it lives in tools/android-probe now). The wrapper and the
+# daemon-JVM criteria are ignored on purpose: Android Studio writes them back, and publishing them
+# would let the build fetch its own Gradle or JDK (see tools/android-probe/reproducible/README.md).
+tools/android-probe/.gradle/
+tools/android-probe/.idea/
+tools/android-probe/build/
+tools/android-probe/app/build/
+tools/android-probe/local.properties
+tools/android-probe/keystore.properties
+tools/android-probe/gradlew
+tools/android-probe/gradlew.bat
+tools/android-probe/gradle/wrapper/
+tools/android-probe/gradle/gradle-daemon-jvm.properties
