@@ -1,0 +1,6 @@
+Author: Manel Ruiz Planas (Bilal)
+Date: 2026-12-05
+Milestone: full chain proven on real hardware (signed event opening, on-device time verification, 3-axis challenge, release-signed app, encrypted raw location, non-custodial Lightning payout)
+Commit: 25577209defbe9eb8dfdf8d337e2cf774681f3b4
+Tree: 36464e8f1349ca176757f81ffd8e3640db05ee91
+SHA-256 of the code (git archive --format=tar <commit>): 555283db7fe6356a69d5e246e837e2abf7dfa1bc84f23f27dd7c83d646ca69f1
