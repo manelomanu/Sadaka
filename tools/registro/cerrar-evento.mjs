@@ -5,6 +5,13 @@
 // Without --publicar it only shows what would be published. Run it once the people have had
 // their time to publish: after the closing, a record that was left out is not paid (and the
 // donor reports it, so an omission is a public fact).
+//
+// Every entry is VERIFIED before it goes in (verificar-registro.mjs), with the same rules the
+// donor applies. Anyone can publish a Nostr event carrying this event's tag, so a closing built
+// from everything with the tag is a closing an attacker fills: and because a closing is refused
+// above MAX_RECORDS_IN_CLOSING, a few thousand junk notes used to be enough to make an event
+// impossible to close — which means nobody in it gets paid. Now junk costs the attacker nothing
+// and achieves nothing: it is counted and dropped.
 import { writeFileSync } from 'node:fs';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,8 +19,9 @@ import { homedir } from 'node:os';
 import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
 import { newPool } from './nostr-pool.mjs';
 import { fetchAllRecords, looksLikeRecord } from './nostr-fetch.mjs';
+import { verifyRecord, recordFilterForClosing, loadRevocationList } from './verificar-registro.mjs';
 import { stampDigest } from './ots-stamp.mjs';
-import { RELAYS, KIND, eventTag, arg, OPERATOR_PUBKEYS } from './common.mjs';
+import { RELAYS, KIND, eventTag, arg, OPERATOR_PUBKEYS, REVOCATION_URL, MAX_RECORD_BYTES } from './common.mjs';
 import { openingD, pickOpening, EVENT_NAME } from './opening.mjs';
 import { CLOSING_TAG, closingD, pickClosing, MAX_RECORDS_IN_CLOSING } from './closing.mjs';
 import { show } from './safe-text.mjs';
@@ -41,8 +49,27 @@ if (pickClosing(prev.events, event, OPERATOR_PUBKEYS, opening).closing) { consol
 // 3) Every record of the event that the relays will give. This is the one moment where the
 //    operator's view matters, so a relay that could not show everything is a reason to stop.
 const tag = eventTag(event);
-const fetched = await fetchAllRecords(pool, RELAYS, { kinds: [KIND], '#t': [tag] },
-  { accept: (e) => looksLikeRecord(e) && e.kind === KIND && Array.isArray(e.tags) && e.tags.some((t) => Array.isArray(t) && t[0] === 't' && t[1] === tag), connect });
+// Each entry is verified AS IT ARRIVES, with the same rules the donor applies: see the note at
+// the top of this file. So junk never reaches memory, and the count of records is a count of
+// people, which is what MAX_RECORDS_IN_CLOSING is meant to limit.
+const roots = JSON.parse(readFileSync(new URL('../attest-verify/roots.json', import.meta.url), 'utf8'));
+const revoked = await loadRevocationList(REVOCATION_URL).catch(() => null);
+if (!revoked) console.log("⚠️  Google's revocation list could not be downloaded: a phone with a revoked key would not be caught by this closing. Donors check it again themselves.");
+// Dropped for SIZE is counted on its own. Everything else dropped here is junk somebody
+// published with the tag; an oversized entry could also be an honest record from an app that
+// writes bigger ones than MAX_RECORD_BYTES allows, and that would be a real person left out, so
+// it is never lumped in with the junk.
+let oversized = 0;
+const accept = recordFilterForClosing({
+  cheap: (e) => {
+    const right = !!e && e.kind === KIND && typeof e.content === 'string' && Array.isArray(e.tags)
+      && e.tags.some((t) => Array.isArray(t) && t[0] === 't' && t[1] === tag);
+    if (right && e.content.length > MAX_RECORD_BYTES) { oversized++; return false; }
+    return right && looksLikeRecord(e);
+  },
+  verify: (e) => verifyRecord(e, { roots, revoked, opening, online: true, strictBlock: false }),
+});
+const fetched = await fetchAllRecords(pool, RELAYS, { kinds: [KIND], '#t': [tag] }, { accept, connect });
 pool.close(RELAYS);
 const reached = fetched.stats.filter((s) => !s.error).length;
 const truncated = fetched.stats.filter((s) => s.truncated);
@@ -55,7 +82,8 @@ const w = (ms) => new Date(ms).toLocaleString('es-ES', { timeZone: 'Europe/Madri
 console.log(`Event:    ${show(event)}`);
 console.log(`Opening:  ${opening.id.slice(0, 12)} (instant ${w(opening.instantMs)} Madrid)`);
 console.log(`Relays:   ${reached} of ${RELAYS.length} answered` + (truncated.length ? `, ${truncated.length} could not show everything` : ''));
-console.log(`Records:  ${ids.length}`);
+console.log(`Records:  ${ids.length} verified` + (fetched.dropped ? `, ${fetched.dropped} entr${fetched.dropped === 1 ? 'y' : 'ies'} with this event's tag dropped (junk, or a challenge that does not hold up)` : ''));
+if (oversized) console.log(`⚠️  ${oversized} entr${oversized === 1 ? 'y was' : 'ies were'} larger than a record may be (${MAX_RECORD_BYTES} bytes) and were not even read. If the app now writes bigger records, raise MAX_RECORD_BYTES in common.mjs: otherwise those are real people being left out.`);
 if (!ids.length) { console.error('\nNothing to close: no record of this event was found.'); process.exit(1); }
 if (ids.length > MAX_RECORDS_IN_CLOSING) { console.error(`\nToo many records for one closing (${ids.length} > ${MAX_RECORDS_IN_CLOSING}).`); process.exit(1); }
 if (reached < 2) { console.error('\nFewer than two relays answered: the list could be missing records. Not closing.'); process.exit(1); }

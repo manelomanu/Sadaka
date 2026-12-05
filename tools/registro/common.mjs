@@ -22,6 +22,13 @@ export const RELAYS = envRelays.length ? [...new Set(envRelays)] : DEFAULT_RELAY
 // `node probar-kind.mjs --kind=2178`.
 export const KIND = 2178;
 export const eventTag = (ev) => `sadaka-event-${ev}`;
+// The biggest a record may be. Anything larger is not read as one, which is what keeps a flood of
+// junk carrying an event's tag from asking for gigabytes of memory. A real record measured 23,891
+// bytes on 5-dic-2026 (certificate chain 4,511, transcript 10,766, Roughtime answers 7,749,
+// signature 96), so this is almost three times one. If the app ever writes bigger records, this
+// number goes up WITH the app: an honest record over the cap is an honest person silently left
+// out, and the tools say out loud when they drop something for size (selftest keeps the margin).
+export const MAX_RECORD_BYTES = 64 * 1024;
 // Boot keys accepted in addition to factory boot: GrapheneOS (grapheneos.org/install/cli).
 export const GRAPHENEOS_BOOT_KEYS_HEX = [
   'd8f879d10419eddc9fcda6280718be763f6bf12299e1f72df3ea8ad8a8eb7f80', // Pixel 10a

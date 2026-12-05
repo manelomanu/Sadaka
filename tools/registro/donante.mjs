@@ -6,23 +6,19 @@
 // The event's signed opening (opening.mjs) fixes its instant and its zone, the same for everyone. Only
 // challenges done at that instant, against that zone, count: that way a phone cannot reinstall the app
 // and do another challenge later, nor pick its own zone. Without a valid opening nothing is paid.
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { createHash } from 'node:crypto';
 import { newPool } from './nostr-pool.mjs';
-import { verifyEvent } from 'nostr-tools/pure';
-import { RELAYS, KIND, eventTag, arg, BOOT_KEYS_B64, APP_PACKAGE, APP_SIGNATURE_DIGESTS_B64, APP_MIN_VERSION, MIN_RECORD_VERSION, REVOCATION_URL,
-  INDIVIDUAL_KEY_ROOT_SPKI_SHA256, MAX_PAYOUTS_PER_SHARED_KEY, OPERATOR_PUBKEYS, MIN_OS_PATCH_LEVEL, MIN_RELAYS_TO_PAY, ALLOW_BOLT12 } from './common.mjs';
-import { classifyChain, applyPayoutRules } from './payout-rules.mjs';
+import { RELAYS, KIND, eventTag, arg, APP_SIGNATURE_DIGESTS_B64, REVOCATION_URL,
+  MAX_PAYOUTS_PER_SHARED_KEY, OPERATOR_PUBKEYS, MIN_OS_PATCH_LEVEL, MIN_RELAYS_TO_PAY } from './common.mjs';
+import { applyPayoutRules } from './payout-rules.mjs';
 import { pickOpening, openingD, EVENT_NAME } from './opening.mjs';
 import { pickClosing, closingD } from './closing.mjs';
 import { fetchAllRecords, fetchByIds, looksLikeRecord } from './nostr-fetch.mjs';
-import { verifyAttestation, splitPem } from '../attest-verify/verify.mjs';
-import { verifyChallenge } from '../attest-verify/verify-challenge.mjs';
-import { repartir, resolverCobro, nwcPagar, nwcConsultar, isPayoutAddress, isBolt12Offer } from './pagos.mjs';
+import { repartir, resolverCobro, nwcPagar, nwcConsultar } from './pagos.mjs';
 import { payAll, loadSplits, planSplit } from './pay-run.mjs';
+import { verifyRecord, loadRevocationList } from './verificar-registro.mjs';
 import { show } from './safe-text.mjs'; // everything printed from a record goes through it
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -51,12 +47,8 @@ if (arg('instante')) console.log('Note: --instante is no longer used; the instan
 // software. Without the list the records are still shown, but nothing is paid.
 let revoked = null;
 try {
-  const res = await fetch(REVOCATION_URL, { cache: 'no-store', signal: AbortSignal.timeout(20_000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const list = await res.json();
-  if (!list || typeof list.entries !== 'object' || list.entries === null) throw new Error('unexpected format');
-  revoked = list;
-  console.log(`Revocation list: ${Object.keys(list.entries).length} revoked or suspended certificates`);
+  revoked = await loadRevocationList(REVOCATION_URL);
+  console.log(`Revocation list: ${Object.keys(revoked.entries).length} revoked or suspended certificates`);
 } catch (e) {
   console.log(`⚠️  Could not download the revocation list (${e.message}): records are checked WITHOUT it and nothing will be paid.`);
 }
@@ -132,47 +124,10 @@ if (closing) {
 console.log(`Event "${show(event)}": ${uniq.length} records` + (closing ? ' from the closing' : ' found on Nostr') + (fetched.dropped ? ` (${fetched.dropped} ignored: not records of this event)` : '') + '\n');
 
 const rows = [];
-for (const ev of uniq) {
-  const row = { nostr: ev.id.slice(0, 12), id: ev.id, problems: [] };
-  let d = null;
-  try {
-    { // checked on a clean copy (the library caches "verified" on the object itself)
-      const { id, pubkey, created_at, kind, tags, content, sig } = ev;
-      if (!verifyEvent({ id, pubkey, created_at, kind, tags, content, sig })) throw new Error('badly signed Nostr event');
-    }
-    const c = JSON.parse(ev.content);
-    const t = JSON.parse(c.transcript);
-    d = mkdtempSync(join(tmpdir(), 'sadaka-'));
-    writeFileSync(join(d, 'chain.pem'), c.chain_pem);
-    writeFileSync(join(d, 'transcript.json'), c.transcript);
-    writeFileSync(join(d, 'end_sig.b64'), c.end_sig);
-    writeFileSync(join(d, 'rt_post.json'), JSON.stringify(c.rt_post));
-    // 1) the phone: authentic chip, our app, verified boot, mandatory fingerprint
-    const a = verifyAttestation(c.chain_pem, { roots, revoked, at: new Date(t.instant_ms),
-      policy: { packageName: APP_PACKAGE, signatureDigestsB64: APP_SIGNATURE_DIGESTS_B64, minAppVersion: APP_MIN_VERSION,
-        requireBiometric: true, biometricOnly: true, requireAuthPerUse: true, allowedBootKeysB64: BOOT_KEYS_B64, minOsPatchLevel: MIN_OS_PATCH_LEVEL } });
-    row.problems.push(...a.problems.map((p) => 'chip: ' + p));
-    row.patch = a.keyDescription?.hardwareEnforced?.osPatchLevel ?? null;
-    // 2) the challenge: person, time, gestures, location
-    const r = await verifyChallenge(d, { online: online || ejecutar, strictBlock: ejecutar, minVersion: MIN_RECORD_VERSION, opening });
-    row.problems.push(...r.problems);
-    // 3) whom to pay
-    if (!t.cobro) row.problems.push('no payout address');
-    else if (!isPayoutAddress(t.cobro)) row.problems.push('payout address not supported (a Lightning address or a BOLT12 offer is expected)');
-    else if (!ALLOW_BOLT12 && isBolt12Offer(t.cobro)) row.problems.push('BOLT12 offers are not paid in the pilot: use a Lightning address (user@domain)');
-    row.hora = madrid(t.instant_ms).hora;
-    if (!opening) row.problems.push('no valid event opening to check the record against');
-    Object.assign(row, classifyChain(splitPem(c.chain_pem), INDIVIDUAL_KEY_ROOT_SPKI_SHA256)); // device, shared
-    row.key = createHash('sha256').update(t.pubkey).digest('hex').slice(0, 16);
-    row.cobro = typeof t.cobro === 'string' && t.cobro ? t.cobro : '-';
-    row.instant = t.instant_ms;
-  } catch (e) { row.problems.push('unreadable: ' + e.message); row.unreadable = true; }
-  finally { if (d) try { rmSync(d, { recursive: true, force: true }); } catch {} }
-  row.ok = row.problems.length === 0;
-  rows.push(row);
-}
-// One phone = one payout. The single event instant is what enforces it; these rules are the
-// backstop (duplicates, and a cap for old phones that share a factory key). See payout-rules.mjs.
+// One record at a time, with exactly the rules the operator applied when closing the event
+// (verificar-registro.mjs), so that what is in a closing is what a donor accepts.
+for (const ev of uniq) rows.push(await verifyRecord(ev, { roots, revoked, opening, online: online || ejecutar, strictBlock: ejecutar }));
+for (const r of rows) r.hora = Number.isSafeInteger(r.instant) ? madrid(r.instant).hora : null;
 applyPayoutRules(rows, { maxPerSharedKey: MAX_PAYOUTS_PER_SHARED_KEY });
 // Entries that are not even records (anyone can publish junk with the event's tag) are counted,
 // not listed one by one, unless --verbose.

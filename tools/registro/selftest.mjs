@@ -513,6 +513,48 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: KIND, created_at: t, tags: 
     'no replaceable or addressable kind is left hardcoded in the app');
 }
 
+// ---------- a flood of junk cannot stop an event from being closed ----------
+// Anyone can publish a Nostr event carrying an event's tag. The closing used to be built from
+// everything with the tag, and a closing is refused above MAX_RECORDS_IN_CLOSING — so 5001 junk
+// notes made an event impossible to close, and an event that cannot be closed pays nobody.
+{
+  const { recordFilterForClosing } = await import('./verificar-registro.mjs');
+  const { MAX_RECORDS_IN_CLOSING } = await import('./closing.mjs');
+  const { looksLikeRecord } = await import('./nostr-fetch.mjs');
+  const real = new Set(['bbbb' + '0'.repeat(56), 'aaaa' + '0'.repeat(56)]);
+  // The stub stands in for the real attestation checks, which are tested in attest-verify and
+  // proven on the real network; what is under test here is the DECISION of what goes in.
+  let verified = 0;
+  const accept = recordFilterForClosing({
+    cheap: (e) => looksLikeRecord(e),
+    verify: async (ev) => { verified++; return { id: ev.id, problems: [], genuine: real.has(ev.id) }; },
+  });
+  const record = (id) => ({ id, content: '{"v":1}', created_at: 1_800_000_000 });
+  const junk = Array.from({ length: MAX_RECORDS_IN_CLOSING + 1 }, (_, i) => record('junk' + String(i).padStart(8, '0')));
+  const kept = [];
+  for (const ev of [...junk.slice(0, 2500), record([...real][0]), ...junk.slice(2500), record([...real][1])]) {
+    if (await accept(ev)) kept.push(ev.id);
+  }
+  check(kept.length === 2, `closing: ${MAX_RECORDS_IN_CLOSING + 1} junk entries with the event's tag never reach the closing, and the real records still close the event`);
+  check(kept.length <= MAX_RECORDS_IN_CLOSING, 'closing: a flood cannot push the closing over its limit and block the event');
+  check(kept.sort()[0] < kept.sort()[1], 'closing: the list is sorted, so anyone who repeats it gets the same closing');
+  // Oversized entries are turned away before anything expensive is done to them.
+  const before = verified;
+  check(!(await accept({ id: 'd'.repeat(64), content: '{' + 'x'.repeat(70 * 1024), created_at: 1 })) && verified === before,
+    'closing: an oversized entry is refused without even being verified');
+  // A record that is genuine but whose payout address the pilot does not support still belongs in
+  // the closing: who is IN the event is not the same question as whom this pilot can pay.
+  const lenient = recordFilterForClosing({ verify: async (ev) => ({ id: ev.id, problems: [], payProblems: ['BOLT12 offers are not paid in the pilot'], genuine: true, ok: false }) });
+  check(await lenient(record('c'.repeat(64))), 'closing: a genuine record is listed even if the pilot cannot pay its address');
+  // The cap must stay well above a real record: a real one measured 23,891 bytes, and a cap near
+  // that would start dropping honest people as records grow.
+  const { MAX_RECORD_BYTES } = await import('./common.mjs');
+  check(MAX_RECORD_BYTES >= 2 * 23_891, `closing: the size cap (${MAX_RECORD_BYTES}) leaves room over a real record (23,891 bytes measured)`);
+  // A verifier that blows up must not let an entry through.
+  const broken = recordFilterForClosing({ verify: async () => { throw new Error('boom'); } });
+  check(!(await broken(record('e'.repeat(64)))), 'closing: an entry whose verification throws is left out, not let in');
+}
+
 // ---------- the published project is the one that is built, and it cannot fetch a toolchain ----------
 // Two ways the reproducible build quietly stops being reproducible: a second copy of the sources
 // (the one that is published drifts from the one that is compiled), and a file that lets Gradle

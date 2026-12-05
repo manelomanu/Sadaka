@@ -8,14 +8,23 @@
 // `pool` only needs `querySync(relays, filter) -> Promise<event[]>` (nostr-tools SimplePool).
 
 /** Cheap filter before any expensive verification: drop what cannot be a record. */
-export function looksLikeRecord(ev, { maxContentBytes = 256 * 1024 } = {}) {
+// 64 KB. A real record measured 23,891 bytes on 5-dic-2026 (certificate chain 4,511, transcript
+// 10,766, Roughtime answers 7,749, signature 96), so this is almost three times one, with room for
+// a longer chain or more time answers. The cap matters because anything accepted is held in
+// memory: at 256 KB, which is what this used to be, a flood of junk with an event's tag could ask
+// for gigabytes.
+import { MAX_RECORD_BYTES } from './common.mjs';
+
+export function looksLikeRecord(ev, { maxContentBytes = 64 * 1024 } = {}) {
   return !!ev && typeof ev.id === 'string' && typeof ev.content === 'string' && ev.content.length <= maxContentBytes
     && Number.isSafeInteger(ev.created_at) && ev.content.startsWith('{');
 }
 
 /**
- * `accept(ev)`: what is worth keeping. Applied as events arrive, so junk (oversized, of
- * another event, not a record) is counted and dropped instead of piling up in memory.
+ * `accept(ev)`: what is worth keeping, applied as events arrive, so junk (oversized, of another
+ * event, not a record) is counted and dropped instead of piling up in memory. It may return a
+ * promise: the operator closing an event verifies each entry here, which is the difference
+ * between holding the genuine records and holding whatever anyone published with the tag.
  * `connect(relay)`: optional; must throw if the relay cannot be reached. Without it a relay
  * that is down looks exactly like a relay with no records, and the donor would not know.
  *
@@ -61,7 +70,8 @@ export async function fetchAllRecords(pool, relays, filter, { pageSize = 500, ma
           mine.add(ev.id); fresh++;
           if (byId.has(ev.id) || rejected.has(ev.id)) continue;
           got++; // junk counts too: it must still advance the paging and hit the cap
-          if (accept(ev)) byId.set(ev.id, ev); else rejected.add(ev.id);
+          const keep = accept(ev);
+          if (keep && typeof keep.then === 'function' ? await keep : keep) byId.set(ev.id, ev); else rejected.add(ev.id);
         }
         if (oldest === Infinity) { finished = true; break; }
         // A whole page inside one second: whatever else the relay holds of that second is out of reach.
