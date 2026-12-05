@@ -6,7 +6,9 @@ not **what is inside it**: the same key could sign an app that lies about the lo
 skips the challenge. What closes that gap is being able to take this public source, build it, and
 get exactly the APK that people install.
 
-This folder has what that takes. **It is not finished**: see "What is still missing".
+This folder has what that takes, and it has been done: versionCode 7 was built on two machines
+that share almost nothing and gave the same APK entry by entry (`HUELLAS.md`). Both machines are
+still the author's, which is the main thing **not finished**: see "What is still missing".
 
 ## The idea
 
@@ -119,12 +121,13 @@ To move the base image: `docker pull eclipse-temurin:21-jdk-jammy` and then
 
 ## What is still missing
 
-- **Nobody has reproduced a build on a second machine yet.** On the author's laptop three builds
-  with deliberately different inputs — two JDKs, two Gradles, two project directories — all gave
-  the same fingerprint, and the signed APK holds exactly what the container built (5-dic-2026, see
-  `HUELLAS.md`). But the property that matters is two *different* machines agreeing. Until someone
-  else runs `construir.sh` and gets the fingerprint in `HUELLAS.md`, nothing here rules out
-  something specific to this laptop.
+- **The second machine is the author's too.** versionCode 7 was reproduced on 5-dic-2026 on a
+  different laptop, a different distribution, podman instead of Docker, SELinux enforcing, a
+  different user and a different path, with the code cloned from the public repository: same
+  fingerprint, entry by entry (`HUELLAS.md`). That rules out anything local to one machine. It
+  does not rule out the supply chain both of them pulled from, because both sat on the same
+  network and fetched the same artifacts. The check that is still owed is somebody *else*, on
+  their own network, getting the same fingerprint.
 - The build still downloads the libraries while it runs. Their content is pinned (see above), so
   nothing can change underneath, but an image that already carried them would let the build run
   with `--offline` and touch the network not at all — and would survive those servers going away.

@@ -11,7 +11,7 @@ build-tools 36.0.0, AGP 9.5.3, and every library artifact by SHA-256
 
 | versionCode | Fingerprint | What it is | Reproduced |
 |---|---|---|---|
-| **7** (current) | `9a5b7bb11f38c88ff7b81e2ddc96f56fcf0ab10d392256bf30e69ad025a61ed0` (859 entries) | A time counts only if servers of different OPERATORS agree, not just different names (B3). The record format is unchanged (v8) | **Built once** (5-dic-2026). The chain it runs is the one versionCode 6 ran end to end; what changed is the time rule, which is checked in both selftests and compared between the app's Java and the donor's JavaScript over 12 cases |
+| **7** (current) | `9a5b7bb11f38c88ff7b81e2ddc96f56fcf0ab10d392256bf30e69ad025a61ed0` (859 entries) | A time counts only if servers of different OPERATORS agree, not just different names (B3). The record format is unchanged (v8) | **Yes, on a second machine** (5-dic-2026): another distribution, another container engine, another path — same fingerprint. See "Reproduced on a second machine" below. The chain it runs is the one versionCode 6 ran end to end; what changed is the time rule, which is checked in both selftests and compared between the app's Java and the donor's JavaScript over 12 cases |
 | 6 | `a211caec05ccaefc45c6d73b556a34d38878ab6c39ea00c44fbb44244e65b076` (859 entries) | The block header travels inside the record (v8) and the app checks it itself, so no explorer has to be believed about the block the gestures come from. Superseded by 7 | **Built once** (5-dic-2026), signed and compared against the unsigned APK: identical. Run end to end on the real network: see below |
 | 5 | `a886c1b84cca98ebe42d14aec4183c98bf5c24460c5ecf486ab4cbd98f3f6e3e` (859 entries) | Superseded by 6. Openings, closings and records on a regular Nostr kind, which nobody can rewrite. Its records (v7) carry no block header, so they are no longer accepted | **Built once** (5-dic-2026), signed, and run end to end on the real network (event `prueba14`) |
 | 4 | `080ccd43b90029ffd6a8f2d6284b6bdac2265d158ebfb0ce01aab1cc410e1646` (859 entries) | Superseded by 5. Published on an addressable kind, where the operator could have replaced an opening after the fact | **Three times on one machine, with different inputs** (5-dic-2026): see below |
@@ -83,9 +83,44 @@ altering one of those checksums on purpose stopped the build ("Dependency verifi
 configuration ':app:releaseRuntimeClasspath'"), which is how we know the pinning is enforced and
 not just a file sitting there.
 
-What this still does not rule out: anything specific to this laptop — a Docker layer built from a
-mirror, or a library that was already something other than what Google published on the day its
-checksum was measured here. That is what a second machine would rule out, and nobody has run
-`construir.sh` on one yet. Until then the honest claim
-is *deterministic here, across different toolchains, and the signed APK holds exactly what the
-container built* — not *reproducible*.
+## Reproduced on a second machine
+
+On 5 December 2026 `construir.sh` was run on two machines that share as little as two machines
+reasonably can, and both produced
+`9a5b7bb11f38c88ff7b81e2ddc96f56fcf0ab10d392256bf30e69ad025a61ed0`, 859 entries:
+
+| | Machine A | Machine B |
+|---|---|---|
+| Laptop | ThinkPad E15 Gen 2 | ThinkPad L490 |
+| System | Ubuntu | Fedora 45 |
+| Containers | Docker | podman 6.2.1, rootless |
+| SELinux | absent | **enforcing** |
+| User | `harry` | `bilal` |
+| Project at | `~/Documents/SADAKA APP/sadaka-public/tools/android-probe` | `~/sadaka-verificar/tools/android-probe` |
+| Source | the working tree it was written in | `git clone https://github.com/manelomanu/Sadaka.git` |
+
+Machine B is the interesting one. It took the code the way a stranger would — cloned from the
+public repository, nothing else — and it had never built this project, so every piece of the
+toolchain was fetched fresh and checked against the checksums in `Dockerfile` and
+`gradle/verification-metadata.xml`. The two home directories and the two project paths are
+different, and the APK is the same, which is what shows that no path of the host reaches inside
+it: the build happens at a fixed path, as a fixed user, in the container.
+
+Machine B also asked which registry to pull the base image from — podman does not assume
+`docker.io` the way Docker does — and offered three, all for the same `sha256:d8f38a1b…`. That is
+the pin doing its job: whichever registry serves that digest serves the same bytes. The `FROM`
+line now names the registry anyway, so nobody else is asked the question.
+
+## What this still does not rule out
+
+Both machines belong to the same person and were sitting on the same network. What two machines
+rule out is anything local to one of them — a stale layer, a mirror, a half-installed SDK, a path
+or a user leaking into the output. What they do **not** rule out is the supply chain above them:
+if an artifact served by `docker.io`, `services.gradle.org`, `dl.google.com` or Maven Central was
+already something other than what its publisher released, both machines would have fetched the
+same wrong thing and agreed about it. The checksums in this repository pin those bytes, but they
+were measured here, on 5 December 2026, on that network. Closing that gap needs somebody else,
+somewhere else, checking them against what the vendors publish — which anyone can now do, because
+the recipe runs on their machine too.
+
+Also still untested: anything that is not x86-64 Linux.

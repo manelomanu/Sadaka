@@ -12,7 +12,13 @@
 # fixed, Gradle downloaded an "any vendor" JDK 25 from foojay in the middle of the build.)
 
 # JDK 21, by digest. AGP 9 needs 17 or newer.
-FROM eclipse-temurin:21-jdk-jammy@sha256:d8f38a1b0dd10ea48bfdd161614157d29ef6154ca86371446dcd54cadcda8faf
+#
+# The registry is written out on purpose. Docker assumes docker.io when it is missing; podman does
+# not, and on Fedora it stops to ask the person building which of three registries they meant,
+# which is a question a build recipe should never ask. The digest is what pins the image — any
+# registry serving that digest serves the same bytes — but the recipe should not depend on who is
+# running it or on how their machine is configured.
+FROM docker.io/library/eclipse-temurin:21-jdk-jammy@sha256:d8f38a1b0dd10ea48bfdd161614157d29ef6154ca86371446dcd54cadcda8faf
 
 # Gradle, by checksum. This is the same version and the same SHA-256 that the project's wrapper
 # used to pin (gradle-9.6.0-bin.zip); Gradle publishes it at

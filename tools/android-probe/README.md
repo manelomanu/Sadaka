@@ -80,6 +80,12 @@ tool and the fingerprint of each release:
     node reproducible/comparar-apk.mjs <built.apk> <signed.apk>  # are they the same code?
 
 Signing does not change the entries of an APK, so a build with no key can be compared with the
-distributed signed one. The build already avoids what would make it differ from machine to
-machine (`dependenciesInfo` and `vcsInfo` off, no R8). **Nobody has reproduced a build yet**, and
-the container's versions are not pinned: see `reproducible/README.md`, "What is still missing".
+distributed signed one. The build already avoids what would make it differ from machine to machine
+(`dependenciesInfo` and `vcsInfo` off, no R8), and every input is pinned by its content: the base
+image by digest, Gradle and the Android command-line tools by SHA-256, the SDK pieces by exact
+version, and all 544 library artifacts in `gradle/verification-metadata.xml`.
+
+**versionCode 7 has been reproduced on a second machine** — another distribution, another container
+engine, SELinux enforcing, another user and another path, with the code taken by cloning this
+repository — and it gave the same APK, entry by entry. What that still leaves open is in
+`reproducible/HUELLAS.md`.
