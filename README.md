@@ -21,5 +21,13 @@ Prototype tested on real phones (Pixel + GrapheneOS). **Pre-mainnet**: on signet
 - **src/**, **public/** — demonstration PWA.
 - **AUTORIA.md** + **autoria/** — prototype authorship, sealed with OpenTimestamps.
 
+## Checks you can run
+No phone, wallet or network needed (Node 20+ and Python 3.10+):
+- `cd tools/registro && npm install --omit=optional && npm test` — donor tool: payout rules, relay paging, paying over NWC against a wallet simulated in-process, sealing, and the verifier's defences.
+- `cd corroborator && python3 -m pytest -q` — event detector.
+- `npm install && npm test` at the root — demonstration PWA.
+
+With network, and still without moving any money: `cd tools/registro && node netcheck.mjs` checks that the revocation list, the relays and the OpenTimestamps calendars can be reached.
+
 ## License
 AGPL-3.0-or-later. See LICENSE.

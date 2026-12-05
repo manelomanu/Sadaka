@@ -1,5 +1,9 @@
 // Shared settings of the public record (prototype).
-export const RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://offchain.pub'];
+// Relays are untrusted carriers: they can hide records, never forge them. To use others (for
+// instance an own relay), set SADAKA_RELAYS to a comma-separated list of wss:// addresses.
+const DEFAULT_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://offchain.pub'];
+const envRelays = (process.env.SADAKA_RELAYS || '').split(',').map((r) => r.trim()).filter((r) => /^wss?:\/\/[^\s]+$/.test(r));
+export const RELAYS = envRelays.length ? [...new Set(envRelays)] : DEFAULT_RELAYS;
 export const KIND = 30078; // NIP-78: application data
 export const eventTag = (ev) => `sadaka-event-${ev}`;
 // Boot keys accepted in addition to factory boot: GrapheneOS (grapheneos.org/install/cli).
@@ -37,6 +41,15 @@ export const APP_MIN_VERSION = 1;      // versionCode attested by the chip
 // Older record versions prove much less (v1: no independent time, no two-finger check, no
 // location), so they are not accepted for payment.
 export const MIN_RECORD_VERSION = 4;
+// Phones launched with Android 13 or later get an individual, short-lived attestation key
+// from Google (Remote Key Provisioning); since April 2026 those chains end in this newer
+// Google root (ECDSA P-384). Phones launched with Android 12 or earlier carry a factory key
+// SHARED by a whole production batch and chain to the older root. See payout-rules.mjs.
+export const INDIVIDUAL_KEY_ROOT_SPKI_SHA256 = ['3ee44512a1af2beb39c889490c60ea3f82e43f5d5a5532f5ab9419f676cd07ec'];
+// Payouts allowed per shared factory key and per event. High on purpose: with a low cap,
+// neighbours with the same phone model would be left out; the cap only bounds what a single
+// leaked factory key can fabricate. To be tuned with pilot data.
+export const MAX_PAYOUTS_PER_SHARED_KEY = 200;
 // Google's list of revoked attestation certificates (leaked or compromised keys).
 export const REVOCATION_URL = 'https://android.googleapis.com/attestation/status';
 

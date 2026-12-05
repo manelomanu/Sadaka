@@ -39,6 +39,20 @@ class _AllowlistRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+class ResponseTooLarge(Exception):
+    """A source answered with more bytes than its cap allows."""
+
+
+def read_capped(resp, max_bytes: int) -> bytes:
+    """Reads the body with a hard cap. A source (or whoever sits in front of it) must not
+    be able to fill the machine's memory with an endless answer: beyond the cap the
+    download is abandoned with a defined exception, never truncated silently."""
+    data = resp.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ResponseTooLarge(f"answer larger than the cap of {max_bytes} bytes")
+    return data
+
+
 def build_opener(allowed_hosts: FrozenSet[str]) -> urllib.request.OpenerDirector:
     """Opener that validates each redirect against the allowlist before following it."""
     return urllib.request.build_opener(_AllowlistRedirectHandler(allowed_hosts))

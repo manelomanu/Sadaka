@@ -1,1 +1,15 @@
-{"name":"sadaka-registro","private":true,"type":"module","dependencies":{"@timestamp-bot/core":"file:vendor/timestamp-bot-core-0.1.0.tgz","nostr-tools":"^2.26.1","opentimestamps":"^0.4.9"}}
+{
+  "name": "sadaka-registro",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "nostr-tools": "^2.26.1",
+    "ws": "^8.23.1"
+  },
+  "optionalDependencies": {
+    "@timestamp-bot/core": "file:vendor/timestamp-bot-core-0.1.0.tgz"
+  },
+  "scripts": {
+    "test": "node selftest.mjs && node pagos.mjs --selftest && node ../attest-verify/selftest.mjs"
+  }
+}

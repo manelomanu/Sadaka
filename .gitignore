@@ -34,3 +34,6 @@ vite.config.js.timestamp-*.mjs
 tools/attest-verify/*/
 tools/android-probe/*.bak
 **/loc_raw_PRIVADO*.json
+
+# Payment receipts written by the donor tool (payout addresses and preimages): local only.
+tools/registro/comprobantes-*.json

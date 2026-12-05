@@ -23,7 +23,10 @@ from typing import FrozenSet, List, Optional
 from corroborator.config import ALLOWED_HOSTS, UCDP_CANDIDATE_BASE, UCDP_COUNTRY_ISO3
 from corroborator.schemas import CONFLICT, InstitutionalSignal
 
-from .allowlist import build_opener, check_allowed
+from .allowlist import build_opener, check_allowed, read_capped
+
+# A monthly Candidate file is a few MB; this is a ceiling, not a target.
+MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 
 UCDP_SOURCE = "UCDP"
 
@@ -59,35 +62,54 @@ def parse_csv(raw: bytes, *, content_hash: str,
     POINT incident -> `InstitutionalSignal` with `group_id`=conflict_new_id and
     `subregion`=adm_1 (the keys the core uses to group "a conflict" split by
     province). In-window = `date_start` in [window_start, window_end] (epoch s).
+
+    A row that cannot be read (missing columns, a number that is not a number, a broken
+    date) is SKIPPED: one bad row must not discard the rest of the file. Skipping can
+    only remove signals, never add them.
     """
-    reader = csv.DictReader(io.StringIO(raw.decode("utf-8")))
+    reader = csv.DictReader(io.StringIO(raw.decode("utf-8", errors="replace")))
+
+    def field(row, name: str) -> str:
+        value = row.get(name)                  # None when the row is shorter than the header
+        return value.strip() if isinstance(value, str) else ""
     out: List[InstitutionalSignal] = []
-    for row in reader:
-        adm_1 = row.get("adm_1", "").strip()
-        where_prec = row.get("where_prec", "").strip()
+    rows = iter(reader)
+    while True:
+        try:
+            row = next(rows)
+        except StopIteration:
+            break
+        except csv.Error:
+            continue                                         # unreadable row: skipped
+        adm_1 = field(row, "adm_1")
+        where_prec = field(row, "where_prec")
         if where_prec not in FINE_WHERE_PREC or not adm_1:   # precision: ADM1 or finer
             continue
-        lat, lon = row.get("latitude", "").strip(), row.get("longitude", "").strip()
-        ds, de = row.get("date_start", "").strip(), row.get("date_end", "").strip()
-        best = row.get("best", "").strip()
+        lat, lon = field(row, "latitude"), field(row, "longitude")
+        ds, de = field(row, "date_start"), field(row, "date_end")
+        best = field(row, "best")
         if not (lat and lon and ds and de and best):
             continue
-        country = row.get("country", "").strip()
-        t_start = _date_to_unix_s(ds)
+        country = field(row, "country")
+        try:
+            t_start, t_end = _date_to_unix_s(ds), _date_to_unix_s(de)
+            lat_udeg, lon_udeg, deaths = _q_udeg(lat), _q_udeg(lon), int(best)
+        except (ValueError, OverflowError):
+            continue                                         # unreadable row: skipped
         if not (window_start <= t_start <= window_end):   # RECENT footprint (in-window)
             continue
         out.append(InstitutionalSignal(
             source=source,
             crisis_type=CONFLICT,
             event_time=t_start,
-            lat_udeg=_q_udeg(lat),
-            lon_udeg=_q_udeg(lon),
-            severity=int(best),                 # the incident's `best` deaths
+            lat_udeg=lat_udeg,
+            lon_udeg=lon_udeg,
+            severity=deaths,                    # the incident's `best` deaths
             content_hash=content_hash,
             derives_from=(),                    # UCDP is a primary (§2)
-            time_end=_date_to_unix_s(de),
-            group_id=row.get("conflict_new_id", "").strip(),
-            label=row.get("conflict_name", "").strip(),
+            time_end=t_end,
+            group_id=field(row, "conflict_new_id"),
+            label=field(row, "conflict_name"),
             subregion=adm_1,
             country=country,
             country_iso=UCDP_COUNTRY_ISO3.get(country, ""),   # "" if not a target country (no OCHA)
@@ -96,10 +118,10 @@ def parse_csv(raw: bytes, *, content_hash: str,
 
 
 def fetch_raw(url: str, *, allowed_hosts: FrozenSet[str] = ALLOWED_HOSTS,
-              timeout: int = 60) -> bytes:
+              timeout: int = 60, max_bytes: int = MAX_RESPONSE_BYTES) -> bytes:
     check_allowed(url, allowed_hosts)                 # validates the initial URL
     with build_opener(allowed_hosts).open(url, timeout=timeout) as resp:  # validated redirects
-        return resp.read()
+        return read_capped(resp, max_bytes)
 
 
 def fetch_incidents(dataset_file: str, *, window_start: int, window_end: int,

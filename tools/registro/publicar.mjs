@@ -5,8 +5,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure';
-import { SimplePool } from 'nostr-tools/pool';
-import OTS from 'opentimestamps';
+import { newPool } from './nostr-pool.mjs';
+import { stampDigest } from './ots-stamp.mjs';
 import { RELAYS, KIND, eventTag, arg } from './common.mjs';
 
 const dir = arg('dir'); const event = arg('event', 'prueba');
@@ -30,17 +30,16 @@ const ev = finalizeEvent({
 }, generateSecretKey());
 
 console.log(`Record: ${(content.length / 1024).toFixed(1)} KB, Nostr event ${ev.id}`);
-const pool = new SimplePool();
+const pool = newPool();
 const res = await Promise.allSettled(pool.publish(RELAYS, ev));
 res.forEach((r, i) => console.log(`  ${RELAYS[i]}: ${r.status === 'fulfilled' ? 'published' : 'failed (' + (r.reason?.message || r.reason) + ')'}`));
 pool.close(RELAYS);
 
 // Anchoring: the Nostr event id commits to all its content.
-const detached = OTS.DetachedTimestampFile.fromHash(new OTS.Ops.OpSHA256(), Buffer.from(ev.id, 'hex'));
 try {
-  await OTS.stamp(detached);
-  writeFileSync(join(dir, 'registro.ots'), Buffer.from(detached.serializeToBytes()));
-  console.log('OpenTimestamps anchoring: pending confirmation in a block (a few hours). Saved registro.ots');
+  const stamp = await stampDigest(Buffer.from(ev.id, 'hex'));
+  writeFileSync(join(dir, 'registro.ots'), stamp.ots);
+  console.log(`OpenTimestamps anchoring: taken by ${stamp.calendars.length} calendars, pending confirmation in a block (a few hours). Saved registro.ots`);
 } catch (e) { console.log('OpenTimestamps anchoring failed: ' + e.message); }
 writeFileSync(join(dir, 'nostr-event.json'), JSON.stringify(ev, null, 1));
 console.log(`Done. A donor can check it with: node donante.mjs --event=${event}`);

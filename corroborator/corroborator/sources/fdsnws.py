@@ -17,7 +17,10 @@ from typing import FrozenSet, List, Optional
 from corroborator.config import ALLOWED_HOSTS, FDSNWS_ENDPOINTS, FDSNWS_FORMAT
 from corroborator.schemas import EARTHQUAKE, InstitutionalSignal
 
-from .allowlist import build_opener, check_allowed
+from .allowlist import build_opener, check_allowed, read_capped
+
+# A catalogue query in text format is a few KB per hundred events; this is a ceiling, not a target.
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
 
 def content_hash_of(raw: bytes) -> str:
@@ -39,10 +42,14 @@ def _q_mag_x10(mag: str) -> int:
 
 def parse_text(raw: bytes, *, source: str, content_hash: str) -> List[InstitutionalSignal]:
     """Parses FDSNWS-event 'text' (pipe) by column NAME (not by position):
-    it absorbs GEOFON's extra EventType column and empty fields."""
+    it absorbs GEOFON's extra EventType column and empty fields.
+
+    A line that cannot be read (a number that is not a number, a broken date, bytes that
+    are not UTF-8) is SKIPPED: one bad line must not discard the rest of the catalogue.
+    Skipping can only remove signals, never add them."""
     header: Optional[List[str]] = None
     out: List[InstitutionalSignal] = []
-    for line in raw.decode("utf-8").splitlines():
+    for line in raw.decode("utf-8", errors="replace").splitlines():
         if not line.strip():
             continue
         if line.startswith("#"):
@@ -59,13 +66,18 @@ def parse_text(raw: bytes, *, source: str, content_hash: str) -> List[Institutio
                             for k in ("Magnitude", "Latitude", "Longitude", "Time"))
         if not (mag and lat and lon and t):
             continue
+        try:
+            event_time, lat_udeg, lon_udeg, severity = (
+                _iso_to_unix_s(t), _q_udeg(lat), _q_udeg(lon), _q_mag_x10(mag))
+        except (ValueError, OverflowError):
+            continue                                  # unreadable line: skipped
         out.append(InstitutionalSignal(
             source=source,
             crisis_type=EARTHQUAKE,
-            event_time=_iso_to_unix_s(t),
-            lat_udeg=_q_udeg(lat),
-            lon_udeg=_q_udeg(lon),
-            severity=_q_mag_x10(mag),
+            event_time=event_time,
+            lat_udeg=lat_udeg,
+            lon_udeg=lon_udeg,
+            severity=severity,
             content_hash=content_hash,
             derives_from=(),   # USGS and GEOFON are primaries (§2)
         ))
@@ -87,10 +99,10 @@ def build_query_url(source: str, *, min_magnitude, start: str, end: str,
 
 
 def fetch_raw(url: str, *, allowed_hosts: FrozenSet[str] = ALLOWED_HOSTS,
-              timeout: int = 30) -> bytes:
+              timeout: int = 30, max_bytes: int = MAX_RESPONSE_BYTES) -> bytes:
     check_allowed(url, allowed_hosts)                 # validates the initial URL
     with build_opener(allowed_hosts).open(url, timeout=timeout) as resp:  # validated redirects
-        return resp.read()
+        return read_capped(resp, max_bytes)
 
 
 def fetch_signals(source: str, *, min_magnitude, start: str, end: str,

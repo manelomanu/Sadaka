@@ -25,7 +25,10 @@ from corroborator.config import (
 )
 from corroborator.schemas import CONFLICT, InstitutionalSignal
 
-from .allowlist import build_opener, check_allowed
+from .allowlist import build_opener, check_allowed, read_capped
+
+# The list of plans is a few MB; this is a ceiling, not a target.
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
 OCHA_SOURCE = "OCHA"
 
@@ -43,10 +46,11 @@ def _year_window(year: int) -> Tuple[int, int]:
 
 def _plan_years(plan: dict) -> List[int]:
     out: List[int] = []
-    for y in plan.get("years", []):
+    years = plan.get("years", [])
+    for y in years if isinstance(years, list) else []:
         try:
             out.append(int(y.get("year")))
-        except (TypeError, ValueError):
+        except (AttributeError, TypeError, ValueError):
             continue
     return out
 
@@ -56,19 +60,30 @@ def parse_plans(raw: bytes, *, content_hash: str, current_year: int,
                 table_version: str = REGION_TABLE_VERSION) -> List[InstitutionalSignal]:
     """Published plans active in `current_year` -> one country signal per `adminLevel 0`
     location whose ISO3 is in the table. `current_year` is a caller input (ops),
-    not a clock in the adapter."""
+    not a clock in the adapter.
+
+    A document that is not the expected JSON object is rejected whole (ValueError). Inside
+    it, a plan or a location with an unexpected shape is SKIPPED: one bad entry must not
+    discard the rest. Skipping can only remove signals, never add them."""
     doc = json.loads(raw.decode("utf-8"))
+    if not isinstance(doc, dict) or not isinstance(doc.get("data", []), list):
+        raise ValueError("unexpected OCHA document: a JSON object with a 'data' list was expected")
     start, end = _year_window(current_year)
     out: List[InstitutionalSignal] = []
     for plan in doc.get("data", []):
+        if not isinstance(plan, dict) or not isinstance(plan.get("locations", []), list):
+            continue                                 # unreadable plan: skipped
         if not plan.get("isReleased"):
             continue
         if current_year not in _plan_years(plan):
             continue
         for loc in plan.get("locations", []):
+            if not isinstance(loc, dict) or not isinstance(loc.get("iso3") or "", str):
+                continue                             # unreadable location: skipped
             if loc.get("adminLevel") != 0:          # OCHA is country-level in the plan
                 continue
             iso = (loc.get("iso3") or "").strip()
+            name = loc.get("name") if isinstance(loc.get("name"), str) and loc.get("name") else iso
             box = table.get(iso)
             if box is None:                          # minimal table: target countries only
                 continue
@@ -84,9 +99,9 @@ def parse_plans(raw: bytes, *, content_hash: str, current_year: int,
                 derives_from=(),                     # OCHA is a primary (it produces the plan)
                 time_end=end,
                 group_id=iso,                        # one Sadaka conflict per country (OCHA)
-                label=(loc.get("name") or iso),
+                label=name,
                 subregion="",                        # no province: OCHA is country-level
-                country=(loc.get("name") or iso),
+                country=name,
                 country_iso=iso,                     # "same country" corroboration key
                 lat_min_udeg=lat_min, lon_min_udeg=lon_min,
                 lat_max_udeg=lat_max, lon_max_udeg=lon_max,
@@ -97,10 +112,10 @@ def parse_plans(raw: bytes, *, content_hash: str, current_year: int,
 
 
 def fetch_raw(url: str, *, allowed_hosts: FrozenSet[str] = ALLOWED_HOSTS,
-              timeout: int = 60) -> bytes:
+              timeout: int = 60, max_bytes: int = MAX_RESPONSE_BYTES) -> bytes:
     check_allowed(url, allowed_hosts)
     with build_opener(allowed_hosts).open(url, timeout=timeout) as resp:
-        return resp.read()
+        return read_capped(resp, max_bytes)
 
 
 def fetch_signals(*, current_year: int, url: str = OCHA_HPC_PLANS_URL,

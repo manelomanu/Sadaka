@@ -10,7 +10,7 @@ A **protocol**: satoshis that travel from donors to people affected by a crisis,
 
 - Internet and cell towers standing; with no connectivity, Sadaka waits.
 - **Not first response, but reconstruction.** Entry timing is decided by readiness conditions (acute disaster: weeks, once rescue is over and infrastructure has recovered; slow crisis: any window during the phase), never at 48h. And it is not a single event but **several recurring ones** across the recovery (human coordination + organic word-of-mouth growth). The founder sets it.
-- The affected person has a decent Android (Android 11+): chip with attestation, fingerprint, locked bootloader.
+- The affected person has a decent Android (Android 11+): chip with attestation, fingerprint, locked bootloader. **No iPhone** in this version. Phones launched with Android 12 or earlier share their attestation key with their whole production batch: they are accepted with a cap of payouts per key and per event (UNIQUENESS.md).
 - No biometric database, no one-human-per-person registry.
 - To claim you must go outdoors for a few minutes (GPS mandatory; the network only confirms).
 - **Out of scope, as limits, not failures:** screens cracked at the corners, inability to use both hands, coercion, and persecution by regimes or armed groups (total suppression). Sadaka is software, not a protection service.
@@ -46,7 +46,7 @@ Fingerprint at start and end. 5 gestures in time (a 6s window each, same time on
 Raw data never leaves the phone. Checked at start and end: GPS inside the zone, GPS and network not mocked, GPS and network location agreeing (but not to the millimeter), operator of the zone's country. The verdict + a salted hash are published.
 
 ### Uniqueness — one body, one instant
-One phone does one challenge at a time; one person handles one phone. Only challenges at the announced instant count → reinstalling the app (another key, another device fingerprint) gives no double payout. The device fingerprint (intermediate certificate) helps remove duplicates, it is not the basis. Alternative ready if the pilot calls for it: several instants with a majority from the same key (2 of 3).
+One phone does one challenge at a time; one person handles one phone. Only challenges at the announced instant count → reinstalling the app (another key, another device fingerprint) gives no double payout. The device fingerprint (intermediate certificate) helps remove duplicates, it is not the basis: it identifies one phone only on phones launched with Android 13 or later; older phones share it across a production batch and are capped per event (UNIQUENESS.md). Alternative ready if the pilot calls for it: several instants with a majority from the same key (2 of 3).
 
 ## 6. Payments
 

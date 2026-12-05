@@ -5,22 +5,28 @@
 //      environment variable (or --nwc="nostr+walletconnect://..."). Paying requires --instante.
 // The event fixes its instant (the same for everyone). Only challenges done at it count: that way a phone
 // cannot reinstall the app and do another challenge later. Without --instante: the instants seen are listed.
-import { readFileSync, writeFileSync, mkdtempSync, rmSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { SimplePool } from 'nostr-tools/pool';
+import { newPool } from './nostr-pool.mjs';
 import { verifyEvent } from 'nostr-tools/pure';
-import { RELAYS, KIND, eventTag, arg, BOOT_KEYS_B64, APP_PACKAGE, APP_SIGNATURE_DIGESTS_B64, APP_MIN_VERSION, MIN_RECORD_VERSION, REVOCATION_URL } from './common.mjs';
+import { RELAYS, KIND, eventTag, arg, BOOT_KEYS_B64, APP_PACKAGE, APP_SIGNATURE_DIGESTS_B64, APP_MIN_VERSION, MIN_RECORD_VERSION, REVOCATION_URL,
+  INDIVIDUAL_KEY_ROOT_SPKI_SHA256, MAX_PAYOUTS_PER_SHARED_KEY } from './common.mjs';
+import { classifyChain, applyPayoutRules } from './payout-rules.mjs';
+import { fetchAllRecords, looksLikeRecord } from './nostr-fetch.mjs';
 import { verifyAttestation, splitPem } from '../attest-verify/verify.mjs';
 import { verifyChallenge } from '../attest-verify/verify-challenge.mjs';
-import { repartir, resolverCobro, nwcPagar } from './pagos.mjs';
+import { repartir, resolverCobro, nwcPagar, isPayoutAddress } from './pagos.mjs';
+import { payAll } from './pay-run.mjs';
+import { show } from './safe-text.mjs'; // everything printed from a record goes through it
 
 const here = dirname(fileURLToPath(import.meta.url));
 const roots = JSON.parse(readFileSync(join(here, '../attest-verify/roots.json'), 'utf8'));
 const event = arg('event', 'prueba'); const online = process.argv.includes('--online');
 const totalSats = Number(arg('total', '0')); const ejecutar = process.argv.includes('--pagar');
+const retryUncertain = process.argv.includes('--reintentar-dudosos'); // pay again what a previous run left in doubt
 // The NWC string is a spending credential: prefer the SADAKA_NWC environment variable, so it
 // does not end up in the shell history or in the process list. --nwc still works.
 const nwc = arg('nwc') ?? process.env.SADAKA_NWC;
@@ -46,15 +52,25 @@ try {
   console.log(`⚠️  Could not download the revocation list (${e.message}): records are checked WITHOUT it and nothing will be paid.`);
 }
 
-const pool = new SimplePool();
-const evs = await pool.querySync(RELAYS, { kinds: [KIND], '#t': [eventTag(event)] });
+const pool = newPool();
+// Every relay is walked page by page: a single query would silently drop records once an
+// event has more than the relay returns at once (or once someone floods the tag with junk).
+// A relay is not trusted to answer what was asked: only events of this kind and this event's tag are kept.
+const tag = eventTag(event);
+const fetched = await fetchAllRecords(pool, RELAYS, { kinds: [KIND], '#t': [tag] },
+  { accept: (e) => looksLikeRecord(e) && e.kind === KIND && Array.isArray(e.tags) && e.tags.some((t) => Array.isArray(t) && t[0] === 't' && t[1] === tag),
+    connect: (relay) => pool.ensureRelay(relay, { connectionTimeout: 8000 }) });
 pool.close(RELAYS);
-const uniq = [...new Map(evs.map((e) => [e.id, e])).values()];
-console.log(`Event "${event}": ${uniq.length} records found on Nostr\n`);
+for (const s of fetched.stats) if (s.error) console.log(`⚠️  ${s.relay}: ${show(s.error)}`);
+const reached = fetched.stats.filter((s) => !s.error).length;
+if (reached === 0) console.log('⚠️  No relay could be reached: this is NOT "no records", it is "could not look". Check the connection.');
+else if (reached < RELAYS.length) console.log(`(${reached} of ${RELAYS.length} relays answered; records published only on the others are not seen)`);
+const uniq = fetched.events;
+console.log(`Event "${show(event)}": ${uniq.length} records found on Nostr` + (fetched.dropped ? ` (${fetched.dropped} ignored: not records of this event)` : '') + '\n');
 
 const rows = [];
 for (const ev of uniq) {
-  const row = { nostr: ev.id.slice(0, 12), problems: [] };
+  const row = { nostr: ev.id.slice(0, 12), id: ev.id, problems: [] };
   let d = null;
   try {
     if (!verifyEvent(ev)) throw new Error('badly signed Nostr event');
@@ -75,33 +91,35 @@ for (const ev of uniq) {
     row.problems.push(...r.problems);
     // 3) whom to pay
     if (!t.cobro) row.problems.push('no payout address');
+    else if (!isPayoutAddress(t.cobro)) row.problems.push('payout address not supported (a Lightning address or a BOLT12 offer is expected)');
     row.hora = madrid(t.instant_ms).hora;
     if (instantMs !== null && (row.hora !== instantMs || madrid(t.instant_ms).dia !== madrid(Date.now()).dia)) row.problems.push(`challenge done at ${row.hora}, outside the event instant`);
-    const chain = splitPem(c.chain_pem);
-    row.device = chain.length > 1 ? createHash('sha256').update(chain[1].publicKey.export({ type: 'spki', format: 'der' })).digest('hex').slice(0, 16) : '?';
+    Object.assign(row, classifyChain(splitPem(c.chain_pem), INDIVIDUAL_KEY_ROOT_SPKI_SHA256)); // device, shared
     row.key = createHash('sha256').update(t.pubkey).digest('hex').slice(0, 16);
-    row.cobro = t.cobro || '-';
+    row.cobro = typeof t.cobro === 'string' && t.cobro ? t.cobro : '-';
     row.instant = t.instant_ms;
-  } catch (e) { row.problems.push('unreadable: ' + e.message); }
+  } catch (e) { row.problems.push('unreadable: ' + e.message); row.unreadable = true; }
   finally { if (d) try { rmSync(d, { recursive: true, force: true }); } catch {} }
   row.ok = row.problems.length === 0;
   rows.push(row);
 }
-// One phone = one payout: among valid records from the same phone (or the same key), only the first counts.
-rows.sort((x, y) => (x.instant || 0) - (y.instant || 0));
-const seenDev = new Set(), seenKey = new Set();
-for (const r of rows.filter((r) => r.ok)) {
-  if (seenDev.has(r.device) || seenKey.has(r.key)) { r.ok = false; r.problems.push('duplicate: this phone already has a valid record'); continue; }
-  seenDev.add(r.device); seenKey.add(r.key);
-}
+// One phone = one payout. The single event instant is what enforces it; these rules are the
+// backstop (duplicates, and a cap for old phones that share a factory key). See payout-rules.mjs.
+applyPayoutRules(rows, { maxPerSharedKey: MAX_PAYOUTS_PER_SHARED_KEY });
+// Entries that are not even records (anyone can publish junk with the event's tag) are counted,
+// not listed one by one, unless --verbose.
+const verbose = process.argv.includes('--verbose');
+const junk = rows.filter((r) => r.unreadable).length;
 for (const r of rows) {
-  console.log(`${r.ok ? '✅' : '❌'} ${r.hora || '?'}  phone ${r.device || '?'}  payout ${r.cobro || '-'}  (nostr ${r.nostr})`);
-  r.problems.forEach((p) => console.log('     - ' + p));
+  if (r.unreadable && !verbose) continue;
+  console.log(`${r.ok ? '✅' : '❌'} ${r.hora || '?'}  phone ${r.device || '?'}${r.shared && r.device ? ' (shared factory key)' : ''}  payout ${show(r.cobro || '-', 120)}  (nostr ${show(r.nostr)})`);
+  r.problems.forEach((p) => console.log('     - ' + show(p)));
 }
+if (junk && !verbose) console.log(`(${junk} entries could not be read as records and are not listed; --verbose shows them)`);
 const pay = rows.filter((r) => r.ok);
 if (instantMs === null) console.log('\n(Without --instante: in a real event only challenges done at the announced instant would count.)');
 console.log(`\nVerified, to be paid: ${pay.length}`);
-pay.forEach((r) => console.log(`  ${r.cobro}`));
+pay.forEach((r) => console.log(`  ${show(r.cobro, 120)}`));
 
 // --- Payment v1: direct promise, non-custodial (pagos.mjs). YOUR wallet pays over NWC; this tool touches no funds. ---
 if (totalSats > 0 && pay.length > 0) {
@@ -119,37 +137,22 @@ if (totalSats > 0 && pay.length > 0) {
   if (instantMs === null) blockers.push('the event instant is not set (--instante=HH:MM:SS): without it a phone could repeat the challenge');
   if (!revoked) blockers.push("Google's revocation list could not be downloaded");
   if (!APP_SIGNATURE_DIGESTS_B64.length) blockers.push('no app signature is configured (APP_SIGNATURE_DIGESTS_B64 in common.mjs)');
+  if (reached === 0) blockers.push('no relay could be reached');
   if (blockers.length) {
     console.log('\nNOT PAYING:'); blockers.forEach((b) => console.log('  - ' + b));
     process.exit(1);
   }
-  // Records already paid in a previous run (a lost wallet reply or a second run must not pay twice).
-  const paidBefore = new Set();
-  for (const f of readdirSync(here).filter((f) => f.startsWith(`comprobantes-${event}-`) && f.endsWith('.json'))) {
-    try { for (const c of JSON.parse(readFileSync(join(here, f), 'utf8')).comprobantes || []) if (c.preimage) paidBefore.add(`${c.nostr}|${c.cobro}`); } catch {}
-  }
+  // Each recipient's payment server sees the address this request comes from. Running the
+  // tool through Tor (e.g. `torsocks node donante.mjs …`) hides the donor's IP from them.
+  if (!/torsocks/.test(process.env.LD_PRELOAD || '')) console.log('\nNote: the recipients\' payment servers will see your IP address. To hide it, run this tool through Tor (torsocks).');
   console.log(`\nPaying ${porCabeza} sats each from your wallet (NWC)…`);
-  const msats = porCabeza * 1000;
-  let okN = 0; const comprobantes = [];
-  for (const r of pay) {
-    if (paidBefore.has(`${r.nostr}|${r.cobro}`)) {
-      console.log(`  \u23ed  ${r.cobro}  already paid in a previous run`);
-      okN++; continue;
-    }
-    try {
-      const dest = await resolverCobro(r.cobro, msats);
-      const res = await nwcPagar(nwc, { ...dest, amountMsats: msats });
-      console.log(`  \u2705 ${r.cobro}  preimage ${String(res?.preimage || '(no preimage)').slice(0, 16)}\u2026`);
-      comprobantes.push({ cobro: r.cobro, sats: porCabeza, preimage: res?.preimage || null, nostr: r.nostr });
-      okN++;
-    } catch (e) {
-      console.log(`  \u274c ${r.cobro}  ${e.message}`);
-      comprobantes.push({ cobro: r.cobro, sats: porCabeza, error: e.message, nostr: r.nostr });
-    }
-  }
-  const out = join(here, `comprobantes-${event}-${Date.now()}.json`);
-  writeFileSync(out, JSON.stringify({ event, totalSats, porCabeza, pagados: okN, de: pay.length, comprobantes }, null, 2));
-  console.log(`\nPaid ${okN}/${pay.length}. Receipts in ${out}`);
-  process.exit(okN === pay.length ? 0 : 1);
+  // The loop (no double payment, unknown outcomes, receipts written as it goes) is in pay-run.mjs.
+  const done = await payAll({
+    rows: pay, event, totalSats, perHead: porCabeza, dir: here, retryUncertain,
+    resolve: (cobro, msats) => resolverCobro(cobro, msats),
+    payInvoice: (dest, msats) => nwcPagar(nwc, { ...dest, amountMsats: msats }),
+  });
+  console.log(`\nPaid ${done.paid}/${pay.length}` + (done.unknown ? `, ${done.unknown} with unknown outcome (check your wallet)` : '') + (done.failed ? `, ${done.failed} failed` : '') + `. Receipts in ${done.file}`);
+  process.exit(done.paid === pay.length ? 0 : 1);
 }
 process.exit(0);

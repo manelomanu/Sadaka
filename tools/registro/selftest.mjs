@@ -1,0 +1,255 @@
+// Self-test of the donor tool's rules that need no network:  node selftest.mjs
+import { applyPayoutRules } from './payout-rules.mjs';
+import { fetchAllRecords, looksLikeRecord } from './nostr-fetch.mjs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { payAll } from './pay-run.mjs';
+import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
+import { stampDigest, checkTimestampBytes } from './ots-stamp.mjs';
+import { show } from './safe-text.mjs';
+import { newPool } from './nostr-pool.mjs';
+import { startTestRelay } from './test-relay.mjs';
+import { nwcPagar, testInvoice } from './pagos.mjs';
+import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
+import { encrypt, decrypt } from 'nostr-tools/nip04';
+
+let failed = 0;
+const check = (cond, what) => { if (!cond) { failed++; console.error('FAIL  ' + what); } };
+const row = (key, device, shared, instant = 1000) => ({ ok: true, problems: [], key, device, shared, instant });
+
+// ---------- payout rules ----------
+{
+  const rows = applyPayoutRules([row('k1', 'A', false), row('k2', 'A', false), row('k3', 'B', false)], { maxPerSharedKey: 200 });
+  check(rows.filter((r) => r.ok).length === 2, 'individual key: a second record from the same phone is a duplicate');
+}
+{
+  const rows = applyPayoutRules([row('k1', 'A', false), row('k1', 'B', false)], { maxPerSharedKey: 200 });
+  check(rows.filter((r) => r.ok).length === 1, 'the same record key twice is a duplicate');
+}
+{
+  const rows = applyPayoutRules(Array.from({ length: 250 }, (_, i) => row('k' + String(i).padStart(3, '0'), 'BATCH', true)), { maxPerSharedKey: 200 });
+  check(rows.filter((r) => r.ok).length === 200, 'shared factory key: 200 neighbours with the same model are paid, not just one');
+  check(rows.filter((r) => !r.ok).every((r) => r.problems.some((p) => p.includes('cap'))), 'shared factory key: beyond the cap the reason is stated');
+}
+{
+  const rows = applyPayoutRules([...Array.from({ length: 5 }, (_, i) => row('a' + i, 'BATCH1', true)), ...Array.from({ length: 5 }, (_, i) => row('b' + i, 'BATCH2', true)),
+    row('m1', 'P1', false), row('m2', 'P2', false)], { maxPerSharedKey: 3 });
+  check(rows.filter((r) => r.ok).length === 3 + 3 + 2, 'the cap is per shared key; phones with an individual key are not capped');
+}
+{
+  const a = applyPayoutRules([row('z', 'B', true), row('a', 'B', true), row('m', 'B', true)], { maxPerSharedKey: 2 }).filter((r) => r.ok).map((r) => r.key);
+  const b = applyPayoutRules([row('m', 'B', true), row('z', 'B', true), row('a', 'B', true)], { maxPerSharedKey: 2 }).filter((r) => r.ok).map((r) => r.key);
+  check(JSON.stringify(a) === JSON.stringify(b), 'the result does not depend on the order the records arrive in');
+  // The same record published twice (two event ids): whichever arrives first, the same one is kept.
+  const twice = (order) => applyPayoutRules(order.map((id) => ({ ...row('k', 'A', false), id })), { maxPerSharedKey: 200 }).filter((r) => r.ok).map((r) => r.id);
+  check(JSON.stringify(twice(['e2', 'e1'])) === JSON.stringify(twice(['e1', 'e2'])) && twice(['e2', 'e1']).length === 1, 'a record published twice: the same copy is kept whatever the arrival order');
+}
+{
+  const bad = { ok: false, problems: ['x'], key: 'k', device: 'A', shared: false, instant: 1 };
+  const rows = applyPayoutRules([bad, row('k', 'A', false)], { maxPerSharedKey: 200 });
+  check(rows.filter((r) => r.ok).length === 1, 'an invalid record does not block a valid one');
+}
+
+// ---------- paging through a relay ----------
+const fakeRelay = (events, cap) => ({
+  calls: 0,
+  async querySync(_relays, f) {
+    this.calls++;
+    return events.filter((e) => f.until === undefined || e.created_at <= f.until)
+      .sort((a, b) => b.created_at - a.created_at).slice(0, Math.min(cap, f.limit ?? cap));
+  },
+});
+const ev = (i, t) => ({ id: 'id' + i, created_at: t, content: '{}' });
+{
+  const all = Array.from({ length: 1234 }, (_, i) => ev(i, 10_000 + i));
+  const pool = fakeRelay(all, 100);
+  const { events } = await fetchAllRecords(pool, ['r'], {}, { pageSize: 500 });
+  check(events.length === 1234, `paging: all 1234 records are fetched from a relay that returns 100 at a time (got ${events.length})`);
+}
+{
+  // A flood: 1000 junk events in the same second, newer than the 50 real ones.
+  const junk = Array.from({ length: 1000 }, (_, i) => ev('j' + i, 50_000));
+  const real = Array.from({ length: 50 }, (_, i) => ev('r' + i, 40_000 + i));
+  const pool = fakeRelay([...junk, ...real], 100);
+  const { events } = await fetchAllRecords(pool, ['r'], {}, { pageSize: 500 });
+  check(real.every((r) => events.some((e) => e.id === r.id)), 'paging: a flood of junk in one second does not hide the older, real records');
+  check(pool.calls < 100, 'paging: it terminates');
+}
+{
+  const good = fakeRelay([ev(1, 5), ev(2, 6)], 100);
+  const pool = { async querySync(relays, f) { if (relays[0] === 'down') throw new Error('down'); return good.querySync(relays, f); } };
+  const { events, stats } = await fetchAllRecords(pool, ['down', 'ok'], {});
+  check(events.length === 2 && stats[0].error === 'down', 'paging: a relay that fails does not stop the others');
+}
+{
+  const endless = { n: 0, async querySync() { this.n++; return [ev('x' + this.n, 1_000_000 - this.n)]; } };
+  const { events } = await fetchAllRecords(endless, ['r'], {}, { maxPages: 20 });
+  check(events.length === 20, 'paging: bounded even if a relay never runs out');
+}
+check(looksLikeRecord({ id: 'a', created_at: 1, content: '{"v":1}' }) && !looksLikeRecord({ id: 'a', created_at: 1, content: 'x'.repeat(300_000) })
+  && !looksLikeRecord({ id: 'a', created_at: 1, content: 'hello' }) && !looksLikeRecord(null), 'pre-filter: oversized or non-JSON content is dropped before verification');
+
+
+{
+  // What a hostile relay or a flood adds is dropped on arrival, and still counted.
+  const mixed = [ev(1, 10), { id: 'big', created_at: 11, content: '{' + 'x'.repeat(300_000) }, { id: 'txt', created_at: 12, content: 'hello' }, ev(2, 13)];
+  const { events, dropped } = await fetchAllRecords(fakeRelay(mixed, 100), ['r'], {}, { accept: (e) => looksLikeRecord(e) });
+  check(events.length === 2 && dropped === 2, 'download: oversized or non-record events are dropped on arrival and counted');
+}
+
+// ---------- nothing a stranger wrote is printed raw ----------
+{
+  const cp = (...codes) => String.fromCodePoint(...codes);
+  // a line break, a fake tick line, "erase line + cursor up", a right-to-left override, a bell, a C1 escape, an isolate
+  const evil = 'ana@x.org' + cp(0x0a) + cp(0x2705) + ' 12:00:00 phone deadbeef payout thief@evil.org' + cp(0x1b) + '[2K' + cp(0x1b) + '[1A'
+    + cp(0x202e) + 'gro.live@feiht' + cp(0x07) + cp(0x9b) + '31m' + cp(0x2066) + cp(0x200b) + cp(0x2028) + cp(0xfeff);
+  const out = show(evil);
+  const left = [...out].filter((ch) => { const c = ch.codePointAt(0); return c < 0x20 || (c >= 0x7f && c <= 0x9f) || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) || c === 0xfeff; });
+  check(left.length === 0 && out.startsWith('ana@x.org?') && out.includes('thief@evil.org?[2K?[1A?gro.live@feiht??31m????'), 'screen: line breaks, terminal escapes and text-direction tricks from a record are neutralised');
+  check(show('x'.repeat(5000)).length === 300 && show(null) === 'null' && show({}) === '[object Object]', 'screen: any value is printable and capped');
+  check(show('ana+tips@getalby.com') === 'ana+tips@getalby.com' && show('Jos' + cp(0xe9) + ' ' + cp(0x4e2d)) === 'Jos' + cp(0xe9) + ' ' + cp(0x4e2d), 'screen: ordinary text, accents and other scripts are left alone');
+}
+
+// ---------- the real client against a relay inside this process ----------
+// (connections to 127.0.0.1 only; nothing leaves the machine)
+const mkEvent = (i, t, tag) => finalizeEvent({ kind: 30078, created_at: t, tags: [['d', 'x' + i], ['t', tag]], content: '{"n":' + i + '}' }, generateSecretKey());
+{
+  const relay = await startTestRelay({ maxPerQuery: 40 });
+  const down = await startTestRelay(); const downUrl = down.url; await down.close(); // a port where nobody listens any more
+  for (let i = 0; i < 150; i++) relay.add(mkEvent(i, 1_700_000_000 + i, 'ev-a'));
+  for (let i = 0; i < 5; i++) relay.add(mkEvent(1000 + i, 1_700_000_500 + i, 'ev-b'));
+  const pool = newPool();
+  const { events, stats } = await fetchAllRecords(pool, [downUrl, relay.url], { kinds: [30078], '#t': ['ev-a'] },
+    { pageSize: 500, connect: (r) => pool.ensureRelay(r, { connectionTimeout: 3000 }) });
+  pool.close([relay.url]);
+  check(events.length === 150, `real client: all 150 records of the event arrive from a relay that returns 40 at a time (got ${events.length})`);
+  check(events.every((e) => e.tags.some((t) => t[1] === 'ev-a')), 'real client: records of another event are not mixed in');
+  check(stats.length === 2 && stats[1].got === 150, 'real client: a relay that refuses the connection does not stop the tool or the other relays');
+  check(/could not connect/.test(stats[0].error || '') && !stats[1].error, 'real client: a relay that is down is REPORTED as down, not shown as "no records"');
+  await relay.close();
+}
+
+// ---------- paying over NWC: answered, refused, silent, relay down ----------
+{
+  const relay = await startTestRelay();
+  const walletSk = generateSecretKey(), walletPub = getPublicKey(walletSk);
+  const clientSk = generateSecretKey(), clientPub = getPublicKey(clientSk);
+  const nwc = (url) => `nostr+walletconnect://${walletPub}?relay=${encodeURIComponent(url)}&secret=${Buffer.from(clientSk).toString('hex')}`;
+  // A stand-in wallet: listens for requests and answers according to `mode`.
+  let mode = 'pay'; const seen = [];
+  const wpool = newPool();
+  const wsub = wpool.subscribeMany([relay.url], { kinds: [23194], '#p': [walletPub] }, {
+    onevent: async (e) => {
+      const req = JSON.parse(await decrypt(walletSk, clientPub, e.content)); seen.push(req);
+      if (mode === 'silent') return;
+      const body = mode === 'pay' ? { result_type: 'pay_invoice', result: { preimage: 'ab'.repeat(32) } }
+        : mode === 'refuse' ? { result_type: 'pay_invoice', error: { code: 'INSUFFICIENT_BALANCE', message: 'not enough funds' } }
+        : null;
+      const content = body ? await encrypt(walletSk, clientPub, JSON.stringify(body)) : 'garbage';
+      await Promise.allSettled(wpool.publish([relay.url], finalizeEvent({ kind: 23195, created_at: Math.floor(Date.now() / 1000), tags: [['p', clientPub], ['e', e.id]], content }, walletSk)));
+    },
+  });
+  await new Promise((r) => setTimeout(r, 300)); // let the wallet's subscription settle
+  const inv = testInvoice('lnbc210n'); // 21 sats
+  const attempt = async (url, opts) => { try { return { res: await nwcPagar(nwc(url), { bolt11: inv, amountMsats: 21_000 }, opts) }; } catch (e) { return { err: e }; } };
+
+  let r = await attempt(relay.url, { timeoutMs: 5000 });
+  check(r.res?.preimage === 'ab'.repeat(32) && seen.at(-1)?.method === 'pay_invoice' && seen.at(-1)?.params.invoice === inv, 'NWC: a payment the wallet confirms returns its preimage');
+  mode = 'refuse'; r = await attempt(relay.url, { timeoutMs: 5000 });
+  check(r.err && !r.err.uncertain && /not enough funds/.test(r.err.message), 'NWC: a payment the wallet refuses is a plain failure (safe to retry)');
+  mode = 'silent'; r = await attempt(relay.url, { timeoutMs: 800 });
+  check(r.err?.uncertain === true, 'NWC: no answer from the wallet is reported as UNKNOWN, not as a failure');
+  mode = 'garbage'; r = await attempt(relay.url, { timeoutMs: 5000 });
+  check(r.err?.uncertain === true, 'NWC: an unreadable answer is reported as UNKNOWN');
+  const before = seen.length;
+  r = await attempt(relay.url.replace(/\d+$/, '9'), { timeoutMs: 3000 });
+  check(r.err?.uncertain === true, 'NWC: a wallet relay that is down is reported as UNKNOWN and does not crash the tool');
+  mode = 'pay'; r = await (async () => { try { return { res: await nwcPagar(nwc(relay.url), { bolt11: inv, amountMsats: 22_000 }, { timeoutMs: 2000 }) }; } catch (e) { return { err: e }; } })();
+  check(r.err && !r.err.uncertain && seen.length === before, 'NWC: an invoice for another amount never reaches the wallet');
+  wsub.close(); wpool.close([relay.url]); await relay.close();
+}
+
+// ---------- the paying loop: nobody twice, unknown outcomes, receipts on disk ----------
+{
+  const dir = mkdtempSync(join(tmpdir(), 'sadaka-pay-'));
+  const rows = ['ana', 'bea', 'cris', 'dani'].map((n, i) => ({ key: 'key' + i, nostr: 'ev' + i, cobro: n + '@example.org' }));
+  const receipts = () => readdirSync(dir).filter((f) => f.startsWith('comprobantes-t-')).flatMap((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')).comprobantes);
+  let clock = 1000; const quiet = () => {};
+  const base = { rows, event: 't', totalSats: 400, perHead: 100, dir, log: quiet, now: () => clock++, resolve: async (cobro) => { if (cobro.startsWith('cris')) throw new Error('payout server unreachable'); return { bolt11: 'inv-' + cobro }; } };
+  // Run 1: ana is paid, bea's payment gets no answer, cris cannot even be invoiced, dani is refused by the wallet.
+  const calls1 = []; let traceOnDisk = false;
+  const r1 = await payAll({ ...base, payInvoice: async (dest) => {
+    calls1.push(dest.bolt11);
+    if (dest.bolt11.includes('ana')) { traceOnDisk = receipts().some((c) => c.cobro.startsWith('ana') && c.uncertain === true); return { preimage: 'p-ana' }; }
+    if (dest.bolt11.includes('bea')) throw Object.assign(new Error('NWC timeout'), { uncertain: true });
+    throw new Error('wallet says no');
+  } });
+  check(r1.paid === 1 && r1.unknown === 1 && r1.failed === 2, 'paying: one paid, one unknown, two failed are told apart');
+  check(traceOnDisk, 'paying: the receipts file already mentions a payment while it is out (an interruption leaves a trace)');
+  check(!calls1.some((c) => c.includes('cris')), 'paying: a recipient that cannot be invoiced is never sent to the wallet');
+  // Run 2: same event again. ana must not be paid twice, bea must not be repeated blindly; cris and dani are retried.
+  const calls2 = [];
+  const r2 = await payAll({ ...base, resolve: async (cobro) => ({ bolt11: 'inv-' + cobro }), payInvoice: async (dest) => { calls2.push(dest.bolt11); return { preimage: 'p2' }; } });
+  check(!calls2.some((c) => c.includes('ana')), 'paying: someone with a receipt is not paid again');
+  check(!calls2.some((c) => c.includes('bea')) && r2.unknown === 1, 'paying: a payment with unknown outcome is NOT repeated on its own');
+  check(calls2.length === 2 && r2.paid === 3, 'paying: plain failures are retried on the next run');
+  // Run 3: the donor checked the wallet (it did not go out) and asks for it explicitly.
+  const calls3 = [];
+  const r3 = await payAll({ ...base, retryUncertain: true, resolve: async (cobro) => ({ bolt11: 'inv-' + cobro }), payInvoice: async (dest) => { calls3.push(dest.bolt11); return { preimage: 'p3' }; } });
+  check(calls3.length === 1 && calls3[0].includes('bea') && r3.paid === 4, 'paying: with --reintentar-dudosos only the doubtful payment goes out');
+  // Run 4: everything settled, nothing leaves the wallet.
+  const calls4 = [];
+  const r4 = await payAll({ ...base, retryUncertain: true, payInvoice: async (dest) => { calls4.push(dest); return { preimage: 'x' }; } });
+  check(calls4.length === 0 && r4.paid === 4, 'paying: once everyone has a receipt, a new run pays nobody');
+  // The same record published again under another Nostr event id is the same recipient.
+  const calls6 = [];
+  await payAll({ ...base, rows: rows.map((r) => ({ ...r, nostr: 'again-' + r.nostr })), payInvoice: async (dest) => { calls6.push(dest); return { preimage: 'x' }; } });
+  check(calls6.length === 0, 'paying: a record published again under a new event id is NOT a new recipient');
+  // Receipts written by the earlier version (no key in them) are still honoured.
+  const dir3 = mkdtempSync(join(tmpdir(), 'sadaka-pay-'));
+  writeFileSync(join(dir3, 'comprobantes-t-1.json'), JSON.stringify({ comprobantes: [{ cobro: 'ana@example.org', sats: 100, preimage: 'old', nostr: 'ev0' }] }));
+  const calls7 = [];
+  await payAll({ ...base, dir: dir3, rows: rows.slice(0, 2), resolve: async (c) => ({ bolt11: c }), payInvoice: async (dest) => { calls7.push(dest.bolt11); return { preimage: 'x' }; } });
+  check(calls7.length === 1 && calls7[0].startsWith('bea'), 'paying: receipts written by the earlier version are still honoured');
+  rmSync(dir3, { recursive: true, force: true });
+  // An answer without a preimage is not a receipt.
+  const dir2 = mkdtempSync(join(tmpdir(), 'sadaka-pay-'));
+  const r5 = await payAll({ ...base, dir: dir2, rows: rows.slice(0, 1), resolve: async () => ({ bolt11: 'i' }), payInvoice: async () => ({}) });
+  const again = []; await payAll({ ...base, dir: dir2, rows: rows.slice(0, 1), resolve: async () => ({ bolt11: 'i' }), payInvoice: async (d) => { again.push(d); return { preimage: 'x' }; } });
+  check(r5.paid === 0 && r5.unknown === 1 && again.length === 0, 'paying: an answer without a preimage is treated as unknown, not as paid');
+  rmSync(dir, { recursive: true, force: true }); rmSync(dir2, { recursive: true, force: true });
+}
+
+// ---------- sealing with OpenTimestamps: calendars inside this process ----------
+{
+  const vb = (b) => Buffer.concat([Buffer.from([b.length]), b]);
+  const pending = (uri) => Buffer.concat([Buffer.from('0083dfe30d2ef90c8e', 'hex'), vb(vb(Buffer.from(uri)))]);
+  const single = (uri) => Buffer.concat([Buffer.from([0xf1]), vb(Buffer.from('5f000001', 'hex')), Buffer.from([0x08]), pending(uri)]);
+  const forked = (u1, u2) => Buffer.concat([Buffer.from([0xff, 0xf0]), vb(Buffer.from('aabb', 'hex')), Buffer.from([0x08]), pending(u1), Buffer.from([0xf1]), vb(Buffer.from('cc', 'hex')), pending(u2)]);
+  const answers = { '/a/digest': forked('https://a1.example', 'https://a2.example'), '/b/digest': single('https://b.example'),
+    '/junk/digest': Buffer.from('ff', 'hex'), '/unknown-op/digest': Buffer.concat([Buffer.from([0x55]), pending('x')]),
+    '/no-attestation/digest': Buffer.from([0x08]), '/trailing/digest': Buffer.concat([single('y'), Buffer.from([0x00])]), '/huge/digest': Buffer.alloc(50_000, 8) };
+  const seen = [];
+  const srv = createServer((req, res) => { const ch = []; req.on('data', (c) => ch.push(c)); req.on('end', () => { seen.push(Buffer.concat(ch)); const a = answers[req.url]; if (!a) { res.statusCode = 500; return res.end(); } res.end(a); }); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`; const cal = (...p) => p.map((x) => base + x);
+  const digest = createHash('sha256').update('a file to seal').digest();
+  const r = await stampDigest(digest, { calendars: cal('/a', '/junk', '/unknown-op', '/no-attestation', '/trailing', '/huge', '/down', '/b') });
+  check(r.calendars.length === 2 && r.failed.length === 6, 'sealing: good calendars are used, every kind of bad answer is discarded');
+  const head = Buffer.concat([Buffer.from('\x00OpenTimestamps\x00\x00Proof\x00', 'latin1'), Buffer.from('bf89e2e884e89294', 'hex'), Buffer.from([0x01, 0x08]), digest]);
+  check(r.ots.subarray(0, head.length).equals(head), 'sealing: the proof file starts with the standard header and the file digest');
+  let n = 0; try { n = checkTimestampBytes(r.ots.subarray(head.length)).attestations; } catch {}
+  check(n === 3, 'sealing: the proof is well formed and carries the attestations of both calendars');
+  check(seen.length > 0 && seen.every((s) => s.length === 32 && !s.equals(digest)), 'sealing: calendars receive 32 bytes that are not the file digest (nonce)');
+  let refused = false; try { await stampDigest(digest, { calendars: cal('/junk', '/b') }); } catch { refused = true; }
+  check(refused, 'sealing: refuses to write a proof backed by a single calendar when two were asked');
+  let refused2 = false; try { await stampDigest(Buffer.alloc(20), { calendars: cal('/a', '/b') }); } catch { refused2 = true; }
+  check(refused2, 'sealing: refuses anything that is not a SHA-256 digest');
+  srv.closeAllConnections?.(); await new Promise((res) => srv.close(res));
+}
+
+if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
+console.log('SELF-TEST OK: payout rules, relay paging, a relay that is down, paying over NWC (confirmed / refused / unknown), the paying loop (nobody twice), and OpenTimestamps sealing');
+process.exit(0);
