@@ -29,14 +29,28 @@ export function classifyChain(chain, individualRootSpkiSha256) {
 
 /**
  * Marks duplicates and applies the cap. Mutates and returns the rows.
- * Order is deterministic (instant, then record key, then event id) so every donor reaches the
- * same result whatever order the relays answer in.
+ *
+ * The order is deterministic, so every donor reaches the same result whatever order the relays
+ * answer in — and it must also be an order NOBODY COULD AIM FOR. That matters only where the cap
+ * bites: with a leaked factory key an attacker fabricates records in software, so it picks its own
+ * keys, and with the order decided by the key it could generate keys until its own sorted first and
+ * take every slot under the cap, leaving the real owners of phones from that batch unpaid.
+ *
+ * `orderSeed` is the hash of a Bitcoin block mined AFTER the challenge (the closing of the event
+ * names it). Sorting by sha256(seed + key) cannot be aimed at, because the seed did not exist when
+ * the records were made. Without a seed the old order is used and the caller says so: a closing
+ * published before this existed must stay payable.
+ *
  * @param rows  [{ ok, problems, key, device, shared, instant, id }]
  */
-export function applyPayoutRules(rows, { maxPerSharedKey }) {
+export function applyPayoutRules(rows, { maxPerSharedKey, orderSeed = null }) {
   // Plain code-unit comparison, not localeCompare: the order must not depend on the donor's locale.
   const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-  rows.sort((x, y) => (x.instant || 0) - (y.instant || 0) || byText(String(x.key), String(y.key)) || byText(String(x.id || ''), String(y.id || '')));
+  const rank = orderSeed
+    ? (r) => createHash('sha256').update(String(orderSeed)).update('|').update(String(r.key)).digest('hex')
+    : (r) => String(r.key);
+  for (const r of rows) r.orden = rank(r);
+  rows.sort((x, y) => (x.instant || 0) - (y.instant || 0) || byText(x.orden, y.orden) || byText(String(x.id || ''), String(y.id || '')));
   const seenKey = new Set(), seenIndividual = new Set(), perShared = new Map();
   for (const r of rows) {
     if (!r.ok) continue;

@@ -513,6 +513,44 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: KIND, created_at: t, tags: 
     'no replaceable or addressable kind is left hardcoded in the app');
 }
 
+// ---------- the cap per shared factory key is applied in an order nobody can aim for (B-2) ----------
+// With a leaked factory key an attacker fabricates records in software, so it chooses its own
+// keys. While the order was decided by the key, it could generate keys until its own sorted first
+// and take every place under the cap, leaving the real owners of that batch of phones unpaid.
+{
+  const CAP = 20;
+  // The attacker grinds: it keeps the keys that sort lowest. The honest people have whatever key
+  // their chip gave them.
+  const grind = (n) => Array.from({ length: n }, (_, i) => ({ ok: true, problems: [], key: '0000' + String(i).padStart(12, '0'), device: 'lote', shared: true, instant: 1000, id: 'atacante' + i, atacante: true }));
+  const honest = (n) => Array.from({ length: n }, (_, i) => ({ ok: true, problems: [], key: createHash('sha256').update('honesto' + i).digest('hex').slice(0, 16), device: 'lote', shared: true, instant: 1000, id: 'honesto' + i }));
+  const mix = () => [...grind(CAP), ...honest(CAP)].map((r) => ({ ...r, problems: [] }));
+  const paidAttackers = (rows) => rows.filter((r) => r.ok && r.atacante).length;
+
+  const ground = applyPayoutRules(mix(), { maxPerSharedKey: CAP });
+  check(paidAttackers(ground) === CAP, `cap order: with the old order the grinder takes all ${CAP} places (this is the hole B-2 names)`);
+
+  // With a seed nobody knew when the records were made, the grinder gets roughly its share.
+  const seeded = applyPayoutRules(mix(), { maxPerSharedKey: CAP, orderSeed: '00'.repeat(32) });
+  check(paidAttackers(seeded) < CAP, `cap order: with a block as the seed the grinder no longer takes all the places (it got ${paidAttackers(seeded)} of ${CAP})`);
+  check(seeded.filter((r) => r.ok).length === CAP, 'cap order: the cap still holds, whatever the order');
+
+  // Every donor must reach the same list: same seed, same result, whatever order they read.
+  const a = applyPayoutRules(mix(), { maxPerSharedKey: CAP, orderSeed: 'abc' }).filter((r) => r.ok).map((r) => r.id).sort().join();
+  const b = applyPayoutRules(mix().reverse(), { maxPerSharedKey: CAP, orderSeed: 'abc' }).filter((r) => r.ok).map((r) => r.id).sort().join();
+  check(a === b && a.length > 0, 'cap order: two donors with the same closing pay the same people, whatever order the relays answered in');
+  const other = applyPayoutRules(mix(), { maxPerSharedKey: CAP, orderSeed: 'xyz' }).filter((r) => r.ok).map((r) => r.id).sort().join();
+  check(other !== a, 'cap order: a different block gives a different order (so the order really depends on it)');
+
+  // The closing may carry the block, and a malformed one is refused.
+  const { checkClosingContent } = await import('./closing.mjs');
+  const good = { v: 1, type: 'sadaka-close', event: 'e', opening_id: 'a'.repeat(64), closed_at_ms: 1, records: [], order_block: { hash: 'b'.repeat(64), height: 900_000, timestamp: 1_796_000_000 } };
+  check(checkClosingContent(good).length === 0, 'cap order: a closing may name the block that decides the order');
+  check(checkClosingContent({ ...good, order_block: { hash: 'zz', height: 1, timestamp: 1 } }).length > 0, 'cap order: a closing with a bad block hash is refused');
+  check(checkClosingContent({ ...good, order_block: { hash: 'b'.repeat(64), height: 1, timestamp: 1, extra: 1 } }).length > 0, 'cap order: unknown fields in the block are refused');
+  const { order_block, ...without } = good;
+  check(checkClosingContent(without).length === 0, 'cap order: a closing from before this rule is still valid (it just cannot resist a grinder)');
+}
+
 // ---------- a flood of junk cannot stop an event from being closed ----------
 // Anyone can publish a Nostr event carrying an event's tag. The closing used to be built from
 // everything with the tag, and a closing is refused above MAX_RECORDS_IN_CLOSING — so 5001 junk

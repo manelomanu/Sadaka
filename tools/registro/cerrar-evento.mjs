@@ -20,6 +20,7 @@ import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
 import { newPool } from './nostr-pool.mjs';
 import { fetchAllRecords, looksLikeRecord } from './nostr-fetch.mjs';
 import { verifyRecord, recordFilterForClosing, loadRevocationList } from './verificar-registro.mjs';
+import { fetchTipBlock } from '../attest-verify/verify-challenge.mjs';
 import { stampDigest } from './ots-stamp.mjs';
 import { RELAYS, KIND, eventTag, arg, OPERATOR_PUBKEYS, REVOCATION_URL, MAX_RECORD_BYTES } from './common.mjs';
 import { openingD, pickOpening, EVENT_NAME } from './opening.mjs';
@@ -89,7 +90,21 @@ if (ids.length > MAX_RECORDS_IN_CLOSING) { console.error(`\nToo many records for
 if (reached < 2) { console.error('\nFewer than two relays answered: the list could be missing records. Not closing.'); process.exit(1); }
 if (truncated.length) { console.error('\nA relay could not show everything it holds, so the list may be incomplete. Not closing; try again (or from a better connection).'); process.exit(1); }
 
-const content = { v: 1, type: 'sadaka-close', event, opening_id: opening.id, closed_at_ms: Date.now(), records: ids };
+// The block that decides the ORDER in which the cap per shared factory key is applied. It has to
+// be a block that did not exist when the records were made, so that nobody could generate keys to
+// win the places under the cap (payout-rules.mjs, orderSeed). The tip at closing time is such a
+// block: the closing happens after the instant, by definition.
+let orderBlock = null;
+try {
+  const tip = await fetchTipBlock();
+  if (tip.timestamp * 1000 < opening.instantMs) throw new Error(`the explorer's latest block (${tip.height}) is older than the event's instant`);
+  orderBlock = { hash: tip.hash, height: tip.height, timestamp: tip.timestamp };
+  console.log(`Order:    block ${tip.height} (${tip.hash.slice(0, 12)}…) decides the order of the cap per shared factory key`);
+} catch (e) {
+  console.log(`⚠️  No block could be had for the order of the cap (${show(e?.message || String(e))}). The closing will not carry one, and donors will fall back to an order that an attacker with a leaked factory key could aim for. Try again with a working explorer.`);
+}
+
+const content = { v: 1, type: 'sadaka-close', event, opening_id: opening.id, closed_at_ms: Date.now(), records: ids, ...(orderBlock ? { order_block: orderBlock } : {}) };
 if (!process.argv.includes('--publicar')) { console.log('\nNot published (add --publicar).'); process.exit(0); }
 
 const pool2 = newPool();

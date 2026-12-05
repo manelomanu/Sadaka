@@ -19,6 +19,7 @@ import { fetchAllRecords, fetchByIds, looksLikeRecord } from './nostr-fetch.mjs'
 import { repartir, resolverCobro, nwcPagar, nwcConsultar } from './pagos.mjs';
 import { payAll, loadSplits, planSplit } from './pay-run.mjs';
 import { verifyRecord, loadRevocationList } from './verificar-registro.mjs';
+import { fetchBlock } from '../attest-verify/verify-challenge.mjs';
 import { show } from './safe-text.mjs'; // everything printed from a record goes through it
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -128,7 +129,28 @@ const rows = [];
 // (verificar-registro.mjs), so that what is in a closing is what a donor accepts.
 for (const ev of uniq) rows.push(await verifyRecord(ev, { roots, revoked, opening, online: online || ejecutar, strictBlock: ejecutar }));
 for (const r of rows) r.hora = Number.isSafeInteger(r.instant) ? madrid(r.instant).hora : null;
-applyPayoutRules(rows, { maxPerSharedKey: MAX_PAYOUTS_PER_SHARED_KEY });
+// The order in which the cap per shared factory key is applied comes from a Bitcoin block the
+// closing names, mined after the challenge: see orderSeed in payout-rules.mjs. The block is
+// checked against an explorer, because it decides WHO gets paid when the cap bites.
+let orderSeed = null;
+const orderProblems = [];
+if (closing?.orderBlock) {
+  if (!online && !ejecutar) orderProblems.push('the block that decides the order of the cap was not checked (add --online)');
+  else {
+    try {
+      const b = await fetchBlock(closing.orderBlock.hash);
+      if (b.height !== closing.orderBlock.height) throw new Error(`the block is at height ${b.height}, not ${closing.orderBlock.height}`);
+      if (b.timestamp !== closing.orderBlock.timestamp) throw new Error('the block time in the closing is not the block\'s');
+      if (opening && b.timestamp * 1000 < opening.instantMs) throw new Error('the block is older than the event: an order anyone could have aimed for');
+      if (b.timestamp * 1000 > closing.closedAtMs + 2 * 3600_000) throw new Error('the block is from well after the closing');
+      orderSeed = closing.orderBlock.hash;
+    } catch (e) { orderProblems.push('the block that decides the order of the cap does not hold up: ' + (e?.message || String(e))); }
+  }
+} else if (closing) {
+  orderProblems.push('this closing names no block for the order of the cap per shared factory key, so that order is one an attacker with a leaked factory key could have aimed for (it only matters if the cap bites)');
+}
+for (const p of orderProblems) console.log(`⚠️  ${show(p, 400)}`);
+applyPayoutRules(rows, { maxPerSharedKey: MAX_PAYOUTS_PER_SHARED_KEY, orderSeed });
 // Entries that are not even records (anyone can publish junk with the event's tag) are counted,
 // not listed one by one, unless --verbose.
 const junk = rows.filter((r) => r.unreadable).length;
@@ -168,6 +190,10 @@ if (totalSats > 0 && pay.length > 0) {
   if (!opening) blockers.push('there is no single valid opening of this event (it fixes the instant and the zone)');
   if (!revoked) blockers.push("Google's revocation list could not be downloaded");
   if (!APP_SIGNATURE_DIGESTS_B64.length) blockers.push('no app signature is configured (APP_SIGNATURE_DIGESTS_B64 in common.mjs)');
+  // Only a closing that CLAIMS an order block and then fails to back it up blocks paying: a
+  // closing with none is older than this rule, and its order merely cannot be trusted against a
+  // grinder. Deciding who is paid on a block the operator made up is a different matter.
+  if (closing?.orderBlock && !orderSeed) blockers.push('the closing names a block for the order of the cap and that block does not check out');
   if (reached === 0) blockers.push('no relay could be reached');
   else if (reached < Math.min(MIN_RELAYS_TO_PAY, RELAYS.length)) blockers.push(`only ${reached} of ${RELAYS.length} relays answered: a single relay could be hiding records, which changes who is paid and how much. Try again, or check with netcheck.mjs`);
   // Without a closing, who is in the event is whatever the relays gave, and a relay that could

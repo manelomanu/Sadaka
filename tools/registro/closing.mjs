@@ -43,12 +43,26 @@ export function checkClosingContent(c) {
     else if (!c.records.every((r) => typeof r === 'string' && HEX64.test(r))) p.push('the list of records holds something that is not a record id');
     else if (new Set(c.records).size !== c.records.length) p.push('the list of records repeats an id');
   }
+  // Optional: the Bitcoin block that decides the ORDER in which the cap per shared factory key is
+  // applied. It must be a block nobody could know when the records were made — see orderSeed in
+  // payout-rules.mjs. Optional because closings published before this existed must stay payable.
+  if (c.order_block !== undefined) {
+    const b = c.order_block;
+    if (!b || typeof b !== 'object' || Array.isArray(b)) p.push('order_block is not an object');
+    else {
+      if (typeof b.hash !== 'string' || !HEX64.test(b.hash)) p.push('order_block: bad block hash');
+      if (!int(b.height) || b.height < 0) p.push('order_block: bad block height');
+      if (!int(b.timestamp) || b.timestamp <= 0) p.push('order_block: bad block time');
+      if (Object.keys(b).some((k) => !['hash', 'height', 'timestamp'].includes(k))) p.push('order_block: unknown fields');
+    }
+  }
   return p;
 }
 
 /**
  * Validates a Nostr event as the closing of `event` signed by one of `operators` (hex keys).
- * Returns { ok, problems, closing } with closing = { id, pubkey, event, openingId, closedAtMs, records }.
+ * Returns { ok, problems, closing } with closing = { id, pubkey, event, openingId, closedAtMs,
+ * records, orderBlock (or null) }.
  */
 export function parseClosing(ev, event, operators) {
   const bad = (...problems) => ({ ok: false, problems, closing: null });
@@ -64,7 +78,7 @@ export function parseClosing(ev, event, operators) {
   const problems = checkClosingContent(c);
   if (!problems.length && c.event !== event) problems.push('the closing names another event');
   if (problems.length) return bad(...problems);
-  return { ok: true, problems: [], closing: { id: ev.id, pubkey: ev.pubkey, event: c.event, openingId: c.opening_id, closedAtMs: c.closed_at_ms, records: c.records } };
+  return { ok: true, problems: [], closing: { id: ev.id, pubkey: ev.pubkey, event: c.event, openingId: c.opening_id, closedAtMs: c.closed_at_ms, records: c.records, orderBlock: c.order_block ? { ...c.order_block } : null } };
 }
 
 /**

@@ -311,7 +311,9 @@ export function checkLocations(t) {
 const EXPLORER = (process.env.SADAKA_EXPLORER || 'https://mempool.space/api').trim().replace(/\/+$/, '');
 if (!/^https?:\/\/[^\s]+$/.test(EXPLORER)) throw new Error('SADAKA_EXPLORER must be an http(s) address');
 const blockCache = new Map();
-async function fetchBlock(hash) {
+/** The block with this hash: { id, height, timestamp, ... }. Exported: the closing of an event
+ *  names a block too, and both places must ask the same explorer the same way. */
+export async function fetchBlock(hash) {
   if (!blockCache.has(hash)) {
     blockCache.set(hash, (async () => {
       const res = await fetch(`${EXPLORER}/block/${hash}`, { redirect: 'error', signal: AbortSignal.timeout(15_000) });
@@ -322,6 +324,16 @@ async function fetchBlock(hash) {
     })());
   }
   return blockCache.get(hash);
+}
+
+/** The highest block the explorer knows, as { height, hash, timestamp }. */
+export async function fetchTipBlock() {
+  const res = await fetch(`${EXPLORER}/blocks/tip/hash`, { redirect: 'error', signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const hash = (await res.text()).trim();
+  if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('the explorer did not answer a block hash');
+  const b = await fetchBlock(hash);
+  return { height: b.height, hash: b.id, timestamp: b.timestamp };
 }
 
 /**
