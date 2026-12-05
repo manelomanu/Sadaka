@@ -40,29 +40,44 @@ release (`HUELLAS.md`) and with what someone else got.
 ## Making a release (what the operator does)
 
 1. Build the unsigned APK in the container: `./construir.sh <project>`.
-2. Sign it with the release key (the key never goes into the container):
-   `apksigner sign --ks ~/sadaka-release.jks --out app-release.apk salida/app-release-unsigned.apk`
-3. Check that signing changed nothing but the signature:
+2. Build it a second time and compare the two: `node comparar-apk.mjs <first> <second>` must say
+   `IDENTICAL`. A recipe that is not deterministic on one machine cannot be on two.
+3. Align it (`zipalign -p -f 4 salida/app-release-unsigned.apk alineado.apk`) and sign the aligned
+   copy with the release key, which never goes into the container:
+   `apksigner sign --ks ~/sadaka-release.jks --out app-release.apk alineado.apk`
+   Type the password at the prompt; never on the command line, where it stays in the shell history.
+4. Check that aligning and signing changed nothing but the signature:
    `node comparar-apk.mjs salida/app-release-unsigned.apk app-release.apk`
-4. Write down in `HUELLAS.md` the `versionCode`, the fingerprint, the commit, and the pinned
+5. Check the certificate: `apksigner verify --print-certs app-release.apk` must print the SHA-256
+   that `APP_SIGNATURE_DIGESTS_B64` holds (hex there, base64 in `common.mjs`:
+   `node -e "console.log(Buffer.from('<hex>','hex').toString('base64'))"`).
+6. Write down in `HUELLAS.md` the `versionCode`, the fingerprint, the commit, and the pinned
    versions of the toolchain.
+7. Distribute **that** APK. Any other build of the same `versionCode` — one made in Android
+   Studio to try something out, say — must never leave the machine it was built on, because
+   `versionCode` is what donors use to tell builds apart.
 
-## Pinning the toolchain (to be done once)
+## The pinned toolchain
 
-A build is only reproducible if everyone uses the same tools. The `Dockerfile` has two lines
-marked `PIN` and it **refuses to build** until they are filled:
+Everything the build uses is named by its exact content, so two people on different days get the
+same thing:
 
-- the base image, by digest: `docker pull eclipse-temurin:21-jdk-jammy` and then
-  `docker inspect --format='{{index .RepoDigests 0}}' eclipse-temurin:21-jdk-jammy`;
-- the Android command-line tools: the exact zip name from
-  https://developer.android.com/studio#command-line-tools-only and its SHA-256
-  (`sha256sum` of the downloaded file; the page publishes it too).
+| What | Pinned by | Where |
+|---|---|---|
+| JDK 21 (the version Android Studio ships) | image digest `sha256:d8f38a1b…` | `Dockerfile` |
+| Android command-line tools | SHA-256 `c71a5ad0…` (measured 5-dic-2026) | `Dockerfile` |
+| Gradle 9.6.0 | `distributionSha256Sum` | the project's `gradle/wrapper/gradle-wrapper.properties` |
+| Android plugin 9.5.3 and the libraries | exact versions | the project's `gradle/libs.versions.toml` |
+| Android platform 37.0 and build-tools 36.0.0 | installed by exact version inside the image | `Dockerfile` |
 
-Write both into the `Dockerfile` and commit it. From that moment the image is one exact thing.
+Google serves the command-line tools under a name that says "latest", so the name pins nothing
+and the checksum does all the work. If Google replaces that file, the build **stops** with a
+checksum error rather than quietly using another toolchain. To move it on purpose: download it,
+check it by hand, change the two lines in a commit of their own, and note it in `HUELLAS.md` —
+the fingerprint of the APK will change.
 
-The rest of the toolchain is already pinned by the project: Gradle by the wrapper and its
-`distributionSha256Sum`, the Android plugin and the libraries by `gradle/libs.versions.toml`, and
-the JDK by the base image.
+To move the base image: `docker pull eclipse-temurin:21-jdk-jammy` and then
+`docker inspect --format='{{index .RepoDigests 0}}' eclipse-temurin:21-jdk-jammy`.
 
 ## What this source already does to help
 
@@ -76,10 +91,14 @@ the JDK by the base image.
 
 ## What is still missing
 
-- **Nobody has reproduced a build yet.** The recipe is written; the proof is two different
-  machines getting the same fingerprint, and that has not happened. Until it does, this folder is
-  scaffolding, not a guarantee.
-- The `PIN` lines are empty, so the image is not yet one exact thing.
+- **Nobody has reproduced a build on a second machine yet.** On the author's laptop the recipe is
+  deterministic (two builds, same fingerprint) and the signed APK holds exactly what the container
+  built — both checked on 5-dic-2026, see `HUELLAS.md`. But the property that matters is two
+  *different* machines agreeing. Until someone else runs `construir.sh` and gets the fingerprint in
+  `HUELLAS.md`, nothing here rules out something specific to this laptop.
+- The build still reaches the network once for `platform-tools`, which Gradle looks for and the
+  image does not carry (the build goes on without it). Installing it in the `Dockerfile` would
+  make the build fully offline.
 - Library dependencies are pinned by version, not locked: `./gradlew :app:dependencies --write-locks`
   would freeze the whole resolved tree, and the lock file should be committed.
 - Longer term, the release key should not live on a laptop (HSM, or Play App Signing).

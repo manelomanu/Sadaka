@@ -44,3 +44,4 @@ tools/registro/apertura-*.json
 tools/registro/apertura-*.json.ots
 tools/registro/cierre-*.json
 tools/registro/cierre-*.json.ots
+tools/android-probe/reproducible/salida/

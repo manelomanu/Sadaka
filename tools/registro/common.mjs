@@ -34,8 +34,9 @@ export const BOOT_KEYS_B64 = GRAPHENEOS_BOOT_KEYS_HEX.map((h) => Buffer.from(h, 
 // whole proof (person, two hands, location) can be fabricated by a home-made app.
 //
 // SHA-256 (base64) of the RELEASE signing certificate. Only an APK signed with that key is
-// accepted: a home-made or debug-signed build is rejected. Reproducible build is still pending,
-// so a donor cannot yet confirm that this public source matches the signed APK.
+// accepted: a home-made or debug-signed build is rejected. What the key does NOT prove is what
+// is inside the APK; for that, the published fingerprints in tools/android-probe/reproducible/
+// HUELLAS.md let anyone rebuild this source and check it entry by entry.
 export const APP_PACKAGE = 'org.sadaka.probe';
 export const APP_SIGNATURE_DIGESTS_B64 = ['VHQzcGfux1mDU50DDDKQeQ6zMwA+yvv1wopyyaA4HqA='];
 // versionCode attested by the chip. It is what really tells builds apart (the record version is
@@ -43,7 +44,8 @@ export const APP_SIGNATURE_DIGESTS_B64 = ['VHQzcGfux1mDU50DDDKQeQ6zMwA+yvv1wopyy
 // app.build.gradle.kts and this number with it (selftest.mjs checks they match): otherwise an
 // older APK, signed with the same key, would still be accepted and would skip the fix.
 //   3: event opening, checked time, three-axis gestures
-//   4: gestures held 3.5 s, no external pointing devices, no split screen, time on the monotonic clock
+//   4: both thumbs never leaving the screen, no external pointing devices, no split screen,
+//      time on the monotonic clock. First versionCode with a reproducible build (HUELLAS.md).
 export const APP_MIN_VERSION = 4;
 // Older record versions prove much less (v1: no independent time, no two-finger check, no
 // location), so they are not accepted for payment.

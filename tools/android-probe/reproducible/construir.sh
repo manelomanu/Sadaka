@@ -22,7 +22,7 @@ docker run --rm \
     cd /src/p
     # Nothing of the builder gets in: no key, no local paths, no leftovers.
     rm -rf build app/build .gradle local.properties keystore.properties
-    ./gradlew --no-daemon --offline=false clean :app:assembleRelease
+    ./gradlew --no-daemon clean :app:assembleRelease
     cp app/build/outputs/apk/release/app-release-unsigned.apk /out/
   '
 echo
