@@ -178,9 +178,10 @@ export const LOCATION_CHECKS = ['gps', 'gps_en_zona', 'gps_no_simulado', 'red_no
 // The newest record version this verifier knows how to check. A record that declares a later
 // one was made under rules this code has never seen: it is rejected, not read with old rules.
 export const MAX_RECORD_VERSION = 7;
-// v7: each gesture is HELD this long (ms) out of the 6 s of its window (Challenge.java, HOLD_MS):
-// more than half the window, so that one person cannot do it on two phones in turn.
-export const HOLD_MS_V7 = 3500;
+// v7: each gesture is held this long (ms) (Challenge.java, HOLD_MS), and the two thumbs never
+// leave the screen between the first gesture and the last, which is what stops one person from
+// doing the same on a second phone (Challenge.java, CONTACT_GRACE_MS).
+export const HOLD_MS_V7 = 1200;
 
 const sha256 = (b) => createHash('sha256').update(b).digest();
 const int = (x) => Number.isSafeInteger(x);
@@ -261,6 +262,7 @@ export function checkTranscriptShape(t, { minVersion = 1 } = {}) {
   }
   if (v >= 7) {
     if (t.hold_ms !== HOLD_MS_V7) problems.push(`gestures were not held for the required time (${HOLD_MS_V7} ms)`);
+    if (t.thumbs_continuous !== true) problems.push('the app did not certify that the two thumbs stayed on the screen throughout');
     if (t.external_pointer_off !== true) problems.push('the app did not certify that no external pointing device was connected');
     if (t.multi_window_off !== true) problems.push('the app did not certify that it was alone on the screen');
   }

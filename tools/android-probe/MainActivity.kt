@@ -74,7 +74,7 @@ import java.util.Locale
 //     Every time answer is checked on the phone, and a time counts only if two servers agree.
 //  5) the record is published to Nostr by the phone itself, under a throwaway key (its authenticity comes
 //     from the chip, not from Nostr).
-//  Record version 7: gestures on three axes, each HELD for most of its window (Challenge.java).
+//  Record version 7: gestures on three axes; the two thumbs never leave the screen (Challenge.java).
 class MainActivity : Activity(), SensorEventListener {
     private val alias = "sadaka_probe_key"
     private val tag = "SadakaProbe"
@@ -116,6 +116,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var step = 0
     private var holdSince = 0L
     private var lastHeld = 0L
+    private var lastTwoDown = 0L  // last moment both thumbs were on the screen
     private var recording = false
     private var tStartNs = 0L
     private var tStartMs = 0L
@@ -650,6 +651,7 @@ class MainActivity : Activity(), SensorEventListener {
         waiting = true; offsetAsked = false; offsetReady = false; blockAsked = false
         timeChecked = false; offsetMs = 0
         log("Deja la app abierta: el reto empieza solo a su hora.")
+        log("Cuando empiece: sujeta el móvil con las dos manos, pon los pulgares en los círculos y NO los despegues hasta el final (deslízalos de unos círculos a otros).")
         waitForBlock(o)
     }
 
@@ -820,6 +822,7 @@ class MainActivity : Activity(), SensorEventListener {
             lateMs = now() - instant
             if (lateMs > 10_000) { busy = false; big.text = "Tarde (${lateMs / 1000} s). Repite."; return@withFingerprint }
             startSig = b64(sig)
+            lastTwoDown = 0L
             samples.setLength(0); samples.append("t_ms,x,y,z\n")
             events = JSONArray()
             step = 0; holdSince = 0
@@ -857,7 +860,17 @@ class MainActivity : Activity(), SensorEventListener {
         samples.append(String.format(Locale.US, "%d,%.3f,%.3f,%.3f\n", tMs, x, y, z))
         val elapsed = SystemClock.elapsedRealtime() - tStartMs
         val tAbs = now() - instant
-        if (tAbs < slotBase) { say("Coge el móvil con las dos manos\nEmpieza en ${(slotBase - tAbs + 999) / 1000} s"); return }
+        // The two thumbs do not leave the screen between the first gesture and the last: that is
+        // what stops one person from doing this on a second phone (see Challenge.CONTACT_GRACE_MS).
+        // Before the first gesture is done there is nothing to keep: the person is still getting ready.
+        if (target.twoDown()) lastTwoDown = elapsed
+        if (step in 1 until gestures.size && elapsed - lastTwoDown > Challenge.CONTACT_GRACE_MS) {
+            fail("soltaste la pantalla más de ${Challenge.CONTACT_GRACE_MS / 1000.0} s")
+            log("Entre un gesto y el siguiente NO hay que despegar los dos pulgares de la pantalla: deslízalos a los otros círculos sin levantarlos.")
+            log("Puedes levantar uno un momento para recolocarte; lo que no vale es soltar los dos a la vez más de ${Challenge.CONTACT_GRACE_MS / 1000.0} s (así nadie puede dejar este móvil y hacer lo mismo en otro).")
+            return
+        }
+        if (tAbs < slotBase) { say("Coge el móvil con las dos manos\ny pon los pulgares en la pantalla\nEmpieza en ${(slotBase - tAbs + 999) / 1000} s"); return }
         val idx = ((tAbs - slotBase) / slotMs).toInt()
         if (idx > step || idx >= gestures.size) {
             val name = gestures.getOrNull(step) ?: "?"
@@ -865,11 +878,13 @@ class MainActivity : Activity(), SensorEventListener {
             log("Gesto ${step + 1}: ${Challenge.instruction(name)}")
             log("  Inclinación conseguida: ${if (sawTilt) "sí" else "NO"}")
             log("  Dos pulgares en los círculos: ${if (sawThumbs) "sí" else "NO"}")
+            log("  (deslizándolos entre círculos, sin soltar los dos a la vez)")
             if (sawTilt && sawThumbs) log("  Las dos cosas se cumplieron, pero no a la vez durante ${Challenge.HOLD_MS / 1000.0} s seguidos (hay que mantener la postura hasta que vibre)")
             log(String.format(Locale.US, "  Última lectura del sensor: x=%.1f y=%.1f z=%.1f · dedos en pantalla: %d", lastX, lastY, lastZ, target.count()))
             return
         }
-        if (idx < step) { say("✓ Espera el siguiente"); return }
+        // Between gestures the thumbs stay down: the message must not invite letting go.
+        if (idx < step) { say("✓ Hecho\nSIN SOLTAR, espera el siguiente"); return }
         if (shownSlot != idx) {
             shownSlot = idx; holdSince = 0; lastHeld = 0
             sawTilt = false; sawThumbs = false
@@ -877,7 +892,10 @@ class MainActivity : Activity(), SensorEventListener {
             target.diag = diags[idx]; target.active = true; target.invalidate()
         }
         val tilt = Challenge.holds(gestures[idx], x, y, z)
-        val thumbs = target.held()
+        // Only in the first gesture must the thumbs be placed AFTER the circles appear (that is what
+        // stops two conductors taped to the corners). From then on they are the same two thumbs,
+        // because they never come off.
+        val thumbs = target.held(idx == 0)
         lastX = x; lastY = y; lastZ = z
         if (tilt) sawTilt = true
         if (thumbs) sawThumbs = true
@@ -886,20 +904,20 @@ class MainActivity : Activity(), SensorEventListener {
         // A lapse of a fraction of a second does not restart the count.
         if (!(tilt && thumbs)) {
             if (holdSince != 0L && elapsed - lastHeld > Challenge.HOLD_GAP_MS) holdSince = 0
-            if (holdSince == 0L) say("${idx + 1}/${gestures.size}  Pulgares en los círculos\n${Challenge.instruction(gestures[idx])}\ny MANTENLO hasta que vibre")
+            if (holdSince == 0L) {
+                val reponer = idx == 0 && target.twoDown() && !target.held(true)
+                say("${idx + 1}/${gestures.size}  " + (if (reponer) "Levanta los pulgares y vuelve a ponerlos en los círculos" else "Pulgares en los círculos (deslízalos, sin soltar)") + "\n${Challenge.instruction(gestures[idx])}")
+            }
             return
         }
         lastHeld = elapsed
         if (holdSince == 0L) holdSince = elapsed
         val heldMs = elapsed - holdSince
-        if (heldMs < Challenge.HOLD_MS) {
-            say("${idx + 1}/${gestures.size}  Así, MANTÉN…  ${(Challenge.HOLD_MS - heldMs + 999) / 1000}")
-            return
-        }
+        if (heldMs < Challenge.HOLD_MS) { say("${idx + 1}/${gestures.size}  Así, aguanta…"); return }
         events.put(JSONObject().put("slot", idx).put("gesture", gestures[idx]).put("t_ms", elapsed)
             .put("abs_ms", tAbs).put("touches", target.touches()))
         big.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-        step++; holdSince = 0; lastHeld = 0
+        step++; holdSince = 0; lastHeld = 0; lastTwoDown = elapsed
         target.active = false; target.invalidate()
         if (step == gestures.size) finishChallenge(elapsed)
     }
@@ -931,6 +949,7 @@ class MainActivity : Activity(), SensorEventListener {
             .put("external_pointer_off", true)
             .put("multi_window_off", true)
             .put("hold_ms", Challenge.HOLD_MS)
+            .put("thumbs_continuous", true)
             .put("touches_ignored", target.ignored)
             .put("loc_inicio", ls.first)
             .put("loc_final", locEnd.first)
@@ -1049,10 +1068,16 @@ class TargetView(ctx: Context) : View(ctx) {
     private fun on(c: FloatArray) = pts.values.any {
         Math.hypot((it[0] - c[0]).toDouble(), (it[1] - c[1]).toDouble()) <= radius()
     }
-    // Exactly two fingers, each in its circle, and placed AFTER the circles appeared
-    // (closes the trick of leaving conductors stuck in the corners).
-    fun held() = active && width > 0 && pts.size == 2 &&
-        centers().all { on(it) } && downAt.values.all { it >= shownAt }
+    /**
+     * Exactly two fingers, each in its circle. `fresh` also demands that they were placed AFTER the
+     * circles appeared (asked only in the first gesture: it closes the trick of leaving two
+     * conductors stuck in the corners; from then on the same two thumbs stay on the screen).
+     */
+    fun held(fresh: Boolean = false) = active && width > 0 && pts.size == 2 &&
+        centers().all { on(it) } && (!fresh || downAt.values.all { it >= shownAt })
+
+    /** Both thumbs on the screen, wherever they are (used to check they are never lifted). */
+    fun twoDown() = pts.size == 2
     fun clear() { pts.clear(); downAt.clear(); invalidate() }
     fun count() = pts.size
     fun touches(): org.json.JSONArray {

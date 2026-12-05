@@ -5,6 +5,9 @@ package org.sadaka.probe;
  * gesture counts as held. Kept in Java, with no Android dependency, so it is checked outside
  * the phone against the donor's verifier (attest-verify/verify-challenge.mjs, same rules).
  *
+ * The two thumbs stay on the screen from the first gesture to the last, give or take a moment
+ * to reposition (CONTACT_GRACE_MS).
+ *
  * Five orientations, on three axes:
  *   IZQUIERDA / DERECHA  roll to the left / right            (x axis)
  *   DE PIE               upright                             (y axis)
@@ -24,15 +27,24 @@ public final class Challenge {
     private Challenge() {}
 
     public static final int COUNT = 5;
-    /**
-     * How long a gesture must be held (pose + both thumbs on the circles), in ms, out of the 6 s of
-     * its window. More than half the window on purpose: with the 0.7 s of the first versions a
-     * person could do the gesture on one phone, put it down and do it on a second phone inside
-     * the same window, and collect twice. Two holds of this length do not fit in one window.
-     */
-    public static final int HOLD_MS = 3500;
+    /** How long a gesture must be held (pose + both thumbs on the circles), in ms. */
+    public static final int HOLD_MS = 1200;
     /** A lapse shorter than this (a sensor reading on the edge, a thumb that slips) does not restart the hold. */
     public static final int HOLD_GAP_MS = 200;
+    /**
+     * What stops ONE person from collecting on two phones: from the first gesture to the last, the
+     * two thumbs do not leave the screen for longer than this.
+     *
+     * Why it works: a gesture on a second phone means turning that phone to its pose and holding
+     * it with two thumbs for HOLD_MS. That does not fit in a second and a half. And the second
+     * phone demands the same contact, so one pair of hands can only ever finish one challenge.
+     *
+     * Why a second and a half and not less: the honest person lifts a thumb to reposition between
+     * gestures, and nobody should lose their one attempt for that (first test with a real person,
+     * 2026-12-05: half a second failed on the first gesture). A long hold per gesture was tried
+     * first (3.5 s of each 6 s window) and only made the honest case harder.
+     */
+    public static final int CONTACT_GRACE_MS = 1500;
     public static final float MIN_G = 6.0f;
     public static final float FLOOR_Z = -3.5f, FLOOR_MAX_ROLL = 4.0f, UPRIGHT_MIN_Z = -2.0f;
     static final String[] NAMES = { "IZQUIERDA", "DERECHA", "DE PIE", "TECHO", "SUELO" };

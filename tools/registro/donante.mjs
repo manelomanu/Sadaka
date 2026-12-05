@@ -29,7 +29,11 @@ const roots = JSON.parse(readFileSync(join(here, '../attest-verify/roots.json'),
 const event = arg('event', 'prueba'); const online = process.argv.includes('--online');
 // The name ends up in relay filters and in the name of the receipts file: only what an event can be called.
 if (!EVENT_NAME.test(event)) { console.error('Event name: lower-case letters, digits and hyphens, up to 64.'); process.exit(2); }
-const totalSats = Number(arg('total', '0')); const ejecutar = process.argv.includes('--pagar');
+// A total that is not a number must NOT look like "no payment asked for": a typo in --total
+// would silently skip the whole paying part (seen in a real run with a stray character).
+const totalArg = arg('total', '0');
+if (!/^\d+$/.test(String(totalArg).trim())) { console.error(`--total must be a whole number of sats (it is "${String(totalArg).slice(0, 32)}")`); process.exit(2); }
+const totalSats = Number(totalArg); const ejecutar = process.argv.includes('--pagar');
 const retryUncertain = process.argv.includes('--reintentar-dudosos'); // pay again what a previous run left in doubt
 const newSplit = process.argv.includes('--nuevo-reparto'); // share NEW money among those who came after the first split
 // The NWC string is a spending credential: prefer the SADAKA_NWC environment variable, so it
@@ -151,7 +155,6 @@ pay.forEach((r) => console.log(`  ${show(r.cobro, 120)}`));
 
 // --- Payment v1: direct promise, non-custodial (pagos.mjs). YOUR wallet pays over NWC; this tool touches no funds. ---
 if (totalSats > 0 && pay.length > 0) {
-  if (!Number.isSafeInteger(totalSats)) { console.log('--total must be a whole number of sats.'); process.exit(2); }
   // The split is decided once (pay-run.mjs): if this event was already split, that split stands.
   const plan = planSplit(loadSplits(here, event), pay, totalSats, { newSplit });
   if (plan.problem) { console.log(`\nNOT PAYING: ${plan.problem}`); process.exit(1); }

@@ -65,7 +65,9 @@ const content = {
 const problems = checkOpeningContent(content);
 if (problems.length) { console.error('Not valid: ' + problems.join('; ')); process.exit(2); }
 const minutesAway = (content.instant_ms - Date.now()) / 60_000;
-if (minutesAway < 5) { console.error('The instant must be at least 5 minutes from now.'); process.exit(2); }
+// The app needs about 90 s before the instant to check the time and ask for the block, plus the
+// time it takes the person to load the event and press the button: three minutes is the floor.
+if (minutesAway < 3) { console.error('The instant must be at least 3 minutes from now (the app needs ~90 s before it to check the time and get the block).'); process.exit(2); }
 
 const madrid = new Date(content.instant_ms).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' });
 const z = content.zone;
