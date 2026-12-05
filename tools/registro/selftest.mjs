@@ -432,6 +432,44 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: KIND, created_at: t, tags: 
   const calls6 = [];
   await payAll({ ...base, rows: rows.map((r) => ({ ...r, nostr: 'again-' + r.nostr })), payInvoice: async (dest) => { calls6.push(dest); return { preimage: 'x' }; } });
   check(calls6.length === 0, 'paying: a record published again under a new event id is NOT a new recipient');
+  // ---------- settling a doubtful payment by asking the wallet, instead of repeating it ----------
+  // The case this is for happened for real: the wallet was asked to pay, never answered, and the
+  // money had left. Repeating would pay twice; writing it off would leave someone unpaid.
+  {
+    const one = [{ key: 'k', nostr: 'ev', cobro: 'ana@example.org' }];
+    const seeded = () => {
+      const d = mkdtempSync(join(tmpdir(), 'sadaka-look-'));
+      writeFileSync(join(d, 'comprobantes-t-1.json'), JSON.stringify({ comprobantes: [
+        { cobro: 'ana@example.org', sats: 100, preimage: null, uncertain: true, nostr: 'ev', key: 'k', bolt11: 'inv-ana', error: 'NWC timeout' }] }));
+      return d;
+    };
+    const run = async (lookup, extra = {}) => {
+      const d = seeded(); const calls = [];
+      const r = await payAll({ ...base, dir: d, rows: one, totalSats: 100, lookupInvoice: lookup,
+        resolve: async (c) => ({ bolt11: 'nueva-' + c }), payInvoice: async (dest) => { calls.push(dest.bolt11); return { preimage: 'nuevo' }; }, ...extra });
+      const left = readdirSync(d).filter((f) => f.startsWith('comprobantes-t-')).flatMap((f) => JSON.parse(readFileSync(join(d, f), 'utf8')).comprobantes);
+      rmSync(d, { recursive: true, force: true });
+      return { r, calls, left };
+    };
+    const settled = await run(async () => ({ state: 'settled', preimage: 'ab'.repeat(32) }));
+    check(settled.r.paid === 1 && settled.calls.length === 0, 'doubtful: a payment the wallet proves it made is settled as paid WITHOUT paying again');
+    check(settled.left.some((c) => c.preimage === 'ab'.repeat(32) && !c.uncertain && c.resuelto === 'lookup_invoice'),
+      'doubtful: the proof is written to the receipts, so later runs see it as paid');
+    const pending = await run(async () => ({ state: 'pending' }));
+    check(pending.r.unknown === 1 && pending.calls.length === 0, 'doubtful: a payment still in flight stays in doubt and is not repeated');
+    const pendingForced = await run(async () => ({ state: 'pending' }), { retryUncertain: true });
+    check(pendingForced.calls.length === 0, 'doubtful: a payment still in flight is NOT repeated even with --reintentar-dudosos (that is how one pays twice)');
+    const failed = await run(async () => ({ state: 'failed' }));
+    check(failed.r.unknown === 1 && failed.calls.length === 0, 'doubtful: a wallet saying "failed" is reported, not acted upon on its own');
+    const failedForced = await run(async () => ({ state: 'failed' }), { retryUncertain: true });
+    check(failedForced.calls.length === 1 && failedForced.calls[0] === 'inv-ana',
+      'doubtful: when the donor insists, the payment goes to the SAME invoice, never to a new one');
+    const cannotAsk = await run(async () => ({ state: 'unknown', why: 'this wallet cannot be asked' }));
+    check(cannotAsk.r.unknown === 1 && cannotAsk.calls.length === 0, 'doubtful: a wallet that cannot answer leaves the payment in doubt');
+    const broke = await run(async () => { throw new Error('relay down'); });
+    check(broke.r.unknown === 1 && broke.calls.length === 0, 'doubtful: the lookup itself failing is not taken as "it never happened"');
+  }
+
   // Receipts written by the earlier version (no key in them) are still honoured.
   const dir3 = mkdtempSync(join(tmpdir(), 'sadaka-pay-'));
   writeFileSync(join(dir3, 'comprobantes-t-1.json'), JSON.stringify({ comprobantes: [{ cobro: 'ana@example.org', sats: 100, preimage: 'old', nostr: 'ev0' }] }));

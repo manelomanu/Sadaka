@@ -12,7 +12,14 @@
 //    this, every run would divide the whole total again among whoever is there at that moment:
 //    records published after the first payments would be paid on top, beyond the total;
 //  - a payment in doubt is retried with THE SAME invoice, never a fresh one: a recipient's
-//    server can hold a payment unsettled, wait for the retry and then collect both.
+//    server can hold a payment unsettled, wait for the retry and then collect both;
+//  - before any of that, a payment in doubt is put to the donor's OWN wallet: if the wallet
+//    produces the preimage of that invoice, the payment is closed as paid and no money moves.
+//    This is for the case that happens in practice — the wallet is asked to pay, never answers,
+//    and the money has left. Only a proof closes it. A wallet that says "still on its way" stops
+//    the retry outright, even when the donor insists, because paying over a payment in flight is
+//    exactly how one person gets paid twice; a wallet that says "failed", or cannot answer, is
+//    reported and left for the donor to decide.
 import { readFileSync, writeFileSync, readdirSync, existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { show } from './safe-text.mjs'; // addresses and error texts come from strangers
@@ -89,7 +96,7 @@ export function planSplit(splits, rows, totalSats, { newSplit = false, now = Dat
  * have been paid". `totalSats` is shared as planSplit says (the split is frozen on disk before
  * anything is paid). Returns { paid, unknown, failed, late, file, refused }.
  */
-export async function payAll({ rows, event, totalSats, dir, resolve, payInvoice, retryUncertain = false, newSplit = false, log = console.log, now = Date.now }) {
+export async function payAll({ rows, event, totalSats, dir, resolve, payInvoice, lookupInvoice = null, retryUncertain = false, newSplit = false, log = console.log, now = Date.now }) {
   const plan = planSplit(loadSplits(dir, event), rows, totalSats, { newSplit, now });
   if (plan.problem) { log(`  NOT PAYING: ${plan.problem}`); return { paid: 0, unknown: 0, failed: 0, late: plan.late.length, file: null, refused: plan.problem }; }
   saveSplits(dir, event, plan.splits); // before any money moves
@@ -104,6 +111,33 @@ export async function payAll({ rows, event, totalSats, dir, resolve, payInvoice,
     const ids = idsOf(r), sats = plan.amounts.get(r.key), msats = sats * 1000;
     if (ids.some((id) => before.paid.has(id))) { log(`  ⏭  ${show(r.cobro, 120)}  already paid in a previous run`); paid++; continue; }
     const doubtful = ids.some((id) => before.uncertain.has(id));
+    const keptInvoice = doubtful ? ids.map((id) => before.invoices.get(id)).find(Boolean) : null;
+    // A payment left in doubt can often be settled without moving any money: ask the donor's own
+    // wallet what became of the invoice. Only a proof — the preimage of THIS invoice's payment
+    // hash — closes it as paid; anything else is reported and the payment stays in doubt.
+    if (doubtful && lookupInvoice && keptInvoice?.bolt11) {
+      const seen = await lookupInvoice(keptInvoice.bolt11).catch((e) => ({ state: 'unknown', why: e?.message || String(e) }));
+      if (seen?.state === 'settled') {
+        comprobantes.push({ cobro: r.cobro, sats, preimage: seen.preimage, nostr: r.nostr, key: r.key, bolt11: keptInvoice.bolt11, resuelto: 'lookup_invoice' });
+        paid++; flush();
+        log(`  ✅ ${show(r.cobro, 120)}  ${sats} sats  your wallet proves the earlier payment went through (preimage ${show(seen.preimage, 16)}…)`);
+        continue;
+      }
+      if (seen?.state === 'pending') {
+        // Deliberately not overridable: paying over a payment that is still in flight is the one
+        // way to pay the same person twice, so --reintentar-dudosos does not get past this.
+        log(`  ⏳ ${show(r.cobro, 120)}  the earlier payment is still on its way, by your wallet's own account: nothing to do but wait (not even with --reintentar-dudosos). Run this again later.`);
+        unknown++; continue;
+      }
+      if (seen?.state === 'failed' && !retryUncertain) {
+        log(`  ⚠️  ${show(r.cobro, 120)}  your wallet says the earlier payment FAILED. If its history confirms that, repeat with --reintentar-dudosos (the same invoice is reused, so a payment cannot be collected twice).`);
+        unknown++; continue;
+      }
+      if (seen?.state === 'unknown' && !retryUncertain) {
+        log(`  ⚠️  ${show(r.cobro, 120)}  the earlier payment could not be settled by asking your wallet (${show(seen.why || 'no reason given', 160)}). NOT paying again.`);
+        unknown++; continue;
+      }
+    }
     if (doubtful && !retryUncertain) {
       log(`  ⚠️  ${show(r.cobro, 120)}  a previous run sent this payment and never learnt the outcome: NOT paying again. Check your wallet; ONLY if it shows that payment as FAILED (not pending), repeat with --reintentar-dudosos`);
       unknown++; continue;
@@ -112,7 +146,7 @@ export async function payAll({ rows, event, totalSats, dir, resolve, payInvoice,
     try {
       // A doubtful payment goes to the invoice it was sent to the first time: the same payment
       // cannot be collected twice. A fresh invoice would be a second, independent payment.
-      const kept = doubtful ? ids.map((id) => before.invoices.get(id)).find(Boolean) : null;
+      const kept = keptInvoice;
       if (kept && kept.sats !== sats) throw new Error('the invoice kept from the earlier attempt is for another amount');
       const dest = kept ? { bolt11: kept.bolt11 } : await resolve(r.cobro, msats);
       // From here on money may move: leave a trace BEFORE asking the wallet.

@@ -21,7 +21,7 @@ import { pickClosing, closingD } from './closing.mjs';
 import { fetchAllRecords, fetchByIds, looksLikeRecord } from './nostr-fetch.mjs';
 import { verifyAttestation, splitPem } from '../attest-verify/verify.mjs';
 import { verifyChallenge } from '../attest-verify/verify-challenge.mjs';
-import { repartir, resolverCobro, nwcPagar, isPayoutAddress, isBolt12Offer } from './pagos.mjs';
+import { repartir, resolverCobro, nwcPagar, nwcConsultar, isPayoutAddress, isBolt12Offer } from './pagos.mjs';
 import { payAll, loadSplits, planSplit } from './pay-run.mjs';
 import { show } from './safe-text.mjs'; // everything printed from a record goes through it
 
@@ -232,6 +232,10 @@ if (totalSats > 0 && pay.length > 0) {
     rows: pay, event, totalSats, dir: here, retryUncertain, newSplit,
     resolve: (cobro, msats) => resolverCobro(cobro, msats),
     payInvoice: (dest, msats) => nwcPagar(nwc, { ...dest, amountMsats: msats }),
+    // Asked only about payments a previous run left in doubt, and it moves no money: it asks
+    // your own wallet what became of that invoice, so an unknown outcome can be closed as paid
+    // against a proof instead of being repeated or written off.
+    lookupInvoice: (bolt11) => nwcConsultar(nwc, { bolt11 }),
   });
   if (done.refused) process.exit(1);
   console.log(`\nPaid ${done.paid}/${pay.length - done.late}` + (done.unknown ? `, ${done.unknown} with unknown outcome (check your wallet)` : '') + (done.failed ? `, ${done.failed} failed` : '') + `. Receipts in ${done.file}`);

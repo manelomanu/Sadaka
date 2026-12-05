@@ -11,7 +11,7 @@ build-tools 36.0.0, AGP 9.5.3, and every library artifact by SHA-256
 
 | versionCode | Fingerprint | What it is | Reproduced |
 |---|---|---|---|
-| **5** (current) | `a886c1b84cca98ebe42d14aec4183c98bf5c24460c5ecf486ab4cbd98f3f6e3e` (859 entries) | Openings, closings and records on a regular Nostr kind, which nobody can rewrite. The release donors require (`APP_MIN_VERSION`) | **Built once** (5-dic-2026), signed and compared against the unsigned APK: identical. The recipe is the one that gave the same fingerprint three times for versionCode 4, but that was not re-checked here |
+| **5** (current) | `a886c1b84cca98ebe42d14aec4183c98bf5c24460c5ecf486ab4cbd98f3f6e3e` (859 entries) | Openings, closings and records on a regular Nostr kind, which nobody can rewrite. The release donors require (`APP_MIN_VERSION`) | **Built once** (5-dic-2026), signed and compared against the unsigned APK: identical, and run end to end on the real network (see below). The recipe is the one that gave the same fingerprint three times for versionCode 4, but that was not re-checked here |
 | 4 | `080ccd43b90029ffd6a8f2d6284b6bdac2265d158ebfb0ce01aab1cc410e1646` (859 entries) | Superseded by 5. Published on an addressable kind, where the operator could have replaced an opening after the fact | **Three times on one machine, with different inputs** (5-dic-2026): see below |
 | 4 (never distributed) | `417cb4b626fd5ca439c273f1b008d8aabe5f241e45a2d8dfa59ef596d4a47aa4` | Built by hand in Android Studio, with `dependenciesInfo` and `vcsInfo` still in. It only ever ran on the author's own phone, during the pilot test of 5-dic-2026 | **No.** It is written down so that an APK with versionCode 4 and this fingerprint is recognizable as what it is: not a release |
 
@@ -25,10 +25,20 @@ it was built from (`vcsInfo` is off, so that two checkouts of the same code give
 What it depends on is the content of `tools/android-probe/`, which is published in full. To find
 the commit for a fingerprint, look for the one that added its row here.
 
-**Not yet tested end to end.** versionCode 5 changed where everything is published. The tools and
-the app agree on the new kind (checked by `selftest.mjs` and by the Java cross-check), and the
-relays were measured to accept it (`probar-kind.mjs`), but no event has been opened, challenged,
-closed and paid on it yet. Until one has, treat this release as built and not proven.
+**Tested end to end on the real network** (event `prueba14`, 5-dic-2026): opening signed by the
+operator key and published at 19:26:00 Madrid; challenge completed on the phone at that instant;
+the phone published its own record; the closing
+`fe44d3a9197506230b6294e025c2675baa67ec523ce14c2f2eae47f0843bf278` listed it, sealed by three
+OpenTimestamps calendars; and the donor tool fetched that record by id, verified the attestation
+chain, the Roughtime answers, the gestures and the location against the opening, and resolved the
+payout address. Running the closing a second time was refused, as it must be.
+
+What was NOT settled in this test: the payment itself. The wallet behind the NWC connection had
+insufficient funds, so Sadaka got as far as the invoice and the wallet declined; a second attempt
+for a smaller amount was then refused by Sadaka itself, because the split of that event was already
+frozen at the first amount (which is what stops two donors paying different shares for the same
+event). A settled payment over NWC was tested the same day on versionCode 4, and the payment path
+does not depend on the kind: it runs on the rows the donor has already verified.
 
 ## What was actually checked, and what it leaves open
 

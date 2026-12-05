@@ -250,14 +250,81 @@ function parseNwc(uri) {
 
 // Pays an invoice over NWC from the donor's wallet. Returns {preimage}.
 export async function nwcPagar(nwcUri, { bolt11, bolt12, amountMsats }, { timeoutMs = 60000 } = {}) {
-  const { walletPub, relay, secret } = parseNwc(nwcUri);
   // Last line of defence, right before the wallet is asked to pay: the invoice must be for
   // exactly the agreed amount.
   if (bolt11 && invoiceAmountMsat(bolt11) !== BigInt(amountMsats)) throw new Error('the invoice amount is not the amount of the split');
+  const params = bolt11 ? { invoice: bolt11 } : { invoice: bolt12, amount: amountMsats };
+  const res = await nwcRequest(nwcUri, 'pay_invoice', params, { timeoutMs });
+  if (res.error) throw new Error(res.error.message || JSON.stringify(res.error));
+  return checkPaymentProof(res, bolt11);
+}
+
+/**
+ * Asks the donor's OWN wallet what became of a payment, by the payment hash of the invoice it
+ * was sent to (NIP-47 `lookup_invoice`). This exists for the case that actually happens: the
+ * wallet is asked to pay, never answers, and the donor is left not knowing whether the money
+ * went out. Repeating the payment is not an option (it could pay twice) and neither is writing
+ * it off, so the only honest way out is to ask the wallet afterwards.
+ *
+ * It can only ever turn "unknown" into "settled", and only against a proof: the preimage of
+ * this invoice's payment hash. Everything else — pending, failed, not found, a wallet that does
+ * not support the method, a "settled" with no preimage — comes back as something for the donor
+ * to read, never as permission to pay again. The reason is that "not found" means two opposite
+ * things depending on the wallet (it never sent it, or it does not index outgoing payments), and
+ * acting on the wrong one pays a person twice.
+ *
+ * Returns { state, why?, preimage?, raw } with state one of:
+ *   'settled'  the money went out, proven by the preimage
+ *   'pending'  still in flight: still unknown, and nothing may be done about it yet
+ *   'failed'   the wallet says it failed. Reported, NOT acted upon
+ *   'unknown'  the question could not be answered (see `why`)
+ */
+export async function nwcConsultar(nwcUri, { bolt11 }, { timeoutMs = 30_000 } = {}) {
+  const { paymentHash } = invoiceHashes(bolt11 || '');
+  if (!paymentHash) return { state: 'unknown', why: 'the invoice carries no payment hash, so there is nothing to ask about', raw: null };
+  let res;
+  try {
+    res = await nwcRequest(nwcUri, 'lookup_invoice', { payment_hash: paymentHash }, { timeoutMs });
+  } catch (e) {
+    return { state: 'unknown', why: 'the wallet could not be asked (' + e.message + ')', raw: null };
+  }
+  return readLookup(res, bolt11);
+}
+
+/** Reads a `lookup_invoice` answer. Exported so it can be tested without a wallet. */
+export function readLookup(res, bolt11) {
+  const out = (state, why) => ({ state, why, raw: res });
+  if (!res || typeof res !== 'object') return out('unknown', 'the wallet answered nothing readable');
+  if (res.error) {
+    const code = String(res.error.code || '');
+    // NOT_FOUND is NOT "it never happened": plenty of wallets simply do not keep outgoing
+    // payments where this method looks. Treating it as a failure is how a person gets paid twice.
+    if (code === 'NOT_FOUND') return out('unknown', 'the wallet does not find this payment, which does not mean it never sent it (many wallets do not index outgoing payments)');
+    if (code === 'NOT_IMPLEMENTED' || code === 'UNSUPPORTED_METHOD') return out('unknown', 'this wallet cannot be asked about past payments (it does not support lookup_invoice)');
+    return out('unknown', 'the wallet answered an error: ' + (res.error.message || code || 'no reason given'));
+  }
+  if (res.result_type !== undefined && res.result_type !== 'lookup_invoice') return out('unknown', 'the wallet answered something that is not the result of a lookup');
+  const r = res.result;
+  if (!r || typeof r !== 'object') return out('unknown', 'the wallet answered a lookup with no result');
+  const state = typeof r.state === 'string' ? r.state.toLowerCase() : null;
+  if (state === 'pending' || (state === null && !r.settled_at && !r.preimage)) return out('pending', 'the payment is still on its way: nothing can be concluded, and nothing may be repeated');
+  if (state === 'failed' || state === 'expired') return out('failed', 'the wallet says this payment failed. Check it yourself; only then repeat with --reintentar-dudosos');
+  // Settled, by `state` or by the older `settled_at`. It still has to prove it.
+  const preimage = typeof r.preimage === 'string' ? r.preimage : null;
+  if (!preimage || !/^[0-9a-fA-F]{64}$/.test(preimage)) return out('unknown', 'the wallet says this payment went through but gives no proof of it (no preimage)');
+  const { paymentHash } = invoiceHashes(bolt11);
+  if (!paymentHash || createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex') !== paymentHash) {
+    return out('unknown', 'the proof the wallet returned is not the one of this invoice');
+  }
+  return { state: 'settled', why: null, preimage, raw: res };
+}
+
+// The one place that talks to an NWC wallet: a request, and the wallet's answer to it.
+async function nwcRequest(nwcUri, method, params, { timeoutMs }) {
+  const { walletPub, relay, secret } = parseNwc(nwcUri);
   const sk = Buffer.from(secret, 'hex');
   getPublicKey(sk); // validates the key
-  const params = bolt11 ? { invoice: bolt11 } : { invoice: bolt12, amount: amountMsats };
-  const content = await encrypt(sk, walletPub, JSON.stringify({ method: 'pay_invoice', params }));
+  const content = await encrypt(sk, walletPub, JSON.stringify({ method, params }));
   const req = finalizeEvent({ kind: 23194, created_at: Math.floor(Date.now() / 1000), tags: [['p', walletPub]], content }, sk);
   const pool = newPool();
   try {
@@ -279,8 +346,9 @@ export async function nwcPagar(nwcUri, { bolt11, bolt12, amountMsats }, { timeou
         reject(Object.assign(new Error('the wallet relay did not confirm the request (' + why + ')'), { uncertain: true }));
       });
     });
-    if (res.error) throw new Error(res.error.message || JSON.stringify(res.error));
-    return checkPaymentProof(res, bolt11);
+    // The answer is handed back as it came, errors included: what an error MEANS depends on what
+    // was asked. "Not found" is a failure for a payment and merely unhelpful for a lookup.
+    return res;
   } finally { pool.close([relay]); }
 }
 
