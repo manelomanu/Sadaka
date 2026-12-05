@@ -14,6 +14,16 @@
 
 Wallets with BOLT12 (Nov 2026): Phoenix yes (first receipt opens a channel, ~1% + mining). Breez SDK receives in its Liquid version. Spark/WoS unconfirmed.
 
+## Pilot: Lightning address only
+
+In the pilot the affected person uses a **Lightning address** (`user@domain`) from a self-custodial
+wallet they set up themselves (Wallet of Satoshi is the easy path: install it, copy the address,
+paste it into the app). **BOLT12 offers are not paid in the pilot** (`ALLOW_BOLT12 = false` in
+`tools/registro/common.mjs`; the app only accepts an address): almost no wallet supports BOLT12 over
+NWC yet, and the tool cannot inspect the invoice a wallet builds from an offer, so its amount and
+proof of payment would rest entirely on the wallet. BOLT12 with blinded routes stays the end-state
+(better privacy, destination bound to a node), to turn on once a wallet makes it verifiable.
+
 ## What the v1 donor tool checks about a payment, and what it cannot
 
 `tools/registro/pagos.mjs`, when the payout address is a Lightning address:

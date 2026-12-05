@@ -51,6 +51,12 @@ export const INDIVIDUAL_KEY_ROOT_SPKI_SHA256 = ['3ee44512a1af2beb39c889490c60ea3
 // neighbours with the same phone model would be left out; the cap only bounds what a single
 // leaked factory key can fabricate. To be tuned with pilot data.
 export const MAX_PAYOUTS_PER_SHARED_KEY = 200;
+// Payout kinds accepted in the pilot. A Lightning address (user@domain) is what an affected
+// person gets by installing a self-custodial wallet (e.g. Wallet of Satoshi) and copying their
+// address. A BOLT12 offer removes the trust in the address's provider, but almost no wallet
+// supports it over NWC yet and the tool cannot inspect the invoice a wallet builds from an offer,
+// so it stays off in the pilot (end-state, see PAYMENT.md). false = only Lightning addresses pay.
+export const ALLOW_BOLT12 = false;
 // Keys allowed to sign event openings (opening.mjs, abrir-evento.mjs), hex x-only Nostr keys.
 // Pilot: the operator's key. The same list is compiled into the app (SadakaConfig.kt).
 // Empty = no opening can be trusted, so nothing is paid.

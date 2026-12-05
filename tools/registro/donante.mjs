@@ -14,13 +14,13 @@ import { createHash } from 'node:crypto';
 import { newPool } from './nostr-pool.mjs';
 import { verifyEvent } from 'nostr-tools/pure';
 import { RELAYS, KIND, eventTag, arg, BOOT_KEYS_B64, APP_PACKAGE, APP_SIGNATURE_DIGESTS_B64, APP_MIN_VERSION, MIN_RECORD_VERSION, REVOCATION_URL,
-  INDIVIDUAL_KEY_ROOT_SPKI_SHA256, MAX_PAYOUTS_PER_SHARED_KEY, OPERATOR_PUBKEYS, MIN_OS_PATCH_LEVEL, MIN_RELAYS_TO_PAY } from './common.mjs';
+  INDIVIDUAL_KEY_ROOT_SPKI_SHA256, MAX_PAYOUTS_PER_SHARED_KEY, OPERATOR_PUBKEYS, MIN_OS_PATCH_LEVEL, MIN_RELAYS_TO_PAY, ALLOW_BOLT12 } from './common.mjs';
 import { classifyChain, applyPayoutRules } from './payout-rules.mjs';
 import { pickOpening, openingD } from './opening.mjs';
 import { fetchAllRecords, looksLikeRecord } from './nostr-fetch.mjs';
 import { verifyAttestation, splitPem } from '../attest-verify/verify.mjs';
 import { verifyChallenge } from '../attest-verify/verify-challenge.mjs';
-import { repartir, resolverCobro, nwcPagar, isPayoutAddress } from './pagos.mjs';
+import { repartir, resolverCobro, nwcPagar, isPayoutAddress, isBolt12Offer } from './pagos.mjs';
 import { payAll } from './pay-run.mjs';
 import { show } from './safe-text.mjs'; // everything printed from a record goes through it
 
@@ -113,6 +113,7 @@ for (const ev of uniq) {
     // 3) whom to pay
     if (!t.cobro) row.problems.push('no payout address');
     else if (!isPayoutAddress(t.cobro)) row.problems.push('payout address not supported (a Lightning address or a BOLT12 offer is expected)');
+    else if (!ALLOW_BOLT12 && isBolt12Offer(t.cobro)) row.problems.push('BOLT12 offers are not paid in the pilot: use a Lightning address (user@domain)');
     row.hora = madrid(t.instant_ms).hora;
     if (!opening) row.problems.push('no valid event opening to check the record against');
     Object.assign(row, classifyChain(splitPem(c.chain_pem), INDIVIDUAL_KEY_ROOT_SPKI_SHA256)); // device, shared

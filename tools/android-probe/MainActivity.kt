@@ -141,7 +141,7 @@ class MainActivity : Activity(), SensorEventListener {
         val b6 = Button(this).apply { text = "6. Publicar registro" }
         top = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         payto = EditText(this).apply {
-            hint = "Tu Lightning address u oferta BOLT12"
+            hint = "Tu Lightning address (nombre@dominio)"
             setSingleLine(true); textSize = 14f
             setText(getSharedPreferences("sadaka", Context.MODE_PRIVATE).getString("payto", ""))
         }
@@ -611,7 +611,9 @@ class MainActivity : Activity(), SensorEventListener {
         if (roughLeft < 10_000) { busy = false; log("ERROR: el reto de este evento ya ha empezado o ha pasado"); return }
         if (roughLeft > 30 * 60_000) { busy = false; log("Aún es pronto: vuelve cuando falte menos de media hora (faltan ${roughLeft / 60_000} min)"); return }
         val pt = payto.text.toString().trim()
-        if (!(pt.contains("@") || pt.lowercase().startsWith("lno1"))) { busy = false; log("ERROR: escribe arriba tu Lightning address (nombre@dominio) u oferta BOLT12 (lno1…)"); return }
+        // Pilot: only a Lightning address (user@domain), e.g. from Wallet of Satoshi. BOLT12 offers
+        // (lno1…) are the end-state but not paid yet (see common.mjs ALLOW_BOLT12 / PAYMENT.md).
+        if (!pt.contains("@")) { busy = false; log("ERROR: pega arriba tu Lightning address (nombre@dominio). En el piloto no se usan ofertas BOLT12."); return }
         prefs.edit().putString("payto", pt).apply()
         if (!locPermOk()) { busy = false; return }
         waiting = true; offsetAsked = false; offsetReady = false; blockAsked = false
