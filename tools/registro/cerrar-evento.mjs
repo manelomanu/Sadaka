@@ -1,6 +1,6 @@
 // Closes an event: publishes the signed list of its records (closing.mjs).
 //
-//   node cerrar-evento.mjs --event=<name> [--publicar]
+//   node cerrar-evento.mjs --event=<name> [--publicar] [--sin-bloque-de-orden]
 //
 // Without --publicar it only shows what would be published. Run it once the people have had
 // their time to publish: after the closing, a record that was left out is not paid (and the
@@ -106,6 +106,22 @@ try {
 
 const content = { v: 1, type: 'sadaka-close', event, opening_id: opening.id, closed_at_ms: Date.now(), records: ids, ...(orderBlock ? { order_block: orderBlock } : {}) };
 if (!process.argv.includes('--publicar')) { console.log('\nNot published (add --publicar).'); process.exit(0); }
+
+// A closing is published once and never again (that is what stops an operator from relisting an
+// event after the fact), so everything missing from it is missing for good. Without the order
+// block, the cap per shared factory key falls back to an order an attacker with a leaked key can
+// aim for — and the usual reason it is missing is simply that no block has been mined since the
+// instant yet, which fixes itself by waiting ten minutes. Warning and publishing anyway turns a
+// wait into a permanent loss, so the tool refuses and the operator has to say out loud that the
+// event is worth closing without it.
+if (!orderBlock && !process.argv.includes('--sin-bloque-de-orden')) {
+  console.error('\nREFUSED: this closing would carry no block to order the cap, and a closing cannot be');
+  console.error('republished. If the message above says the explorer is behind the instant, wait for a');
+  console.error('block (ten minutes on average) and run this again. To close without one anyway — because');
+  console.error('nobody can be paid until the event closes and waiting costs more than the weaker order —');
+  console.error('add --sin-bloque-de-orden.');
+  process.exit(1);
+}
 
 const pool2 = newPool();
 const ev = finalizeEvent({ kind: KIND, created_at: Math.floor(Date.now() / 1000), tags: [['d', closingD(event)], ['t', CLOSING_TAG]], content: JSON.stringify(content) }, sk);
