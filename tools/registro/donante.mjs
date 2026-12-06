@@ -1,12 +1,13 @@
 // Donor tool: downloads an event's records from Nostr, verifies each one without trusting anyone,
 // removes duplicates (one phone = one payout) and lists whom to pay.
-// usage: node donante.mjs [--event=prueba] [--online] [--archivo=<folder>] [--guardar=<folder>|--no-guardar]
+// usage: node donante.mjs [--event=prueba] [--online] [--archivo=<folder>] [--guardar=<folder>|--no-guardar] [--evidencia=<folder>]
 //      payment v1 (non-custodial): [--total=<sats>] [--pagar]   with the wallet's NWC string in the SADAKA_NWC
 //      environment variable (or --nwc="nostr+walletconnect://...").
 // The event's signed opening (opening.mjs) fixes its instant and its zone, the same for everyone. Only
 // challenges done at that instant, against that zone, count: that way a phone cannot reinstall the app
 // and do another challenge later, nor pick its own zone. Without a valid opening nothing is paid.
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyEvent } from 'nostr-tools/pure';
@@ -68,6 +69,39 @@ else {
   else {
     const z = opening.zone, w = madrid(opening.instantMs);
     console.log(`Event opening ${opening.id.slice(0, 12)}: instant ${w.dia} ${w.hora} (Madrid), zone ${z.lat_min_udeg / 1e6}..${z.lat_max_udeg / 1e6} N, ${z.lon_min_udeg / 1e6}..${z.lon_max_udeg / 1e6} E${opening.country ? ', country ' + opening.country : ''}`);
+    // WHY the event was opened. Every other claim in this run is checked against something; this
+    // one used to be the operator's word. If the opening carries evidence, it is shown, and
+    // --evidencia=<folder> checks that the folder the operator handed over is the very one the
+    // opening committed to, before anybody looked at it.
+    if (opening.evidence) {
+      const e = opening.evidence;
+      console.log(`  Opened on evidence ${e.sha256.slice(0, 12)}…: ${e.found.length} finding(s) in this zone, each seen by ${Math.min(...e.found.map((f) => f.sources))}+ independent sources`);
+      for (const f of e.found) console.log(`    ${madrid(f.time_ms).dia} ${madrid(f.time_ms).hora}  ${f.lat.toFixed(2)}, ${f.lon.toFixed(2)}  ${f.sources} source(s)`);
+      const dir = arg('evidencia', '');
+      if (!dir) console.log('    (--evidencia=<folder> checks the manifest against this hash, and the sources\' raw answers against the manifest)');
+      else {
+        try {
+          const body = readFileSync(join(dir, 'manifiesto.json'), 'utf8');
+          const got = createHash('sha256').update(body).digest('hex');
+          if (got !== e.sha256) console.log(`    ⚠️  that folder's manifest hashes to ${got.slice(0, 12)}…, NOT what this opening names. It is evidence for something else.`);
+          else {
+            console.log('    ✓ the manifest is the one this opening names');
+            // And the manifest is only worth what its sources are: each raw answer is checked
+            // against the hash the manifest recorded for it, so a doctored answer shows up.
+            const m = JSON.parse(body);
+            let bad = 0;
+            for (const src of m.sources || []) {
+              const raw = readFileSync(join(dir, src.file));
+              if (createHash('sha256').update(raw).digest('hex') !== src.sha256) { bad++; console.log(`    ⚠️  ${show(src.source, 20)}: the kept answer does not match the hash in the manifest`); }
+            }
+            if (!bad) console.log(`    ✓ the raw answer of each of the ${(m.sources || []).length} source(s) matches the manifest`);
+            console.log('    (what the manifest does NOT prove by itself is WHEN the sources said it: that is manifiesto.json.ots, which an OpenTimestamps client checks against a Bitcoin block)');
+          }
+        } catch (err) { console.log(`    ⚠️  the evidence folder could not be read: ${show(err?.message || String(err), 160)}`); }
+      }
+    } else {
+      console.log('  Opened on no stated evidence: that this disaster happened is the operator\'s word. Everything else here is checked.');
+    }
   }
 }
 // The closing of the event (closing.mjs): the operator's signed list of its records. With it,

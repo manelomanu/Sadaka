@@ -177,6 +177,24 @@ check(looksLikeRecord({ id: 'a', created_at: 1, content: '{"v":1}' }) && !looksL
     'a window with a fraction of a second': { window_ms: 3600_500 }, 'a window that is not a number': { window_ms: '1h' },
     'a negative window': { window_ms: -3600_000 } };
   for (const [what, over] of Object.entries(malas)) check(!parseOpening(mkOpen(body(over)), 'riada-1', [op]).ok, `opening: ${what} is rejected`);
+
+  // WHY the event was opened, committed to in the opening. Everything else a donor can check
+  // without trusting anybody; that the disaster happened at all, until now, they could not.
+  const pruebaOk = { sha256: 'a'.repeat(64), found: [{ time_ms: 1_796_299_301_826, lat: 40.91, lon: 34.26, sources: 2 }] };
+  const conPrueba = parseOpening(mkOpen(body({ evidence: pruebaOk })), 'riada-1', [op]);
+  check(conPrueba.ok && conPrueba.opening.evidence.sha256 === pruebaOk.sha256, 'opening: the evidence of why it was opened is read');
+  check(r.opening.evidence === null, 'opening: one with no evidence is still valid, and says nothing about why');
+  const pruebasMalas = {
+    'evidence that is not an object': { evidence: 'mucho terremoto' },
+    'a hash that is not a hash': { evidence: { ...pruebaOk, sha256: 'no' } },
+    'a hash in capitals': { evidence: { ...pruebaOk, sha256: 'A'.repeat(64) } },
+    'evidence that found nothing': { evidence: { ...pruebaOk, found: [] } },
+    'a finding with no position': { evidence: { ...pruebaOk, found: [{ time_ms: 1, sources: 2 }] } },
+    'a finding with no sources': { evidence: { ...pruebaOk, found: [{ time_ms: 1, lat: 1, lon: 1 }] } },
+    'a finding off the map': { evidence: { ...pruebaOk, found: [{ time_ms: 1, lat: 99, lon: 1, sources: 2 }] } },
+    'a finding whose time is not a time': { evidence: { ...pruebaOk, found: [{ time_ms: 'ayer', lat: 1, lon: 1, sources: 2 }] } },
+  };
+  for (const [what, over] of Object.entries(pruebasMalas)) check(!parseOpening(mkOpen(body(over)), 'riada-1', [op]).ok, `opening: ${what} is rejected`);
   check(pickOpening([one, mkOpen(body(), strangerSk), mkOpen(body({ country: 'Spain' }))], 'riada-1', [op]).opening?.id === one.id, 'opening: the valid one is picked among strangers\' and malformed ones');
   check(pickOpening([one, one], 'riada-1', [op]).opening?.id === one.id, 'opening: the same opening seen on two relays is one opening');
   const second = mkOpen(body({ instant_ms: body().instant_ms + 15_000 }), opSk, 'riada-1', 1_799_990_500);

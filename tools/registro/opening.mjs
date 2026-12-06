@@ -48,6 +48,33 @@ export function checkOpeningContent(c) {
     if (Object.keys(z).some((k) => !ks.includes(k))) p.push('zone: unknown fields');
   }
   if (typeof c.country !== 'string' || !/^([a-z]{2})?$/.test(c.country)) p.push('bad country code');
+  // WHY THE EVENT WAS OPENED, committed to in the opening itself.
+  //
+  // Everything else here is checkable by a donor without trusting anybody. That the disaster
+  // happened at all was not: the operator asserted it. `evidence` is the hash of the manifest
+  // that tools/deteccion/detectar.mjs writes — the verbatim answers of the institutional
+  // sources, with their own hashes — plus a summary of what was found, so that a donor who is
+  // handed the manifest can check that it is the one this opening names, and can check the
+  // event's zone against where the sources say the earthquake actually was.
+  //
+  // Optional, like the window: the openings that already exist have none, and one without it is
+  // valid and simply says nothing about why it was opened.
+  if (c.evidence !== undefined) {
+    const e = c.evidence;
+    if (!e || typeof e !== 'object' || Array.isArray(e)) p.push('evidence: not an object');
+    else {
+      if (typeof e.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(e.sha256)) p.push('evidence: sha256 must be 64 lower-case hex characters');
+      if (!Array.isArray(e.found) || !e.found.length) p.push('evidence: it must say what was found');
+      else if (e.found.length > 50) p.push('evidence: too many findings for one opening');
+      else for (const f of e.found) {
+        if (!f || typeof f !== 'object' || !int(f.time_ms) || typeof f.lat !== 'number' || typeof f.lon !== 'number'
+            || !Number.isFinite(f.lat) || !Number.isFinite(f.lon) || !int(f.sources) || f.sources < 1) {
+          p.push('evidence: a finding needs a time, a position and how many sources saw it'); break;
+        }
+        if (f.lat < -90 || f.lat > 90 || f.lon < -180 || f.lon > 180) { p.push('evidence: a finding is off the map'); break; }
+      }
+    }
+  }
   // Optional, and whole seconds so that two people reading the same opening compute the same
   // deadline. The floor is a minute (below that a phone on a bad connection has no chance of
   // publishing in time); the ceiling is thirty days, because a deadline nobody will wait for is
@@ -82,6 +109,8 @@ export function parseOpening(ev, event, operators) {
   return { ok: true, problems: [], opening: { id: ev.id, pubkey: ev.pubkey, event: c.event, instantMs: c.instant_ms, zone: { ...c.zone }, country: c.country,
     // null = this opening fixed no deadline, so no omission can be argued against it.
     windowMs: c.window_ms === undefined ? null : c.window_ms,
+    // null = this opening says nothing about why the event was opened.
+    evidence: c.evidence === undefined ? null : c.evidence,
     closesAtMs: c.window_ms === undefined ? null : c.instant_ms + c.window_ms } };
 }
 

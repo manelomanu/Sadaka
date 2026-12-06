@@ -3,7 +3,7 @@
 //   node abrir-evento.mjs --clave-nueva
 //       creates the operator key (once) in ~/.sadaka/operador.key and prints its public part,
 //       which goes into OPERATOR_PUBKEYS (common.mjs) and into the app (SadakaConfig.kt).
-//   node abrir-evento.mjs --event=<name> --instante="YYYY-MM-DD HH:MM:SS" --zona=<lat_min>,<lat_max>,<lon_min>,<lon_max> [--pais=es] [--ventana=<minutos>] [--publicar]
+//   node abrir-evento.mjs --event=<name> --instante="YYYY-MM-DD HH:MM:SS" --zona=<lat_min>,<lat_max>,<lon_min>,<lon_max> [--pais=es] [--ventana=<minutos>] [--evidencia=<carpeta>|--sin-evidencia] [--publicar]
 //       instant in Madrid time (rounded down to the quarter minute is NOT done for you: it must be
 //       :00, :15, :30 or :45 seconds); zone in decimal degrees. Without --publicar it only shows
 //       what would be published.
@@ -13,6 +13,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { createHash } from 'node:crypto';
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import { newPool } from './nostr-pool.mjs';
 import { fetchAllRecords } from './nostr-fetch.mjs';
@@ -44,7 +45,7 @@ const event = arg('event');
 const when = arg('instante');
 const zona = arg('zona');
 if (!event || !when || !zona) {
-  console.error('usage: node abrir-evento.mjs --event=<name> --instante="YYYY-MM-DD HH:MM:SS" --zona=<lat_min>,<lat_max>,<lon_min>,<lon_max> [--pais=es] [--ventana=<minutos>] [--publicar]');
+  console.error('usage: node abrir-evento.mjs --event=<name> --instante="YYYY-MM-DD HH:MM:SS" --zona=<lat_min>,<lat_max>,<lon_min>,<lon_max> [--pais=es] [--ventana=<minutos>] [--evidencia=<carpeta>|--sin-evidencia] [--publicar]');
   process.exit(2);
 }
 if (!EVENT_NAME.test(event)) { console.error('Event name: lower-case letters, digits and hyphens, up to 64.'); process.exit(2); }
@@ -72,6 +73,57 @@ const content = {
   // testing (--ventana=2).
   window_ms: Math.round(Number(arg('ventana', '1440')) * 60_000),
 };
+
+// ---------- why this event is being opened ----------
+// Everything else a donor can check without trusting anybody. That the disaster happened at all
+// they could not: it was asserted here. --evidencia points at the folder tools/deteccion wrote
+// (the verbatim answers of USGS, GEOFON and whoever else covers the zone, their hashes, and a
+// manifest sealed with OpenTimestamps). The opening then carries the manifest's hash and a
+// summary of what was found, so the donor can check that the manifest they are handed is the
+// one this opening named — and can check this zone against where the sources put the quake.
+//
+// It is optional because the sources only cover some kinds of disaster, and a flood or a siege
+// may be perfectly real with nothing to point at. But it is optional LOUDLY: saying there is no
+// evidence to show has to be a thing the operator does on purpose, not a thing that happens by
+// leaving an option out.
+const evidenciaDir = arg('evidencia', '');
+if (!evidenciaDir && !process.argv.includes('--sin-evidencia')) {
+  console.error('No evidence given. Run tools/deteccion/detectar.mjs for this zone, pass the folder with --evidencia=<folder>, and the opening will carry what the sources said.');
+  console.error('If there is nothing to point at — the sources do not cover this kind of disaster — say so on purpose with --sin-evidencia.');
+  process.exit(2);
+}
+if (evidenciaDir) {
+  let manifest, body;
+  try {
+    body = readFileSync(join(evidenciaDir, 'manifiesto.json'), 'utf8');
+    manifest = JSON.parse(body);
+  } catch (e) {
+    console.error(`Cannot read ${join(evidenciaDir, 'manifiesto.json')}: ${e?.message || String(e)}`);
+    process.exit(1);
+  }
+  if (manifest?.type !== 'sadaka-detect' || !Array.isArray(manifest.found)) { console.error('That folder does not hold a detection manifest.'); process.exit(1); }
+  const firm = manifest.found.filter((f) => Array.isArray(f.sources) && f.sources.length >= 2);
+  if (!firm.length) {
+    console.error(`That manifest has nothing with two independent sources behind it (${manifest.found.length} finding(s), none with two). One source is not two, and the rule exists for a reason.`);
+    process.exit(1);
+  }
+  // Does what the sources found have anything to do with the zone being opened? An event opened
+  // 500 km from the earthquake it cites is the mistake this catches, and nobody was checking.
+  const inZone = (f) => f.lat >= nums[0] && f.lat <= nums[1] && f.lon >= nums[2] && f.lon <= nums[3];
+  const dentro = firm.filter(inZone);
+  if (!dentro.length) {
+    const d = firm[0];
+    console.error(`None of the ${firm.length} finding(s) is inside this zone. The nearest is at ${d.lat.toFixed(2)}, ${d.lon.toFixed(2)} (${d.place || 'no place given'}), and the zone is ${nums[0]}..${nums[1]} N, ${nums[2]}..${nums[3]} E. Either the zone is wrong or the evidence is for another event.`);
+    process.exit(1);
+  }
+  content.evidence = {
+    sha256: createHash('sha256').update(body).digest('hex'),
+    found: dentro.map((f) => ({ time_ms: f.time_ms, lat: f.lat, lon: f.lon, sources: f.sources.length })),
+  };
+  console.log(`Evidence: ${dentro.length} of ${manifest.found.length} finding(s) inside this zone, each with at least two independent sources`);
+  for (const f of dentro) console.log(`          ${new Date(f.time_ms).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' })}  ${f.lat.toFixed(2)}, ${f.lon.toFixed(2)}  ${f.place || ''} — ${f.sources.join(', ')}`);
+  console.log(`          manifest sha256 ${content.evidence.sha256}`);
+}
 if (!Number.isFinite(Number(arg('ventana', '1440')))) { console.error('--ventana must be a number of minutes'); process.exit(2); }
 const problems = checkOpeningContent(content);
 if (problems.length) { console.error('Not valid: ' + problems.join('; ')); process.exit(2); }
