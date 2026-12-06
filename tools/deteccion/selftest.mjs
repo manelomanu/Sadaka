@@ -1,5 +1,6 @@
 // Self-test of the detection reading: node selftest.mjs
 import { parseFdsnText, fdsnUrl, sameEvent, mergeByEvent, askFdsn } from './fdsn.mjs';
+import { independencia, salvedades, vigentes, revocada } from './fuentes.mjs';
 import { kmBetween, radiusKm, magOf, zoneBoundProblems, describeBound, largestFitting, fittingAround, zonaArg, timeBoundProblems, CHANNEL_WINDOW, STRICTEST_KM } from './alcance.mjs';
 
 let failed = 0;
@@ -192,5 +193,54 @@ const row = (over = {}) => {
   check(!timeBoundProblems([], t0).ok, 'when: nothing to measure against is a refusal');
 }
 
+// ---------- what counts as two independent sources ----------
+{
+  const F = [
+    { name: 'USGS',   channel: 'desastre', observa: 'red-sismica-global', propio: true,
+      comparte: 'USGS and GEOFON locate earthquakes independently but draw part of their raw data from the same global station networks: independent in the processing, not entirely in the observation' },
+    { name: 'GEOFON', channel: 'desastre', observa: 'red-sismica-global', propio: true,
+      comparte: 'USGS and GEOFON locate earthquakes independently but draw part of their raw data from the same global station networks: independent in the processing, not entirely in the observation' },
+    { name: 'INGV',   channel: 'desastre', observa: 'red-sismica-ingv', propio: true },
+    { name: 'ISC',    channel: 'desastre', observa: 'red-sismica-global', propio: false },
+    { name: 'FIRMS',  channel: 'incendio', observa: 'modis-viirs', propio: true },
+    { name: 'EFFIS',  channel: 'incendio', observa: 'modis-viirs', propio: false },
+    { name: 'VIEJA',  channel: 'desastre', observa: 'otra-cosa', propio: true,
+      revocada: { desde: '2026-01-01', motivo: 'stopped publishing for four countries without saying why' } },
+  ];
+
+  // The case this exists for: two institutions, two countries, two portals, ONE satellite.
+  const fuego = independencia(['FIRMS', 'EFFIS'], F);
+  check(fuego.n === 1, `independence: FIRMS + EFFIS is ONE source, not two (${fuego.n})`);
+  const porque = (r, name) => r.repetidos.find((x) => x.name === name)?.porque || '';
+  check(/republishes/.test(porque(fuego, 'EFFIS')), 'independence: and it says EFFIS republishes somebody else\'s product');
+
+  // Two producers on the same basis are also one, even with nobody republishing anybody.
+  const F2 = F.map((f) => (f.name === 'EFFIS' ? { ...f, propio: true } : f));
+  const fuego2 = independencia(['FIRMS', 'EFFIS'], F2);
+  check(fuego2.n === 1, 'independence: two producers reading the SAME satellites are still one observation');
+  check(/same thing as FIRMS/.test(porque(fuego2, 'EFFIS')), 'independence: and it names what they share');
+
+  check(independencia(['USGS', 'GEOFON'], F).n === 1, 'independence: USGS + GEOFON share the global station networks, so they count as one basis');
+  check(independencia(['USGS', 'GEOFON', 'INGV'], F).n === 2, 'independence: adding INGV, with its own instruments, makes it two');
+  check(independencia(['USGS', 'ISC'], F).n === 1, 'independence: an aggregator never raises the count');
+  check(independencia(['ISC'], F).n === 0, 'independence: an aggregator alone is zero, not one');
+  check(independencia(['USGS', 'VIEJA'], F).n === 1 && /revoked since 2026-01-01/.test(porque(independencia(['USGS', 'VIEJA'], F), 'VIEJA')),
+    'independence: a revoked source is not counted, and the reason is given');
+  // A revocation dated in the future has not happened yet.
+  const futura = [{ name: 'X', channel: 'desastre', observa: 'x', propio: true, revocada: { desde: '2099-01-01', motivo: 'not yet' } }];
+  check(independencia(['X'], futura).n === 1, 'independence: a revocation dated in the future is not in force yet');
+  check(independencia(['INVENTADA'], F).n === 0, 'independence: a name Sadaka does not know counts for nothing');
+  check(independencia([], F).n === 0 && independencia(null, F).n === 0, 'independence: nothing seen is nothing');
+
+  // The honest caveat has to survive, or "2 independent sources" becomes a smaller lie.
+  check(salvedades(['USGS', 'GEOFON'], F).length === 1, 'caveats: the shared-stations caveat is reported once, not twice');
+  check(!salvedades(['USGS', 'ISC'], F).some((s) => /ISC/.test(s)), 'caveats: an aggregator contributes no caveat because it contributes nothing');
+  check(salvedades(['INGV'], F).length === 0, 'caveats: a source with nothing to disclose discloses nothing');
+
+  check(vigentes(F).length === F.length - 1, 'revocation: a revoked source is dropped from the ones to ask');
+  check(vigentes(F).every((f) => f.name !== 'VIEJA'), 'revocation: and it is the right one that is dropped');
+}
+
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
 console.log('SELF-TEST OK: FDSN text format, the query, one earthquake seen by two networks, counting independent sources, asking, and how far a zone may reach');
+

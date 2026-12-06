@@ -201,6 +201,9 @@ check(looksLikeRecord({ id: 'a', created_at: 1, content: '{"v":1}' }) && !looksL
     'a reason for running early that is empty': { evidence: { ...pruebaOk, early: '' } },
     'a reason for running late that is a speech': { evidence: { ...pruebaOk, late: 'x'.repeat(301) } },
     'a channel that is not a name': { evidence: { ...pruebaOk, channel: 'Desastre Natural!' } },
+    'more independent observations than sources': { evidence: { ...pruebaOk, found: [{ ...pruebaOk.found[0], sources: 2, independientes: 3 }] } },
+    'a fractional count of observations': { evidence: { ...pruebaOk, found: [{ ...pruebaOk.found[0], independientes: 1.5 }] } },
+    'zero independent observations': { evidence: { ...pruebaOk, found: [{ ...pruebaOk.found[0], independientes: 0 }] } },
   };
   for (const [what, over] of Object.entries(pruebasMalas)) check(!parseOpening(mkOpen(body(over)), 'riada-1', [op]).ok, `opening: ${what} is rejected`);
   // A magnitude the sources did not give is null, and null must survive: an unknown magnitude is
@@ -213,6 +216,10 @@ check(looksLikeRecord({ id: 'a', created_at: 1, content: '{"v":1}' }) && !looksL
     'opening: a signed reason for a zone wider than the evidence is valid');
   // The three declared exceptions, which all have the same shape: refused by default, allowed
   // only by saying why, in writing, signed, where every donor reads it.
+  // Three names that turned out to be two observations: the case the whole thing exists for.
+  const dosDeTres = parseOpening(mkOpen(body({ evidence: { ...pruebaOk, found: [{ ...pruebaOk.found[0], sources: 3, independientes: 2 }] } })), 'riada-1', [op]);
+  check(dosDeTres.ok && dosDeTres.opening.evidence.found[0].independientes === 2 && dosDeTres.opening.evidence.found[0].sources === 3,
+    'opening: three sources that are two independent observations is valid, and both numbers survive');
   const conTodo = parseOpening(mkOpen(body({ evidence: { ...pruebaOk, channel: 'desastre',
     early: 'flood: people displaced but safe, phones working', late: 'reconstruction, same emergency' } })), 'riada-1', [op]);
   check(conTodo.ok && conTodo.opening.evidence.early && conTodo.opening.evidence.late && conTodo.opening.evidence.channel === 'desastre',

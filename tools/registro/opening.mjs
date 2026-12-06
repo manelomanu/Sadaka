@@ -82,6 +82,11 @@ export function checkOpeningContent(c) {
         if (f.mag !== undefined && f.mag !== null && (typeof f.mag !== 'number' || !Number.isFinite(f.mag) || f.mag < -2 || f.mag > 12)) {
           p.push('evidence: a magnitude must be a number on the scale, or null for none'); break;
         }
+        // How many distinct OBSERVATIONS saw it, which is never more than how many sources
+        // reported it: two names can be one observation, one name can never be two.
+        if (f.independientes !== undefined && (!int(f.independientes) || f.independientes < 1 || f.independientes > f.sources)) {
+          p.push('evidence: the independent observations must be a whole number, at least one and never more than the sources'); break;
+        }
       }
       // Why a zone wider than the evidence supports was opened anyway. There are real reasons —
       // a tsunami crosses an ocean, a dam bursts downstream, a population flees 500 km — and the

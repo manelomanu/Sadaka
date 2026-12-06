@@ -76,8 +76,15 @@ else {
     // opening committed to, before anybody looked at it.
     if (opening.evidence) {
       const e = opening.evidence;
-      console.log(`  Opened on evidence ${e.sha256.slice(0, 12)}…: ${e.found.length} finding(s) in this zone, each seen by ${Math.min(...e.found.map((f) => f.sources))}+ independent sources`);
-      for (const f of e.found) console.log(`    ${madrid(f.time_ms).dia} ${madrid(f.time_ms).hora}  ${f.lat.toFixed(2)}, ${f.lon.toFixed(2)}  M${f.mag ?? '?'}  ${f.sources} source(s)`);
+      const indep = (f) => (f.independientes ?? f.sources);
+      console.log(`  Opened on evidence ${e.sha256.slice(0, 12)}…: ${e.found.length} finding(s) in this zone, each seen by ${Math.min(...e.found.map(indep))}+ independent observation(s)`);
+      for (const f of e.found) {
+        // Two numbers, because they are not the same and the gap between them matters: how many
+        // reported it, and how many distinct observations that actually is.
+        const nota = f.independientes !== undefined && f.independientes < f.sources
+          ? `  ← ${f.sources} sources, but only ${f.independientes} distinct observation(s)` : '';
+        console.log(`    ${madrid(f.time_ms).dia} ${madrid(f.time_ms).hora}  ${f.lat.toFixed(2)}, ${f.lon.toFixed(2)}  M${f.mag ?? '?'}  ${f.sources} source(s), ${indep(f)} independent${nota}`);
+      }
       // Does the zone reach further than the earthquake supports? The opening cannot be trusted
       // to have checked itself, so this is recomputed here from the positions and magnitudes the
       // opening carries. The attack it catches is a REAL earthquake with REAL sources and a zone

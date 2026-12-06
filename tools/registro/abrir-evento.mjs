@@ -103,9 +103,21 @@ if (evidenciaDir) {
     process.exit(1);
   }
   if (manifest?.type !== 'sadaka-detect' || !Array.isArray(manifest.found)) { console.error('That folder does not hold a detection manifest.'); process.exit(1); }
-  const firm = manifest.found.filter((f) => Array.isArray(f.sources) && f.sources.length >= 2);
+  // Two sources means two OBSERVATIONS, not two names: two institutions reading the same
+  // satellites, or one republishing the other's product, is one (tools/deteccion/fuentes.mjs).
+  // Manifests written before that distinction existed only carry the count of names; they are
+  // not rejected, because the earlier count is not wrong so much as blunt, but the difference is
+  // said out loud rather than quietly papered over.
+  const viejo = manifest.found.some((f) => f && f.independientes === undefined);
+  if (viejo) {
+    console.log('NOTE: this manifest predates counting by observation basis, so "two sources" here means two NAMES.');
+    console.log('      Two of those names can be one observation (two institutes reading the same satellites, or one');
+    console.log('      republishing the other). Re-run tools/deteccion/detectar.mjs to get the count that the rule means.');
+  }
+  const cuenta = (f) => (f?.independientes ?? (Array.isArray(f?.sources) ? f.sources.length : 0));
+  const firm = manifest.found.filter((f) => Array.isArray(f.sources) && cuenta(f) >= 2);
   if (!firm.length) {
-    console.error(`That manifest has nothing with two independent sources behind it (${manifest.found.length} finding(s), none with two). One source is not two, and the rule exists for a reason.`);
+    console.error(`That manifest has nothing with two independent observations behind it (${manifest.found.length} finding(s), none with two). One observation is not two, and the rule exists for a reason.`);
     process.exit(1);
   }
   // Does what the sources found have anything to do with the zone being opened? An event opened
@@ -177,7 +189,11 @@ if (evidenciaDir) {
     // `mag` travels with the finding so a donor can redo this very check from the opening alone,
     // without being handed the manifest. The smallest magnitude any source reported for it: the
     // disagreement between sources must not be worth kilometres to whoever picks which to quote.
-    found: dentro.map((f) => ({ time_ms: f.time_ms, lat: f.lat, lon: f.lon, sources: f.sources.length, mag: magOf(f) })),
+    // `sources` is how many reported it; `independientes` is how many distinct OBSERVATIONS that
+    // is, which is the number the rule is about. Both travel, because a donor should be able to
+    // see when three names turned out to be two observations.
+    found: dentro.map((f) => ({ time_ms: f.time_ms, lat: f.lat, lon: f.lon, sources: f.sources.length,
+      independientes: cuenta(f), mag: magOf(f) })),
     // The channel decides both rules — how far the zone may reach and how long after the disaster
     // the challenge may be — so a donor cannot check either without knowing which one this is.
     channel: canal,
@@ -185,8 +201,12 @@ if (evidenciaDir) {
     ...(when.when === 'soon' && early ? { early } : {}),
     ...(when.when === 'late' && late ? { late } : {}),
   };
-  console.log(`Evidence: ${dentro.length} of ${manifest.found.length} finding(s) inside this zone, each with at least two independent sources`);
-  for (const f of dentro) console.log(`          ${new Date(f.time_ms).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' })}  ${f.lat.toFixed(2)}, ${f.lon.toFixed(2)}  M${magOf(f) ?? '?'}  ${f.place || ''} — ${f.sources.join(', ')}`);
+  console.log(`Evidence: ${dentro.length} of ${manifest.found.length} finding(s) inside this zone, each with at least two independent observations`);
+  for (const f of dentro) {
+    console.log(`          ${new Date(f.time_ms).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' })}  ${f.lat.toFixed(2)}, ${f.lon.toFixed(2)}  M${magOf(f) ?? '?'}  ${f.place || ''}`);
+    console.log(`            reported by ${f.sources.join(', ')} — ${cuenta(f)} independent observation(s)`);
+    for (const c of f.salvedades || []) console.log(`            caveat: ${c}`);
+  }
   console.log(`          manifest sha256 ${content.evidence.sha256}`);
   console.log(`Reach:    ${reach.ok ? 'within what the evidence supports' : 'BEYOND what the evidence supports, declared on purpose'}`);
   for (const l of describeBound(reach)) console.log(`          ${l}`);
