@@ -58,3 +58,7 @@ tools/android-probe/gradlew
 tools/android-probe/gradlew.bat
 tools/android-probe/gradle/wrapper/
 tools/android-probe/gradle/gradle-daemon-jvm.properties
+
+# Salidas de una ejecucion de deteccion (la prueba de un evento real vive con el evento,
+# no en el repositorio; esto es solo lo que deja una prueba).
+tools/deteccion/*/
