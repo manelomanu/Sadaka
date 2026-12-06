@@ -29,11 +29,19 @@ const tag = againId ? arg('tag') : `sadaka-kindtest-${Date.now().toString(36)}`;
 if (againId && !tag) { console.error('--id needs --tag too (the tag printed when the probe was published)'); process.exit(2); }
 
 const sk = againId ? null : generateSecretKey();
-// The probe is published AT THE SIZE OF A REAL RECORD, and that is the whole point of the
-// option. A relay that happily takes a 200-byte toy can refuse a 24 KB record: measured on
-// 6-dic-2026, offchain.pub accepted the small probe and answered "Policy violated and pubkey is
-// not in our web of trust" to a record. A list of relays chosen with a toy is a list that has
-// not been tested. Records measured 23,891 bytes on 5-dic-2026, so 24 KB is the default.
+// The probe is published at the size of a real record. Records measured 23,891 bytes on
+// 5-dic-2026, so 24 KB is the default; --kb changes it.
+//
+// It was added on the suspicion that relays were refusing us for being big, and the measurement
+// says they are not. Run against the same fifteen public relays on 6-dic-2026 at 24 KB and at
+// 10 KB, exactly the same ones passed and exactly the same ones refused, with the same reasons:
+// a web of trust, NIP-05, owner-only, or no connection at all. Size changed nothing.
+//
+// It is kept, and the default is a real size, because the alternative is measuring with a
+// 200-byte toy and calling that a test. The suspicion was reasonable and wrong, and this is
+// written down so that nobody has it again and starts compressing records to fix it: what
+// shuts us out of those relays is that a Sadaka record is signed by a throwaway key with no
+// identity behind it, which is the same thing that keeps the person anonymous.
 const kb = Number(arg('kb', '24'));
 if (!Number.isFinite(kb) || kb < 0 || kb > 1024) { console.error('--kb must be a number of kilobytes (0 to 1024)'); process.exit(2); }
 const body = { test: 'sadaka kind probe', kind, note: 'padded to the size of a real record' };
