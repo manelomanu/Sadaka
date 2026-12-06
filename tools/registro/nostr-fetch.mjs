@@ -121,3 +121,39 @@ export async function fetchByIds(pool, relays, ids, { batch = 200, accept = () =
   }
   return { events: [...byId.values()], missing: ids.filter((id) => !byId.has(id)), stats };
 }
+
+// ---------- records from a folder, for when the relays no longer have them ----------
+// Relays are a transport, not an archive. Measured on 6-dic-2026: records published the evening
+// before were served by two relays of four the next morning, and one of those had reported the
+// publish as accepted. A record that falls off every relay is still perfectly valid and, with
+// nowhere to read it from, unpayable.
+//
+// Reading one from a file changes WHERE the bytes come from and nothing else. The id of a Nostr
+// event is the hash of its content, so a file can only supply a record that already has that id:
+// a closing names ids, and a tampered copy has a different one and matches nothing. The id and
+// the signature are checked here; everything that makes a record VALID — chip, time, gestures,
+// location, block header — is checked afterwards by exactly the same code as for a relay.
+//
+// So a folder is never trusted, only read, and anyone's copy will do: the operator's
+// (cerrar-evento.mjs writes registros-<event>/), the phone's, or a donor's from last time.
+//
+// `verify` is nostr-tools' verifyEvent, passed in so this stays testable without it.
+export function readRecordsFrom(dir, { readdir, readFile, verify, kind }) {
+  const events = [], problems = [];
+  let names;
+  try { names = readdir(dir).filter((n) => typeof n === 'string' && n.endsWith('.json')); }
+  catch (e) { return { events, problems, fatal: e?.message || String(e) }; }
+  for (const name of names) {
+    let ev;
+    try { ev = JSON.parse(readFile(name)); }
+    catch (e) { problems.push({ name, why: `cannot be read as JSON (${e?.message || String(e)})` }); continue; }
+    if (!ev || typeof ev !== 'object' || ev.kind !== kind) { problems.push({ name, why: `not a kind ${kind} event` }); continue; }
+    let ok = false;
+    try { ok = verify(ev) === true; } catch (e) { problems.push({ name, why: `could not be checked (${e?.message || String(e)})` }); continue; }
+    // An id that does not match the content, or a signature that does not match the id, means
+    // this file is not the event it claims to be. There is no degree of this: it is out.
+    if (!ok) { problems.push({ name, why: 'the id or the signature does not check out' }); continue; }
+    events.push(ev);
+  }
+  return { events, problems, fatal: null };
+}

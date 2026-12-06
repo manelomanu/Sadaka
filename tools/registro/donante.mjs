@@ -1,21 +1,22 @@
 // Donor tool: downloads an event's records from Nostr, verifies each one without trusting anyone,
 // removes duplicates (one phone = one payout) and lists whom to pay.
-// usage: node donante.mjs [--event=prueba] [--online]
+// usage: node donante.mjs [--event=prueba] [--online] [--archivo=<folder of records>]
 //      payment v1 (non-custodial): [--total=<sats>] [--pagar]   with the wallet's NWC string in the SADAKA_NWC
 //      environment variable (or --nwc="nostr+walletconnect://...").
 // The event's signed opening (opening.mjs) fixes its instant and its zone, the same for everyone. Only
 // challenges done at that instant, against that zone, count: that way a phone cannot reinstall the app
 // and do another challenge later, nor pick its own zone. Without a valid opening nothing is paid.
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { verifyEvent } from 'nostr-tools/pure';
 import { newPool } from './nostr-pool.mjs';
 import { RELAYS, KIND, eventTag, arg, APP_SIGNATURE_DIGESTS_B64, REVOCATION_URL,
   MAX_PAYOUTS_PER_SHARED_KEY, OPERATOR_PUBKEYS, MIN_OS_PATCH_LEVEL, MIN_RELAYS_TO_PAY } from './common.mjs';
 import { applyPayoutRules, orderBlockProblems, maxChallengeHeight } from './payout-rules.mjs';
 import { pickOpening, openingD, EVENT_NAME } from './opening.mjs';
 import { pickClosing, closingD } from './closing.mjs';
-import { fetchAllRecords, fetchByIds, looksLikeRecord } from './nostr-fetch.mjs';
+import { fetchAllRecords, fetchByIds, looksLikeRecord, readRecordsFrom } from './nostr-fetch.mjs';
 import { repartir, resolverCobro, nwcPagar, nwcConsultar } from './pagos.mjs';
 import { payAll, loadSplits, planSplit } from './pay-run.mjs';
 import { verifyRecord, loadRevocationList } from './verificar-registro.mjs';
@@ -100,11 +101,54 @@ const truncated = fetched.stats.filter((s) => s.truncated);
 for (const s of truncated) console.log(`⚠️  ${s.relay} could not show everything it holds (${show(s.truncated)}): what it gave is not the whole event.`);
 if (reached === 0) console.log('⚠️  No relay could be reached: this is NOT "no records", it is "could not look". Check the connection.');
 else if (reached < RELAYS.length) console.log(`(${reached} of ${RELAYS.length} relays answered; records published only on the others are not seen)`);
+// ---------- records from a folder, when the relays no longer have them ----------
+// Relays are a transport, not an archive: on 6-dic-2026 records published the evening before
+// were served by two relays of four the next morning, one of which had reported the publish as
+// accepted. A record that falls off every relay is still perfectly valid and, until now, could
+// not be paid — the message below used to be the end of the story.
+//
+// This changes WHERE the bytes come from and nothing else. The id of a Nostr event is the hash
+// of its content, so a file can only supply the record the closing already named: anything else
+// has another id and is not in the list. The signature and the id are checked here, and then it
+// goes through exactly the same verifyRecord as a record off a relay — chip, time, gestures,
+// location, block header. A folder is not trusted; it is read.
+//
+// Which is why anyone's copy will do: the operator's (cerrar-evento.mjs writes
+// registros-<event>/), the phone's own, a donor who kept one from last time.
+const archiveDir = arg('archivo', '');
+let archive = { events: [], problems: [] };
+if (archiveDir) {
+  const r = readRecordsFrom(archiveDir, {
+    readdir: (d) => readdirSync(d),
+    readFile: (n) => readFileSync(join(archiveDir, n), 'utf8'),
+    verify: verifyEvent,
+    kind: KIND,
+  });
+  if (r.fatal) console.log(`\u26a0\ufe0f  the archive ${show(archiveDir, 120)} could not be read: ${show(r.fatal, 160)}`);
+  else {
+    archive = r;
+    console.log(`Archive ${show(archiveDir, 120)}: ${r.events.length} record(s) read` + (r.problems.length ? `, ${r.problems.length} file(s) ignored` : ''));
+    if (verbose) for (const p of r.problems) console.log(`     ignored ${show(p.name, 80)}: ${show(p.why, 140)}`);
+    else if (r.problems.length) console.log('     (--verbose to see which)');
+  }
+}
+
 // What the event is made of: the closing decides if there is one.
 let uniq;
 if (closing) {
   uniq = byIds.events;
-  if (byIds.missing.length) console.log(`⚠️  ${byIds.missing.length} record(s) of the closing are on no relay any more: they cannot be checked or paid.`);
+  if (byIds.missing.length && archive.events.length) {
+    // Only ids the closing named, and only those no relay gave: the archive fills gaps, it does
+    // not add people. A file claiming an id that is not in the closing changes nothing.
+    const wanted = new Set(byIds.missing);
+    const rescued = archive.events.filter((e) => wanted.has(e.id));
+    if (rescued.length) {
+      uniq = [...uniq, ...rescued];
+      byIds.missing = byIds.missing.filter((id) => !rescued.some((e) => e.id === id));
+      console.log(`${rescued.length} record(s) of the closing came from the archive instead of the relays, and are verified the same way.`);
+    }
+  }
+  if (byIds.missing.length) console.log(`⚠️  ${byIds.missing.length} record(s) of the closing are on no relay any more and are not in any archive given with --archivo: they cannot be checked or paid.`);
   const inClosing = new Set(closing.records);
   const left = fetched.events.filter((e) => !inClosing.has(e.id));
   // Anyone can publish with an event's tag, so most of what is left out is junk — and verifying

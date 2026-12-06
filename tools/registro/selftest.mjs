@@ -1,7 +1,7 @@
 // Self-test of the donor tool's rules that need no network:  node selftest.mjs
 import { applyPayoutRules, orderBlockProblems, maxChallengeHeight } from './payout-rules.mjs';
 import { KIND } from './common.mjs';
-import { fetchAllRecords, looksLikeRecord } from './nostr-fetch.mjs';
+import { fetchAllRecords, looksLikeRecord, readRecordsFrom } from './nostr-fetch.mjs';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -794,6 +794,45 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: KIND, created_at: t, tags: 
   srv.closeAllConnections?.(); await new Promise((res) => srv.close(res));
 }
 
+// ---------- records read from a folder (--archivo), for when the relays dropped them ----------
+// This is the only path by which bytes enter the donor without a relay, so what it refuses
+// matters as much as what it accepts. It must let through a record whose id and signature check
+// out, and refuse everything else without a word of excuse.
+{
+  const dir = mkdtempSync(join(tmpdir(), 'sadaka-arch-'));
+  const buenoId = 'a'.repeat(64);
+  const bueno = { id: buenoId, kind: KIND, pubkey: 'b'.repeat(64), created_at: 1, tags: [], content: '{}', sig: 'c'.repeat(128) };
+  writeFileSync(join(dir, `${buenoId}.json`), JSON.stringify(bueno));
+  writeFileSync(join(dir, 'retocado.json'), JSON.stringify({ ...bueno, id: 'd'.repeat(64), content: '{"otra":"cosa"}' }));
+  writeFileSync(join(dir, 'otro-kind.json'), JSON.stringify({ ...bueno, id: 'e'.repeat(64), kind: 1 }));
+  writeFileSync(join(dir, 'roto.json'), '{ no es json');
+  writeFileSync(join(dir, 'nota.txt'), 'esto no se mira siquiera');
+  // Stands in for nostr-tools' verifyEvent: only the one file we wrote as genuine passes.
+  const verify = (ev) => ev.id === buenoId;
+  const leer = (d = dir, v = verify) => readRecordsFrom(d, {
+    readdir: (x) => readdirSync(x), readFile: (n) => readFileSync(join(dir, n), 'utf8'), verify: v, kind: KIND,
+  });
+  const r = leer();
+  check(r.fatal === null, 'archive: a folder that exists is not a fatal error');
+  check(r.events.length === 1 && r.events[0].id === buenoId, `archive: only the record whose id and signature check out is read (${r.events.length})`);
+  const porque = (n) => r.problems.find((p) => p.name === n)?.why || '';
+  check(/id or the signature/.test(porque('retocado.json')), 'archive: a tampered record is refused, and the reason says so');
+  check(/kind/.test(porque('otro-kind.json')), 'archive: an event of another kind is refused');
+  check(/JSON/.test(porque('roto.json')), 'archive: a file that is not JSON is refused and does not stop the rest');
+  check(!r.problems.some((p) => p.name === 'nota.txt'), 'archive: files that are not .json are not even looked at');
+  check(r.problems.length === 3, `archive: every refusal is reported, none is swallowed (${r.problems.length})`);
+  // A verifier that throws must not take the whole run down with it.
+  const conExcepcion = leer(dir, () => { throw new Error('boom'); });
+  check(conExcepcion.events.length === 0 && conExcepcion.problems.length === 4, 'archive: a verifier that throws refuses the file instead of the run');
+  // A folder that is not there is reported, not crashed on: a donor typing the path wrong must
+  // not look like a donor with no archive.
+  const noExiste = readRecordsFrom(join(dir, 'no-existe'), {
+    readdir: (x) => readdirSync(x), readFile: () => '', verify, kind: KIND,
+  });
+  check(typeof noExiste.fatal === 'string' && noExiste.fatal.length > 0, 'archive: a folder that is not there is reported as such');
+  rmSync(dir, { recursive: true, force: true });
+}
+
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
-console.log('SELF-TEST OK: payout rules, relay paging, a relay that is down, the recipient\'s payment server (bound connection, LNURL), paying over NWC (confirmed with proof / refused / unknown), the paying loop (nobody twice), OpenTimestamps sealing, and the event opening');
+console.log('SELF-TEST OK: payout rules, relay paging, a relay that is down, the recipient\'s payment server (bound connection, LNURL), paying over NWC (confirmed with proof / refused / unknown), the paying loop (nobody twice, one run at a time), records read from a folder, OpenTimestamps sealing, and the event opening');
 process.exit(0);

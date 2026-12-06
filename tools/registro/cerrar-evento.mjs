@@ -12,7 +12,7 @@
 // above MAX_RECORDS_IN_CLOSING, a few thousand junk notes used to be enough to make an event
 // impossible to close — which means nobody in it gets paid. Now junk costs the attacker nothing
 // and achieves nothing: it is counted and dropped.
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, mkdirSync } from 'node:fs';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -90,6 +90,30 @@ if (!ids.length) { console.error('\nNothing to close: no record of this event wa
 if (ids.length > MAX_RECORDS_IN_CLOSING) { console.error(`\nToo many records for one closing (${ids.length} > ${MAX_RECORDS_IN_CLOSING}).`); process.exit(1); }
 if (reached < 2) { console.error('\nFewer than two relays answered: the list could be missing records. Not closing.'); process.exit(1); }
 if (truncated.length) { console.error('\nA relay could not show everything it holds, so the list may be incomplete. Not closing; try again (or from a better connection).'); process.exit(1); }
+
+// ---------- keep the records, not just their names ----------
+// A closing lists ids. An id is useless on its own: the donor has to GET the record to verify
+// the chip, the time, the gestures and the location, and it gets it from the relays. Relays are
+// a transport, not an archive — on 6-dic-2026 records published the evening before were served
+// by two of four relays the next morning, one of which had reported the publish as accepted.
+// A record that falls off every relay is still perfectly valid and completely unpayable.
+//
+// So the operator keeps what it just verified. It has it in memory already; throwing it away and
+// keeping only the hash of it was the mistake. These files make the operator an archive without
+// asking it to be trusted for anything: the id of a Nostr event IS the hash of its content, so a
+// record handed over from here can only be the record the closing named. Anybody else who keeps
+// a copy is just as good an archive, which is the point — see donante.mjs --archivo.
+// Beside the closing file (`cierre-<event>.json`, written relative to the working directory too):
+// the two belong together, and a donor given one should be given the other.
+const recordsDir = `registros-${event}`;
+try {
+  mkdirSync(recordsDir, { recursive: true });
+  for (const e of fetched.events) writeFileSync(join(recordsDir, `${e.id}.json`), JSON.stringify(e));
+  console.log(`Kept:     ${fetched.events.length} record(s) in ${recordsDir}/ (a donor can verify from here if the relays drop them: donante.mjs --archivo=…)`);
+} catch (e) {
+  // Not fatal: the closing is still correct, the archive is simply missing.
+  console.log(`⚠️  the records could not be kept in ${recordsDir}: ${show(e?.message || String(e))}. The closing is unaffected, but nothing here will outlive the relays.`);
+}
 
 // The block that decides the ORDER in which the cap per shared factory key is applied. It has to
 // be a block that did not exist when the records were made, so that nobody could generate keys to
