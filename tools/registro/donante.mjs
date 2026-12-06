@@ -22,6 +22,7 @@ import { repartir, resolverCobro, nwcPagar, nwcConsultar } from './pagos.mjs';
 import { payAll, loadSplits, planSplit } from './pay-run.mjs';
 import { verifyRecord, loadRevocationList } from './verificar-registro.mjs';
 import { fetchBlock } from '../attest-verify/verify-challenge.mjs';
+import { zoneBoundProblems, timeBoundProblems } from '../deteccion/alcance.mjs';
 import { show } from './safe-text.mjs'; // everything printed from a record goes through it
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -76,7 +77,38 @@ else {
     if (opening.evidence) {
       const e = opening.evidence;
       console.log(`  Opened on evidence ${e.sha256.slice(0, 12)}…: ${e.found.length} finding(s) in this zone, each seen by ${Math.min(...e.found.map((f) => f.sources))}+ independent sources`);
-      for (const f of e.found) console.log(`    ${madrid(f.time_ms).dia} ${madrid(f.time_ms).hora}  ${f.lat.toFixed(2)}, ${f.lon.toFixed(2)}  ${f.sources} source(s)`);
+      for (const f of e.found) console.log(`    ${madrid(f.time_ms).dia} ${madrid(f.time_ms).hora}  ${f.lat.toFixed(2)}, ${f.lon.toFixed(2)}  M${f.mag ?? '?'}  ${f.sources} source(s)`);
+      // Does the zone reach further than the earthquake supports? The opening cannot be trusted
+      // to have checked itself, so this is recomputed here from the positions and magnitudes the
+      // opening carries. The attack it catches is a REAL earthquake with REAL sources and a zone
+      // stretched two thousand kilometres to cover somebody who was never affected.
+      const reach = zoneBoundProblems(e.found, {
+        minLat: z.lat_min_udeg / 1e6, maxLat: z.lat_max_udeg / 1e6, minLon: z.lon_min_udeg / 1e6, maxLon: z.lon_max_udeg / 1e6 });
+      if (reach.ok) console.log(`    ✓ the zone stays within what the evidence supports (furthest corner ${reach.worst.km.toFixed(0)} km, limit ${reach.worst.allowedKm} km)`);
+      else if (e.wide_zone) {
+        console.log(`    ⚠️  the zone reaches ${reach.worst.km.toFixed(0)} km from the nearest finding, past the ${reach.worst.allowedKm} km its magnitude supports.`);
+        console.log(`        The operator signed a reason: "${show(e.wide_zone, 300)}"`);
+        console.log('        Judge it yourself: that reason is the whole justification for paying anyone in the far part of this zone.');
+      } else {
+        console.log(`    ⚠️  the zone reaches ${reach.worst.km.toFixed(0)} km from the nearest finding, past the ${reach.worst.allowedKm} km its magnitude supports, AND NO REASON IS GIVEN.`);
+        console.log('        People far from the disaster can be paid out of this event. Consider not paying it.');
+      }
+      // And WHEN. Recomputed here rather than taken on the opening's word, same as the zone.
+      const when = timeBoundProblems(e.found, opening.instantMs, e.channel || 'desastre');
+      const dias = when.fromMs ? ((opening.instantMs - when.fromMs) / 86_400_000).toFixed(1) : '?';
+      if (!when.earliestMs) console.log(`    (channel "${show(String(e.channel || 'desastre'), 32)}" has no timing window stated yet: nothing is checked about when this was run. The challenge is ${dias} days after the disaster.)`);
+      else if (when.ok) console.log(`    ✓ the challenge is ${dias} days after the disaster, inside the window this channel allows`);
+      else {
+        const excuse = when.when === 'soon' ? e.early : e.late;
+        console.log(`    ⚠️  ${when.problems[0]}.`);
+        if (when.when === 'soon') console.log('        Run that early, an event pays whoever still has a charged phone, a network and two free hands — which is whoever still has a house.');
+        if (excuse) {
+          console.log(`        The operator signed a reason: "${show(excuse, 300)}"`);
+          console.log('        Judge it yourself.');
+        } else {
+          console.log('        AND NO REASON IS GIVEN.');
+        }
+      }
       const dir = arg('evidencia', '');
       if (!dir) console.log('    (--evidencia=<folder> checks the manifest against this hash, and the sources\' raw answers against the manifest)');
       else {

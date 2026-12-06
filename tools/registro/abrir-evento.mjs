@@ -20,6 +20,7 @@ import { fetchAllRecords } from './nostr-fetch.mjs';
 import { stampDigest } from './ots-stamp.mjs';
 import { RELAYS, KIND, arg, OPERATOR_PUBKEYS } from './common.mjs';
 import { OPENING_TAG, openingD, checkOpeningContent, madridToMs, EVENT_NAME } from './opening.mjs';
+import { zoneBoundProblems, describeBound, magOf, largestFitting, fittingAround, zonaArg, timeBoundProblems } from '../deteccion/alcance.mjs';
 
 const keyDir = join(homedir(), '.sadaka');
 const keyFile = join(keyDir, 'operador.key');
@@ -116,13 +117,84 @@ if (evidenciaDir) {
     console.error(`None of the ${firm.length} finding(s) is inside this zone. The nearest is at ${d.lat.toFixed(2)}, ${d.lon.toFixed(2)} (${d.place || 'no place given'}), and the zone is ${nums[0]}..${nums[1]} N, ${nums[2]}..${nums[3]} E. Either the zone is wrong or the evidence is for another event.`);
     process.exit(1);
   }
+  // And how much MORE than the earthquake does this zone contain? Containment was being checked;
+  // reach was not, and the gap between the two is the whole attack (alcance.mjs). Measured and
+  // printed always, so the operator sees the number and not only the verdict.
+  const zone = { minLat: nums[0], maxLat: nums[1], minLon: nums[2], maxLon: nums[3] };
+  const reach = zoneBoundProblems(dentro, zone);
+  const wide = arg('zona-grande', '');
+  if (!reach.ok && !wide) {
+    console.error(`This zone reaches further than the evidence supports.`);
+    for (const l of describeBound(reach)) console.error(`  ${l}`);
+    // "Too far" alone leaves the operator doing trigonometry during a disaster. Two concrete
+    // zones are offered: theirs shrunk around its own centre (which keeps whatever they were
+    // aiming at) and, when that cannot reach, one built around the earthquake itself.
+    const shrunk = largestFitting(dentro, zone);
+    const around = fittingAround(dentro);
+    if (shrunk) console.error(`\nYour zone, shrunk around its own centre until it fits:\n  --zona=${zonaArg(shrunk)}`);
+    if (around && (!shrunk || zonaArg(around) !== zonaArg(shrunk))) {
+      console.error(`${shrunk ? 'Or a zone' : '\nA zone'} built around the finding(s) instead:\n  --zona=${zonaArg(around)}`);
+    }
+    console.error(`\nThe limit is a CEILING somebody chose, not a model of damage: how far an earthquake hurts people`);
+    console.error(`depends on depth, ground and how the houses are built, not on magnitude alone.`);
+    console.error(`Either narrow the zone, or say why it has to be this wide with --zona-grande="<reason>".`);
+    console.error(`The reason is written into the signed opening and every donor reads it, which is the point of saying it.`);
+    process.exit(1);
+  }
+  if (wide.length > 300) { console.error('--zona-grande: keep the reason under 300 characters'); process.exit(2); }
+
+  // WHEN, which is the other half of the same question. The first days belong to rescue, and an
+  // event run then would pay the least affected — the challenge needs a charged phone, a network
+  // and two free hands at an exact minute, which describes the person whose house is standing.
+  const canales = [...new Set((manifest.sources || []).map((s) => s.channel).filter(Boolean))];
+  if (canales.length > 1) { console.error(`This manifest mixes channels (${canales.join(', ')}) and they do not share a rule. Detect one channel at a time.`); process.exit(1); }
+  const canal = canales[0] || 'desastre';
+  const when = timeBoundProblems(dentro, content.instant_ms, canal);
+  const early = arg('pronto', ''), late = arg('tarde', '');
+  const excuse = when.when === 'soon' ? early : when.when === 'late' ? late : '';
+  if (!when.ok && !excuse) {
+    console.error(`${when.problems[0]}.`);
+    if (when.earliestMs) {
+      const fmt = (ms) => new Date(ms).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' });
+      console.error(`For channel "${canal}" the window runs from ${fmt(when.earliestMs)} to ${fmt(when.latestMs)} (Madrid).`);
+    }
+    if (when.when === 'soon') {
+      console.error(`\nThe first days are for pulling people out of rubble, not for a dexterity test. And an event run`);
+      console.error(`then pays THE LEAST AFFECTED: whoever still has a charged phone, a network and two free hands is`);
+      console.error(`whoever still has a house. Waiting is aim, not only decency.`);
+      console.error(`If this disaster is not like that — people displaced but safe, phones working — say so with --pronto="<reason>".`);
+    } else {
+      console.error(`\nA real disaster from long ago is a pretext for an event today. Reconstruction does last years, so`);
+      console.error(`if this is genuinely still the same emergency, say so with --tarde="<reason>".`);
+    }
+    console.error(`Either way the reason is signed into the opening and every donor reads it.`);
+    process.exit(1);
+  }
+  if (excuse.length > 300) { console.error('--pronto/--tarde: keep the reason under 300 characters'); process.exit(2); }
+
   content.evidence = {
     sha256: createHash('sha256').update(body).digest('hex'),
-    found: dentro.map((f) => ({ time_ms: f.time_ms, lat: f.lat, lon: f.lon, sources: f.sources.length })),
+    // `mag` travels with the finding so a donor can redo this very check from the opening alone,
+    // without being handed the manifest. The smallest magnitude any source reported for it: the
+    // disagreement between sources must not be worth kilometres to whoever picks which to quote.
+    found: dentro.map((f) => ({ time_ms: f.time_ms, lat: f.lat, lon: f.lon, sources: f.sources.length, mag: magOf(f) })),
+    // The channel decides both rules — how far the zone may reach and how long after the disaster
+    // the challenge may be — so a donor cannot check either without knowing which one this is.
+    channel: canal,
+    ...(wide ? { wide_zone: wide } : {}),
+    ...(when.when === 'soon' && early ? { early } : {}),
+    ...(when.when === 'late' && late ? { late } : {}),
   };
   console.log(`Evidence: ${dentro.length} of ${manifest.found.length} finding(s) inside this zone, each with at least two independent sources`);
-  for (const f of dentro) console.log(`          ${new Date(f.time_ms).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' })}  ${f.lat.toFixed(2)}, ${f.lon.toFixed(2)}  ${f.place || ''} — ${f.sources.join(', ')}`);
+  for (const f of dentro) console.log(`          ${new Date(f.time_ms).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' })}  ${f.lat.toFixed(2)}, ${f.lon.toFixed(2)}  M${magOf(f) ?? '?'}  ${f.place || ''} — ${f.sources.join(', ')}`);
   console.log(`          manifest sha256 ${content.evidence.sha256}`);
+  console.log(`Reach:    ${reach.ok ? 'within what the evidence supports' : 'BEYOND what the evidence supports, declared on purpose'}`);
+  for (const l of describeBound(reach)) console.log(`          ${l}`);
+  if (wide) console.log(`          declared reason: ${wide}`);
+  const fmt = (ms) => new Date(ms).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' });
+  if (!when.earliestMs) console.log(`Timing:   channel "${canal}" has no window stated yet, so nothing is checked about when this is run`);
+  else if (when.ok) console.log(`Timing:   ${((content.instant_ms - when.fromMs) / 86_400_000).toFixed(1)} days after the disaster (channel "${canal}" allows ${fmt(when.earliestMs)} to ${fmt(when.latestMs)})`);
+  else console.log(`Timing:   ${when.problems[0]} — declared on purpose: ${excuse}`);
 }
 if (!Number.isFinite(Number(arg('ventana', '1440')))) { console.error('--ventana must be a number of minutes'); process.exit(2); }
 const problems = checkOpeningContent(content);

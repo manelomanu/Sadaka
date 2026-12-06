@@ -1,5 +1,6 @@
 // Self-test of the detection reading: node selftest.mjs
 import { parseFdsnText, fdsnUrl, sameEvent, mergeByEvent, askFdsn } from './fdsn.mjs';
+import { kmBetween, radiusKm, magOf, zoneBoundProblems, describeBound, largestFitting, fittingAround, zonaArg, timeBoundProblems, CHANNEL_WINDOW, STRICTEST_KM } from './alcance.mjs';
 
 let failed = 0;
 const check = (ok, what) => { if (!ok) { console.error('FAIL  ' + what); failed++; } };
@@ -91,5 +92,105 @@ const row = (over = {}) => {
   check(caido.events.length === 0 && roto.events.length === 0, 'ask: a failure never contributes events');
 }
 
+// ---------- how far the zone may reach from the earthquake ----------
+{
+  // Barcelona to Madrid is about 505 km, which is the kind of number a wrong formula gets wrong
+  // by a factor, not by a rounding.
+  const d = kmBetween(41.39, 2.17, 40.42, -3.70);
+  check(d > 495 && d < 515, `km: a known distance comes out right (${d.toFixed(0)} km, expected ~505)`);
+  check(kmBetween(0, 0, 0, 0) === 0, 'km: no distance to yourself');
+  // The date line, where a subtraction of longitudes gives 359 degrees instead of 1.
+  check(kmBetween(0, 179.5, 0, -179.5) < 120, 'km: the date line is one degree wide, not 359');
+
+  check(radiusKm(4.9) === 100 && radiusKm(6.0) === 200 && radiusKm(7.0) === 400 && radiusKm(7.8) === 800, 'radius: the four brackets');
+  check(radiusKm(5.5) === 200 && radiusKm(6.5) === 400 && radiusKm(7.5) === 800, 'radius: a magnitude exactly on a boundary goes to the bracket above');
+  // An unknown must never buy a bigger zone than a known. This is the one that would be a
+  // silent hole: an event whose sources reported no magnitude getting the most generous reach.
+  check(radiusKm(null) === STRICTEST_KM && radiusKm(undefined) === STRICTEST_KM && radiusKm('') === STRICTEST_KM && radiusKm('grande') === STRICTEST_KM,
+    'radius: no usable magnitude gets the STRICTEST bracket, never the laxest');
+
+  check(magOf({ mags: { USGS: 5.1, GEOFON: 4.9, INGV: 5.0 } }) === 4.9, 'magnitude: when sources disagree, the smallest one counts');
+  check(magOf({ mags: { USGS: null, GEOFON: 6.2 } }) === 6.2, 'magnitude: a source that reported none does not count as zero');
+  check(magOf({ mags: { USGS: null } }) === null && magOf({}) === null, 'magnitude: none at all is none, not zero');
+  check(magOf({ mag: 5.4 }) === 5.4, 'magnitude: a plain mag is read too');
+
+  const tosya = [{ lat: 40.91, lon: 34.26, mags: { USGS: 4.9, GEOFON: 4.9, INGV: 4.8 } }];
+  // The event we actually opened on 6-dic-2026, which this check exists because of.
+  const real = zoneBoundProblems(tosya, { minLat: 35, maxLat: 42, minLon: 25, maxLon: 45 });
+  check(!real.ok && /too far|allows/.test(real.problems[0]), 'zone: the event we opened ourselves is refused');
+  check(real.worst.km > 1100 && real.worst.allowedKm === 100, `zone: and the message names the real overreach (${real.worst.km.toFixed(0)} km against ${real.worst.allowedKm})`);
+  // A zone the size the evidence actually supports.
+  check(zoneBoundProblems(tosya, { minLat: 40.3, maxLat: 41.5, minLon: 33.5, maxLon: 35.0 }).ok, 'zone: a zone the earthquake supports is accepted');
+  // The attack: a real earthquake, real sources, and a zone stretching to Berlin.
+  check(!zoneBoundProblems(tosya, { minLat: 35, maxLat: 53, minLon: 13, maxLon: 45 }).ok, 'zone: the real-evidence-huge-zone attack is refused');
+
+  // Two earthquakes may cover more ground than either alone, each only as far as its own reach.
+  const dos = [{ lat: 40.9, lon: 34.3, mags: { a: 7.8, b: 7.7 } }, { lat: 37.0, lon: 28.0, mags: { a: 7.6, b: 7.6 } }];
+  check(zoneBoundProblems(dos, { minLat: 36, maxLat: 42, minLon: 27, maxLon: 36 }).ok, 'zone: two big earthquakes cover the ground between them');
+  check(!zoneBoundProblems([dos[0]], { minLat: 36, maxLat: 42, minLon: 27, maxLon: 36 }).ok, 'zone: and one of them alone does not');
+  // The same two positions with no magnitude anywhere must NOT buy that zone.
+  check(!zoneBoundProblems(dos.map((f) => ({ lat: f.lat, lon: f.lon })), { minLat: 36, maxLat: 42, minLon: 27, maxLon: 36 }).ok,
+    'zone: strip the magnitudes and the same zone is refused');
+
+  check(!zoneBoundProblems([], { minLat: 0, maxLat: 1, minLon: 0, maxLon: 1 }).ok, 'zone: nothing to measure against is a refusal, not a pass');
+  check(!zoneBoundProblems([{ lat: 'x', lon: 2 }], { minLat: 0, maxLat: 1, minLon: 0, maxLon: 1 }).ok, 'zone: a finding with no usable position is not a finding');
+  check(describeBound(real).length === 4 && describeBound(real).some((l) => /too far/.test(l)), 'zone: all four corners are reported, with the offending ones marked');
+
+  // A zone a few hundred metres too wide used to print "0 km too far", which tells the operator
+  // to narrow it by nothing. Small overreaches are the common case: somebody was trying to fit.
+  const apenas = zoneBoundProblems(tosya, { minLat: 40.27, maxLat: 41.55, minLon: 33.41, maxLon: 35.11 });
+  check(!apenas.ok, 'zone: a zone a touch too wide is still refused');
+  check(!describeBound(apenas).some((l) => /← 0 km too far/.test(l)), 'zone: and nobody is ever told to narrow it by "0 km"');
+  check(describeBound(apenas).some((l) => /← \d+\.\d km too far/.test(l)), 'zone: a small overreach is given to the tenth of a km');
+  check(describeBound(real).some((l) => /← \d{3} km too far/.test(l)), 'zone: a big one is not cluttered with decimals');
+
+  // Telling the operator "too far" without telling them what fits leaves them doing trigonometry
+  // during a disaster, which is how zones end up guessed.
+  // Shrinking the operator's own zone around its own centre: works when the centre is near the
+  // quake, and must refuse rather than mislead when it is not.
+  const yaCabe = { minLat: 40.6, maxLat: 41.2, minLon: 34.0, maxLon: 34.5 };
+  check(zoneBoundProblems(tosya, largestFitting(tosya, yaCabe)).ok, 'fit: a zone that already fits is not broken by being asked to fit');
+  const grandeCentrada = largestFitting(tosya, { minLat: 38.9, maxLat: 42.9, minLon: 32.3, maxLon: 36.3 });
+  check(grandeCentrada && zoneBoundProblems(tosya, grandeCentrada).ok, 'fit: an oversized zone centred on the quake is shrunk to one that fits');
+  check(grandeCentrada && Math.abs((grandeCentrada.minLat + grandeCentrada.maxLat) / 2 - 40.9) < 0.01, 'fit: and it keeps the operator\'s centre, it does not recentre');
+  // tosya1's real zone: its centre is 275 km from the quake, so NO amount of shrinking reaches.
+  // Returning a wrong suggestion here would be worse than returning none.
+  check(largestFitting(tosya, { minLat: 35, maxLat: 42, minLon: 25, maxLon: 45 }) === null, 'fit: a zone whose centre is out of reach is not shrunk, because shrinking cannot save it');
+  check(largestFitting(tosya, { minLat: 40.9, maxLat: 40.9, minLon: 34.2, maxLon: 34.3 }) === null, 'fit: a zone with no height is not a zone');
+
+  // Which is why there is a fallback that starts from the earthquake instead of from the zone:
+  // otherwise the suggestion is missing in exactly the case that needed it.
+  const alrededor = fittingAround(tosya);
+  check(alrededor && zoneBoundProblems(tosya, alrededor).ok, 'around: the zone built around the quake is one its own tool accepts');
+  check(alrededor && alrededor.minLat < 40.91 && alrededor.maxLat > 40.91 && alrededor.minLon < 34.26 && alrededor.maxLon > 34.26, 'around: and it contains the quake');
+  check(alrededor && zonaArg(alrededor).split(',').length === 4, 'around: it comes out as something that can be typed after --zona=');
+  const dosSismos = [{ lat: 40.9, lon: 34.3, mags: { a: 7.8 } }, { lat: 37.0, lon: 28.0, mags: { a: 7.6 } }];
+  const ambos = fittingAround(dosSismos);
+  check(ambos && zoneBoundProblems(dosSismos, ambos).ok, 'around: two earthquakes get one zone that fits both');
+  check(ambos && ambos.minLat < 37.0 && ambos.maxLat > 40.9 && ambos.minLon < 28.0 && ambos.maxLon > 34.3, 'around: and it contains both of them');
+  check(fittingAround([]) === null, 'around: nothing to build around is nothing');
+
+  // ---------- and WHEN, which is the other half of the same question ----------
+  const t0 = Date.UTC(2026, 11, 3, 13, 1, 41);
+  const dia = 24 * 3600_000;
+  const uno = [{ time_ms: t0, lat: 40.91, lon: 34.26, mags: { a: 4.9 } }];
+  const en = (d) => timeBoundProblems(uno, t0 + d * dia);
+  check(!en(0.5).ok && en(0.5).when === 'soon', 'when: half a day after the earthquake is refused');
+  check(!en(6.9).ok && en(6.9).when === 'soon', 'when: the day before the floor is still too soon');
+  check(en(7).ok && en(20).ok && en(40).ok, 'when: from day 7 to day 40 is the window');
+  check(!en(41).ok && en(41).when === 'late', 'when: the day after the ceiling is too late');
+  check(!en(900).ok && en(900).when === 'late', 'when: an earthquake from years ago as a pretext is refused');
+  check(/rescue/.test(en(1).problems[0]) && /\d+\.\d days/.test(en(1).problems[0]), 'when: too soon says how soon, and why the floor exists');
+  // A major aftershock restarts the rescue: the floor runs from the LATEST finding, not the first.
+  const conReplica = [{ time_ms: t0, lat: 40.9, lon: 34.3, mags: { a: 6.1 } }, { time_ms: t0 + 5 * dia, lat: 40.8, lon: 34.4, mags: { a: 5.6 } }];
+  check(!timeBoundProblems(conReplica, t0 + 8 * dia).ok, 'when: 8 days after the quake but 3 after the aftershock is too soon');
+  check(timeBoundProblems(conReplica, t0 + 12 * dia).ok, 'when: 7 days after the aftershock is fine');
+  // A channel with no window yet is an ABSENCE, not a pass, and says so rather than inventing days.
+  const hambruna = timeBoundProblems(uno, t0 + 900 * dia, 'humanitaria');
+  check(hambruna.ok && hambruna.when === null && hambruna.earliestMs === null, 'when: a channel with no window stated yet is not given invented days');
+  check(!timeBoundProblems([{ lat: 1, lon: 1 }], t0).ok, 'when: a finding with no time cannot date anything');
+  check(!timeBoundProblems([], t0).ok, 'when: nothing to measure against is a refusal');
+}
+
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
-console.log('SELF-TEST OK: FDSN text format, the query, one earthquake seen by two networks, counting independent sources, and asking');
+console.log('SELF-TEST OK: FDSN text format, the query, one earthquake seen by two networks, counting independent sources, asking, and how far a zone may reach');

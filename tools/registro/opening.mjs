@@ -9,7 +9,10 @@
 //   { "v": 1, "type": "sadaka-open", "event": "<name>", "instant_ms": <ms, a multiple of 15 s>,
 //     "zone": { "lat_min_udeg", "lat_max_udeg", "lon_min_udeg", "lon_max_udeg" }   (integers, millionths of a degree)
 //     "country": "<two-letter code of the phone network, lower case>" or "" (no check),
-//     "window_ms": <how long records are collected after the instant>  (optional) }
+//     "window_ms": <how long records are collected after the instant>  (optional),
+//     "evidence": { "sha256": "<the detection manifest>",                (optional)
+//                   "found": [ { time_ms, lat, lon, sources, mag } ],
+//                   "wide_zone": "<why the zone reaches past what the evidence supports>" } }
 //
 // THE COLLECTION WINDOW is what makes an omission arguable. A closing lists the records the
 // operator saw; whether a record that is missing from it was LEFT OUT or simply published after
@@ -72,7 +75,34 @@ export function checkOpeningContent(c) {
           p.push('evidence: a finding needs a time, a position and how many sources saw it'); break;
         }
         if (f.lat < -90 || f.lat > 90 || f.lon < -180 || f.lon > 180) { p.push('evidence: a finding is off the map'); break; }
+        // Optional, and null means "the sources gave none" — which is a real answer and must be
+        // distinguishable from a small magnitude, because an unknown is judged by the STRICTEST
+        // reach and a small number by its own. The openings published before this field existed
+        // have no `mag` at all and stay valid; a donor reading one falls back to the manifest.
+        if (f.mag !== undefined && f.mag !== null && (typeof f.mag !== 'number' || !Number.isFinite(f.mag) || f.mag < -2 || f.mag > 12)) {
+          p.push('evidence: a magnitude must be a number on the scale, or null for none'); break;
+        }
       }
+      // Why a zone wider than the evidence supports was opened anyway. There are real reasons —
+      // a tsunami crosses an ocean, a dam bursts downstream, a population flees 500 km — and the
+      // point of the field is that the reason is SIGNED and every donor reads it, instead of the
+      // zone quietly being large.
+      // Three reasons of the same shape: a zone that reaches past what the evidence supports, a
+      // challenge run before the rescue is over, and one run long after the disaster. All three
+      // have legitimate cases, all three are refused by default, and all three are allowed only
+      // by SAYING WHY into the signed opening, where every donor reads it.
+      for (const k of ['wide_zone', 'early', 'late']) {
+        if (e[k] !== undefined && (typeof e[k] !== 'string' || !e[k].trim() || e[k].length > 300)) {
+          p.push(`evidence: ${k} must be a reason in words, under 300 characters`);
+        }
+      }
+      // Which channel the finding came from: it decides how far the zone may reach AND how long
+      // after the disaster the challenge may be, so a donor cannot check either without it.
+      if (e.channel !== undefined && (typeof e.channel !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(e.channel))) {
+        p.push('evidence: channel must be a short lower-case name');
+      }
+      const known = ['sha256', 'found', 'channel', 'wide_zone', 'early', 'late'];
+      if (Object.keys(e).some((k) => !known.includes(k))) p.push('evidence: unknown fields');
     }
   }
   // Optional, and whole seconds so that two people reading the same opening compute the same

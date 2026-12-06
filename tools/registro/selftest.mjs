@@ -193,8 +193,30 @@ check(looksLikeRecord({ id: 'a', created_at: 1, content: '{"v":1}' }) && !looksL
     'a finding with no sources': { evidence: { ...pruebaOk, found: [{ time_ms: 1, lat: 1, lon: 1 }] } },
     'a finding off the map': { evidence: { ...pruebaOk, found: [{ time_ms: 1, lat: 99, lon: 1, sources: 2 }] } },
     'a finding whose time is not a time': { evidence: { ...pruebaOk, found: [{ time_ms: 'ayer', lat: 1, lon: 1, sources: 2 }] } },
+    'a magnitude that is not a number': { evidence: { ...pruebaOk, found: [{ ...pruebaOk.found[0], mag: 'grande' }] } },
+    'a magnitude off the scale': { evidence: { ...pruebaOk, found: [{ ...pruebaOk.found[0], mag: 47 }] } },
+    'a reason for a wide zone that is empty': { evidence: { ...pruebaOk, wide_zone: '   ' } },
+    'a reason for a wide zone that is a speech': { evidence: { ...pruebaOk, wide_zone: 'x'.repeat(301) } },
+    'an unknown field smuggled into the evidence': { evidence: { ...pruebaOk, payout_to: 'me' } },
+    'a reason for running early that is empty': { evidence: { ...pruebaOk, early: '' } },
+    'a reason for running late that is a speech': { evidence: { ...pruebaOk, late: 'x'.repeat(301) } },
+    'a channel that is not a name': { evidence: { ...pruebaOk, channel: 'Desastre Natural!' } },
   };
   for (const [what, over] of Object.entries(pruebasMalas)) check(!parseOpening(mkOpen(body(over)), 'riada-1', [op]).ok, `opening: ${what} is rejected`);
+  // A magnitude the sources did not give is null, and null must survive: an unknown magnitude is
+  // judged by the strictest reach, and reading it as a small number instead would buy a zone.
+  const conMag = parseOpening(mkOpen(body({ evidence: { ...pruebaOk, found: [{ ...pruebaOk.found[0], mag: 4.9 }] } })), 'riada-1', [op]);
+  check(conMag.ok && conMag.opening.evidence.found[0].mag === 4.9, 'opening: a magnitude travels with the finding');
+  const sinMag = parseOpening(mkOpen(body({ evidence: { ...pruebaOk, found: [{ ...pruebaOk.found[0], mag: null }] } })), 'riada-1', [op]);
+  check(sinMag.ok && sinMag.opening.evidence.found[0].mag === null, 'opening: "the sources gave no magnitude" is a valid answer, and stays null');
+  check(parseOpening(mkOpen(body({ evidence: { ...pruebaOk, wide_zone: 'tsunami: the wave crosses the whole basin' } })), 'riada-1', [op]).ok,
+    'opening: a signed reason for a zone wider than the evidence is valid');
+  // The three declared exceptions, which all have the same shape: refused by default, allowed
+  // only by saying why, in writing, signed, where every donor reads it.
+  const conTodo = parseOpening(mkOpen(body({ evidence: { ...pruebaOk, channel: 'desastre',
+    early: 'flood: people displaced but safe, phones working', late: 'reconstruction, same emergency' } })), 'riada-1', [op]);
+  check(conTodo.ok && conTodo.opening.evidence.early && conTodo.opening.evidence.late && conTodo.opening.evidence.channel === 'desastre',
+    'opening: the channel and the reasons for running early or late travel in the opening');
   check(pickOpening([one, mkOpen(body(), strangerSk), mkOpen(body({ country: 'Spain' }))], 'riada-1', [op]).opening?.id === one.id, 'opening: the valid one is picked among strangers\' and malformed ones');
   check(pickOpening([one, one], 'riada-1', [op]).opening?.id === one.id, 'opening: the same opening seen on two relays is one opening');
   const second = mkOpen(body({ instant_ms: body().instant_ms + 15_000 }), opSk, 'riada-1', 1_799_990_500);
