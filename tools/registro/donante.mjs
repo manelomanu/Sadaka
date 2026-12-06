@@ -1,12 +1,12 @@
 // Donor tool: downloads an event's records from Nostr, verifies each one without trusting anyone,
 // removes duplicates (one phone = one payout) and lists whom to pay.
-// usage: node donante.mjs [--event=prueba] [--online] [--archivo=<folder of records>]
+// usage: node donante.mjs [--event=prueba] [--online] [--archivo=<folder>] [--guardar=<folder>|--no-guardar]
 //      payment v1 (non-custodial): [--total=<sats>] [--pagar]   with the wallet's NWC string in the SADAKA_NWC
 //      environment variable (or --nwc="nostr+walletconnect://...").
 // The event's signed opening (opening.mjs) fixes its instant and its zone, the same for everyone. Only
 // challenges done at that instant, against that zone, count: that way a phone cannot reinstall the app
 // and do another challenge later, nor pick its own zone. Without a valid opening nothing is paid.
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyEvent } from 'nostr-tools/pure';
@@ -173,6 +173,29 @@ const rows = [];
 // (verificar-registro.mjs), so that what is in a closing is what a donor accepts.
 for (const ev of uniq) rows.push(await verifyRecord(ev, { roots, revoked, opening, online: online || ejecutar, strictBlock: ejecutar }));
 for (const r of rows) r.hora = Number.isSafeInteger(r.instant) ? madrid(r.instant).hora : null;
+
+// ---------- and keep a copy, because the relays will not ----------
+// Every record here has just been verified from scratch. Writing it down costs nothing and is
+// the only thing standing between a valid record and the day the relays drop it (measured
+// 6-dic-2026: two relays of four, overnight). It saves by DEFAULT and says so, because silent
+// loss is worse than an unexpected folder, and --no-guardar turns it off.
+//
+// The donor is the right one to do this, better than the operator: anybody who verifies can
+// archive, and then no single party is the keeper of the proof. The files are plain signed
+// events, so any of these copies feeds any other donor's --archivo.
+if (!process.argv.includes('--no-guardar')) {
+  const keep = rows.map((r, i) => (r.genuine ? uniq[i] : null)).filter(Boolean);
+  if (keep.length) {
+    const dir = arg('guardar', `registros-${event}`);
+    try {
+      mkdirSync(dir, { recursive: true });
+      for (const e of keep) writeFileSync(join(dir, `${e.id}.json`), JSON.stringify(e));
+      console.log(`Kept ${keep.length} verified record(s) in ${show(dir, 120)}/ — pass it as --archivo to a later run, or to another donor, if the relays drop them (--no-guardar to skip).\n`);
+    } catch (e) {
+      console.log(`⚠️  could not keep the records in ${show(dir, 120)}: ${show(e?.message || String(e), 160)}. Nothing here will outlive the relays.\n`);
+    }
+  }
+}
 // The order in which the cap per shared factory key is applied comes from a Bitcoin block the
 // closing names, mined after the challenge: see orderSeed in payout-rules.mjs. The block is
 // checked against an explorer, because it decides WHO gets paid when the cap bites.
