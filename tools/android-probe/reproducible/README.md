@@ -138,6 +138,17 @@ To move the base image: `docker pull eclipse-temurin:21-jdk-jammy` and then
   does not rule out the supply chain both of them pulled from, because both sat on the same
   network and fetched the same artifacts. The check that is still owed is somebody *else*, on
   their own network, getting the same fingerprint.
+- **A comment costs a release.** Measured on 6-dic-2026: adding twenty-five lines of comment to
+  the middle of `MainActivity.kt` changed the fingerprint of the APK (`548c4e8f…` → `3de5e692…`,
+  the same 859 entries, different content). Kotlin keeps line-number tables in the dex, so
+  shifting the lines below a comment changes the compiled output. Nothing is wrong with that —
+  it is the build being faithful — but it has a consequence worth knowing before you set out to
+  "improve the documentation": the published source would stop building the published
+  fingerprint, and `HUELLAS.md` would become false. Either the versionCode goes up with the
+  comment, which also raises `APP_MIN_VERSION` and throws away records made by the previous
+  build, or the comment waits and travels with the next real change. Documentation that costs
+  nothing goes in these README files, which are not in the APK — which is why the numbers behind
+  the ten-second window are in `../README.md` and not beside the constant.
 - The build still downloads the libraries while it runs. Their content is pinned (see above), so
   nothing can change underneath, but an image that already carried them would let the build run
   with `--offline` and touch the network not at all — and would survive those servers going away.

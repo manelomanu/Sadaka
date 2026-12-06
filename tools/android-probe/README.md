@@ -47,6 +47,29 @@ with no Android dependency.
   a half of grace to reposition). Letting go is what one person needs in order to do the same on a
   second phone, so this is what stops one person from collecting twice. External pointing devices
   (a touchscreen, mouse or pen over USB or Bluetooth) and split screen are refused as well.
+- The challenge may only **start within 10 seconds of the instant**. That number is what stops the
+  attack the two-thumbs rule does not cover: doing the two phones ONE AFTER THE OTHER instead of
+  at the same time. The second phone cannot start before the first is finished, because it demands
+  the same two thumbs, so the rule holds exactly while
+
+      window to start  <  time to complete a challenge
+
+  Measured, not estimated. Three complete challenges by the author, who has done dozens, on
+  different events and blocks: **34.538 s, 34.382 s, 36.817 s** — three and a half times the
+  window, with 2.4 s of spread. The arithmetic alone misleads (5 holds of 1.2 s are only 6 s of
+  holding): the rest goes on reading a sequence you do not know, turning the phone through four
+  poses with both thumbs on targets that move, and starting a hold again whenever the pose breaks.
+  And the second phone's sequence is not this one's — the seed carries its own public key — so
+  having practised here does not help there.
+
+  Why ten seconds and not fewer: in those same challenges the honest start arrived **2.335 s,
+  3.908 s and 4.126 s** after the instant. A window of five seconds would begin shutting out
+  people who are doing it right. What lies between four and ten is the honest person's margin, not
+  a gift to the cheat, who needs thirty-four.
+
+  **Anyone who changes `HOLD_MS`, `COUNT`, the poses or this window has to measure again and put
+  the numbers here.** The inequality breaks silently by making the challenge EASIER, which is
+  exactly what gets asked for when people complain that it fails.
 - The phone **publishes its own record** to the relays (throwaway Nostr key): no computer is needed.
 - The raw location stays in the app's private storage, **encrypted at rest** with an AES-256-GCM
   key kept in the Android Keystore (non-exportable), and backups are off. Only its salted commitment
