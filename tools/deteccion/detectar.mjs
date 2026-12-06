@@ -133,7 +133,7 @@ if (reached.length < asked.length) {
   console.log(`⚠️  ${asked.length - reached.length} of the ${asked.length} sources that cover this zone could not be asked. What follows is incomplete, and a source that did not answer is NOT a source that saw nothing.\n`);
 }
 if (asked.length < 2) {
-  console.log(`⚠️  Only ${asked.length} source covers this zone, so the rule of two independent sources cannot be met here at all. That is a gap in the source list, not a fact about the world.\n`);
+  console.log(`⚠️  Only ${asked.length} source covers this zone, so the rule of two independent observations cannot be met here at all. That is a gap in the source list, not a fact about the world.\n`);
 }
 
 const groups = mergeByEvent(reached.map((a) => ({ source: a.name, events: a.events })));
@@ -156,7 +156,7 @@ if (!groups.length) {
     for (const c of salvedades(names, SOURCES)) console.log(`       caveat: ${c}`);
   }
   const ok = groups.filter((g) => independencia([...g.sources.keys()], SOURCES).n >= 2).length;
-  console.log(`\n${ok} of ${groups.length} meet the rule of two independent sources. That is a FLOOR, not a decision: whether this is a disaster that calls for an event is a judgement, and it is yours.`);
+  console.log(`\n${ok} of ${groups.length} meet the rule of two independent OBSERVATIONS. That is a FLOOR, not a decision: whether this is a disaster that calls for an event is a judgement, and it is yours.`);
 }
 
 // ---------- the evidence, kept ----------
