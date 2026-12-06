@@ -14,7 +14,16 @@
 // 5-dic were served by only two of these the next morning. Which relays actually KEEP an event is
 // a different measurement, made by re-running the probe days later with --id, and the honest
 // answer today is that nobody should rely on any of them for it.
-const DEFAULT_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://offchain.pub', 'wss://nostr.mom', 'wss://relay.snort.social'];
+// The first one is Sadaka's own, as a Tor hidden service. It is here for DURABILITY, not for
+// trust: the public relays are a transport and drop what they carry (see below), and a record
+// that is nowhere is unpayable however valid it is. Ours keeps everything.
+//
+// It is not a weak point. A record is signed and checked by content, so our relay cannot forge
+// one; if it HID one, the public relays still have it and the donor merges what all of them
+// give. Availability and truth are different things, and only the first one rests here.
+// Reaching it needs Tor running locally (nostr-pool.mjs routes .onion through SOCKS); where
+// there is none it fails like any relay that is down, and the rest cover.
+const DEFAULT_RELAYS = ['ws://hqdb4znf4ybbiejakelhmto4rh5ebznxh3ogpscqauaypr3rweeekwid.onion', 'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://offchain.pub', 'wss://nostr.mom', 'wss://relay.snort.social'];
 const envRelays = (process.env.SADAKA_RELAYS || '').split(',').map((r) => r.trim()).filter((r) => /^wss?:\/\/[^\s]+$/.test(r));
 export const RELAYS = envRelays.length ? [...new Set(envRelays)] : DEFAULT_RELAYS;
 // The Nostr kind of everything this protocol publishes: openings, closings and records, told

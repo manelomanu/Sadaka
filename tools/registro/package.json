@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "nostr-tools": "^2.26.1",
+    "socks-proxy-agent": "^8.0.5",
     "ws": "^8.23.1"
   },
   "optionalDependencies": {
