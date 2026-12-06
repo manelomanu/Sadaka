@@ -32,12 +32,39 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { askFdsn, mergeByEvent } from './fdsn.mjs';
 
-// Both produce their own measurements, from their own networks, under open licences.
-// A third PRODUCER would strengthen the rule; a third aggregator would only look like it did.
+// Each of these PRODUCES its own measurements, from its own instruments, under an open licence.
+// An aggregator would raise the count without raising the independence, which is the only thing
+// the count is for.
+//
+// `scope` is not decoration. A regional network that does not report an earthquake on the other
+// side of the world is not disagreeing with anybody — it was not looking. Printed as "2 of 3
+// sources" that silence reads as a dissent, which is the opposite of what it is, so a source
+// whose scope does not cover the zone is not asked and is reported as not covering it.
+//
+// WHY ONLY TWO GLOBAL ONES. Looked for on 6-dic-2026, and they are the only two open producers
+// with global coverage: ISC, EMSC and IRIS compile what the networks contribute, and IPGP's
+// catalogue is Réunion, Mayotte and the Antilles. So globally this rule sits exactly on its
+// floor of two, and not for want of adding more. The way to get above the floor is REGIONAL
+// networks picked for the zone — the Turkish one for Turkey, INGV for Italy, the Chilean one
+// for Chile — each of which covers its own ground better than any global network does.
+//
+// AND THE LIMIT, which has to be said rather than hidden: seismic networks SHARE STATIONS. USGS
+// and GEOFON locate events independently, but part of the raw data comes from the same global
+// networks. They are independent in the processing, not entirely in the observation. It is the
+// same shape of limit as the one on time servers (two domains can be the same people), and a
+// regional network with its own instruments is worth more here than it looks.
+const GLOBAL = null; // no box = covers everywhere
 const SOURCES = [
-  { name: 'USGS', channel: 'desastre', base: 'https://earthquake.usgs.gov/fdsnws/event/1/query', licence: 'public domain (US government)' },
-  { name: 'GEOFON', channel: 'desastre', base: 'https://geofon.gfz.de/fdsnws/event/1/query', licence: 'open (GFZ)' },
+  { name: 'USGS', channel: 'desastre', scope: GLOBAL, where: 'global',
+    base: 'https://earthquake.usgs.gov/fdsnws/event/1/query', licence: 'public domain (US government)' },
+  { name: 'GEOFON', channel: 'desastre', scope: GLOBAL, where: 'global',
+    base: 'https://geofon.gfz.de/fdsnws/event/1/query', licence: 'open (GFZ, Germany)' },
+  { name: 'INGV', channel: 'desastre', scope: { minLat: 30, maxLat: 52, minLon: 0, maxLon: 40 }, where: 'Italy and the Mediterranean',
+    base: 'https://webservices.ingv.it/fdsnws/event/1/query', licence: 'CC BY 4.0 (INGV, Italy)' },
 ];
+
+/** Do two boxes overlap at all? A source is asked when its ground touches the zone. */
+const overlaps = (a, b) => !b || (a.minLat <= b.maxLat && a.maxLat >= b.minLat && a.minLon <= b.maxLon && a.maxLon >= b.minLon);
 
 const arg = (k, d) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split('=').slice(1).join('=') ?? d;
 
@@ -63,12 +90,17 @@ console.log(`Zone:     ${minLat}..${maxLat} N, ${minLon}..${maxLon} E`);
 console.log(`Window:   ${w(startMs)} → ${w(endMs)} Madrid (${horas} h)`);
 console.log(`Floor:    magnitude ${minMag}\n`);
 
+const zone = { minLat, maxLat, minLon, maxLon };
+const asked = SOURCES.filter((s) => overlaps(zone, s.scope));
+const outside = SOURCES.filter((s) => !overlaps(zone, s.scope));
+for (const s of outside) console.log(`  – ${s.name.padEnd(8)} not asked: it covers ${s.where}, which does not reach this zone`);
+
 const answers = [];
-for (const s of SOURCES) {
+for (const s of asked) {
   const r = await askFdsn(s.base, query);
   answers.push({ ...s, ...r });
-  // "Could not ask" is printed as that and never as "nothing happened". They are opposite facts
-  // and a count cannot tell them apart.
+  // Three outcomes, kept apart on purpose, because a count cannot tell them apart and they
+  // mean opposite things: could not ask / asked and saw nothing / asked and saw something.
   if (!r.ok) console.log(`  ✗ ${s.name.padEnd(8)} could not be asked: ${r.problems.join('; ')} (${r.ms} ms)`);
   else console.log(`  ✓ ${s.name.padEnd(8)} ${r.events.length} event(s) above the floor (${r.ms} ms)`
     + (r.problems.length ? ` — ${r.problems.length} row(s) unreadable` : ''));
@@ -76,8 +108,11 @@ for (const s of SOURCES) {
 
 const reached = answers.filter((a) => a.ok);
 console.log();
-if (reached.length < SOURCES.length) {
-  console.log(`⚠️  ${SOURCES.length - reached.length} of ${SOURCES.length} sources could not be asked. What follows is incomplete, and a source that did not answer is NOT a source that saw nothing.\n`);
+if (reached.length < asked.length) {
+  console.log(`⚠️  ${asked.length - reached.length} of the ${asked.length} sources that cover this zone could not be asked. What follows is incomplete, and a source that did not answer is NOT a source that saw nothing.\n`);
+}
+if (asked.length < 2) {
+  console.log(`⚠️  Only ${asked.length} source covers this zone, so the rule of two independent sources cannot be met here at all. That is a gap in the source list, not a fact about the world.\n`);
 }
 
 const groups = mergeByEvent(reached.map((a) => ({ source: a.name, events: a.events })));
@@ -116,6 +151,10 @@ if (dir) {
     v: 1, type: 'sadaka-detect', asked_at_ms: endMs,
     query: { zone: { minLat, maxLat, minLon, maxLon }, from_ms: startMs, to_ms: endMs, min_mag: minMag },
     sources: files,
+    // Written down as well: who was NOT asked and why. A reader a year from now has to be able
+    // to tell "this source saw nothing" from "this source does not cover that place", and from
+    // "this source did not exist in the list yet".
+    not_asked: outside.map((s) => ({ source: s.name, covers: s.where })),
     // What was concluded, next to what it was concluded from, so that the two cannot drift apart.
     found: groups.map((g) => ({ time_ms: g.ref.timeMs, lat: g.ref.lat, lon: g.ref.lon, place: g.ref.place,
       sources: [...g.sources.keys()], mags: Object.fromEntries([...g.sources.entries()].map(([n, e]) => [n, e.mag])) })),
