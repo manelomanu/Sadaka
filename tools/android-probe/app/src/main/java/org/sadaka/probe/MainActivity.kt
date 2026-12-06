@@ -846,6 +846,35 @@ class MainActivity : Activity(), SensorEventListener {
         big.text = "¡Huella ahora!"
         withFingerprint("Sadaka: inicio del reto", "start|$blockHash|$instant|${hex(preHash)}".toByteArray()) { sig ->
             lateMs = now() - instant
+            // VENTANA PARA EMPEZAR: 10 s desde el instante. De este número depende la prueba de
+            // singularidad por el lado que la regla de los dos pulgares NO cubre.
+            //
+            // Esa regla (Challenge.CONTACT_GRACE_MS) impide intercalar dos móviles: soltar este
+            // para tocar el otro tira el reto. Lo que no impide es hacerlos EN SERIE — terminar
+            // aquí y correr al segundo. Lo único que lo impide es esta ventana, y solo mientras
+            //
+            //     ventana para empezar  <  tiempo mínimo para completar un reto
+            //
+            // porque el segundo móvil no puede empezar antes de que este termine: exige los dos
+            // pulgares igual que este.
+            //
+            // MEDIDO, no estimado. Retos completos del autor, que lleva decenas hechos, en
+            // eventos y bloques distintos: 34,538 s · 34,382 s · 36,817 s. Tres veces y media la
+            // ventana, con 2,4 s de dispersión. 5 × HOLD_MS son solo 6 s de aguante, así que la
+            // aritmética sola engaña: lo que llena el resto es leer una secuencia que no te
+            // sabes, reorientar el móvil cuatro veces con los dos pulgares sobre dianas que
+            // cambian, y reiniciar el aguante cada vez que se pierde la postura. Y la secuencia
+            // del SEGUNDO móvil no es la de este: la semilla lleva su clave pública (ver
+            // Challenge.gestures), así que haberla practicado aquí no sirve allí.
+            //
+            // Por qué 10 s y no menos: en esos mismos retos el arranque honesto llegó 2,335 s,
+            // 3,908 s y 4,126 s después del instante. Bajarla a 5 s empezaría a dejar fuera a
+            // gente que lo está haciendo bien. Lo que hay entre 4 y 10 es el margen del honesto,
+            // no un regalo al tramposo: el tramposo necesita 34.
+            //
+            // Quien toque HOLD_MS, COUNT, las posturas o esta ventana tiene que rehacer la
+            // medición y dejar los números aquí. La desigualdad se rompe en silencio al hacer el
+            // reto MÁS FÁCIL, que es justo lo que se pide cuando la gente se queja de que falla.
             if (lateMs > 10_000) { busy = false; big.text = "Tarde (${lateMs / 1000} s). Repite."; return@withFingerprint }
             startSig = b64(sig)
             lastTwoDown = 0L

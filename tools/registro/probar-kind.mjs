@@ -1,6 +1,6 @@
 // Checks, relay by relay, whether an event kind can actually be used.
 //
-//   node probar-kind.mjs [--kind=2178] [--relays=wss://a,wss://b]
+//   node probar-kind.mjs [--kind=2178] [--relays=wss://a,wss://b] [--kb=24]
 //   node probar-kind.mjs --kind=2178 --id=<id> [--tag=<tag>]   days later: do they still hold it?
 //
 // Why this exists: the opening and the closing of an event must live on a kind that nobody can
@@ -29,10 +29,19 @@ const tag = againId ? arg('tag') : `sadaka-kindtest-${Date.now().toString(36)}`;
 if (againId && !tag) { console.error('--id needs --tag too (the tag printed when the probe was published)'); process.exit(2); }
 
 const sk = againId ? null : generateSecretKey();
-const ev = againId ? { id: againId } : finalizeEvent({ kind, created_at: Math.floor(Date.now() / 1000), tags: [['d', tag], ['t', tag]], content: JSON.stringify({ test: 'sadaka kind probe', kind }) }, sk);
+// The probe is published AT THE SIZE OF A REAL RECORD, and that is the whole point of the
+// option. A relay that happily takes a 200-byte toy can refuse a 24 KB record: measured on
+// 6-dic-2026, offchain.pub accepted the small probe and answered "Policy violated and pubkey is
+// not in our web of trust" to a record. A list of relays chosen with a toy is a list that has
+// not been tested. Records measured 23,891 bytes on 5-dic-2026, so 24 KB is the default.
+const kb = Number(arg('kb', '24'));
+if (!Number.isFinite(kb) || kb < 0 || kb > 1024) { console.error('--kb must be a number of kilobytes (0 to 1024)'); process.exit(2); }
+const body = { test: 'sadaka kind probe', kind, note: 'padded to the size of a real record' };
+const relleno = Math.max(0, Math.round(kb * 1024) - JSON.stringify({ ...body, pad: '' }).length);
+const ev = againId ? { id: againId } : finalizeEvent({ kind, created_at: Math.floor(Date.now() / 1000), tags: [['d', tag], ['t', tag]], content: JSON.stringify({ ...body, pad: 'x'.repeat(relleno) }) }, sk);
 
 console.log(`Kind ${kind}${kind >= 1000 && kind <= 9999 ? ' (regular: relays keep every event, nobody can rewrite one)' : kind >= 30000 && kind <= 39999 ? ' (ADDRESSABLE: its author can replace it — not what an opening needs)' : ''}`);
-console.log(`Event ${ev.id}, tag ${tag}\n`);
+console.log(`Event ${ev.id}, tag ${tag}` + (againId ? '' : `, ${(JSON.stringify(ev).length / 1024).toFixed(1)} KB (the size of a real record)`) + '\n');
 
 const pool = newPool();
 const connect = (r) => pool.ensureRelay(r, { connectionTimeout: 8000 });

@@ -1,10 +1,21 @@
 // Shared settings of the public record (prototype).
 // Relays are untrusted carriers: they can hide records, never forge them. To use others (for
 // instance an own relay), set SADAKA_RELAYS to a comma-separated list of wss:// addresses.
-// Measured, not chosen by reputation: `node probar-kind.mjs --kind=2178 --relays=<list>` publishes
-// a throwaway event and asks for it back by id AND by tag. On 6-dic-2026, of eleven well-known
-// public relays, these six took it and gave it back both ways; relay.nostr.band, relay.mostr.pub,
-// nostr.oxtr.dev, relay.nostr.bg and nostr-pub.wellorder.net could not even be connected to.
+// Measured, not chosen by reputation, and measured AT THE SIZE OF A REAL RECORD: `node
+// probar-kind.mjs --kind=2178 --kb=24 --relays=<list>` publishes a 24 KB throwaway event and
+// asks for it back by id AND by tag. The size is the point — offchain.pub takes a 200-byte probe
+// and refuses a record, so an earlier measurement with a small one was simply optimistic.
+//
+// Of sixteen public relays tried on 6-dic-2026, seven worked. Four refused by policy and always
+// will: offchain.pub and nostr.bitcoiner.social want a web of trust, nostr.einundzwanzig.space
+// wants NIP-05, relay.utxo.one takes only its owner's notes. A Sadaka record is signed by a
+// throwaway key with nothing behind it — which is what keeps the person anonymous — and that is
+// precisely what those relays filter as spam. The usable set is therefore smaller than "the
+// public relays" and will stay that way, which is the argument for running our own.
+//
+// relay.damus.io is kept here although it would not connect that day: for a donor, looking in
+// one more place costs nothing. It is NOT in the app's list, where a phone on a bad connection
+// would waste its one chance on a relay that does not answer.
 //
 // This list is longer than the app's (SadakaConfig.RELAYS, still four), and that asymmetry is on
 // purpose while the app waits for its next release: a donor LOOKING in more places than the phone
@@ -23,7 +34,7 @@
 // give. Availability and truth are different things, and only the first one rests here.
 // Reaching it needs Tor running locally (nostr-pool.mjs routes .onion through SOCKS); where
 // there is none it fails like any relay that is down, and the rest cover.
-const DEFAULT_RELAYS = ['ws://hqdb4znf4ybbiejakelhmto4rh5ebznxh3ogpscqauaypr3rweeekwid.onion', 'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://offchain.pub', 'wss://nostr.mom', 'wss://relay.snort.social'];
+const DEFAULT_RELAYS = ['ws://hqdb4znf4ybbiejakelhmto4rh5ebznxh3ogpscqauaypr3rweeekwid.onion', 'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://offchain.pub', 'wss://nostr.mom', 'wss://relay.snort.social', 'wss://purplerelay.com', 'wss://relay.nostr.wirednet.jp'];
 const envRelays = (process.env.SADAKA_RELAYS || '').split(',').map((r) => r.trim()).filter((r) => /^wss?:\/\/[^\s]+$/.test(r));
 export const RELAYS = envRelays.length ? [...new Set(envRelays)] : DEFAULT_RELAYS;
 // The Nostr kind of everything this protocol publishes: openings, closings and records, told
@@ -94,13 +105,17 @@ export const APP_SIGNATURE_DIGESTS_B64 = ['VHQzcGfux1mDU50DDDKQeQ6zMwA+yvv1wopyy
 //   5: openings, closings and records on a regular Nostr kind, which nobody can rewrite (see KIND)
 //   6: the block header travels inside the record, and the app checks it itself (M5)
 //   7: a time counts only if servers of DIFFERENT OPERATORS agree, not just different names (B3)
+//   9: the app publishes to relays chosen by measuring them with a record-sized probe. Half of
+//      the previous four were doing nothing: damus would not connect at all, and offchain.pub
+//      refuses a record from a throwaway key ("not in our web of trust"). A record that reaches
+//      fewer relays is a record more easily lost, and a lost record cannot be paid.
 //   8: what is counted are the operators that agree, not the answers. In 7 the largest group of
 //      overlapping answers was chosen first and only then checked for operators, so three servers
 //      of one owner (ONE opinion) hid two independent operators that did agree, and an honest
 //      person was left with no time. It cannot happen with today's four servers, each of a
 //      different owner, so no record made by 7 is weaker than one made by 8 — the number goes up
 //      because the app's code changed and HUELLAS.md ties each versionCode to one fingerprint.
-export const APP_MIN_VERSION = 8;
+export const APP_MIN_VERSION = 9;
 // Older record versions prove much less (v1: no independent time, no two-finger check, no
 // location), so they are not accepted for payment.
 export const MIN_RECORD_VERSION = 8; // v5: signed event opening; v6: gestures on three axes; v7: gestures held for most of their window; v8: the block header travels in the record
