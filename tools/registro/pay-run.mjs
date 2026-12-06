@@ -7,6 +7,9 @@
 //    first and then asks for it explicitly;
 //  - the receipts file is written BEFORE each payment leaves and after every result, so an
 //    interruption at any point leaves a trace.
+//  - only ONE paying run at a time for an event. Every rule above is about runs that follow one
+//    another, where the later one reads what the earlier one wrote; two at the same time read the
+//    same receipts and both pay everybody. A lock file holds the whole read-then-pay.
 //  - the split is decided ONCE: the first paying run freezes the total, the amount per person
 //    and who is in it (reparto-<event>.json). Later runs pay that list, that amount. Without
 //    this, every run would divide the whole total again among whoever is there at that moment:
@@ -20,11 +23,41 @@
 //    the retry outright, even when the donor insists, because paying over a payment in flight is
 //    exactly how one person gets paid twice; a wallet that says "failed", or cannot answer, is
 //    reported and left for the donor to decide.
-import { readFileSync, writeFileSync, readdirSync, existsSync, renameSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, existsSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { hostname } from 'node:os';
 import { show } from './safe-text.mjs'; // addresses and error texts come from strangers
 
 const prefix = (event) => `comprobantes-${event}-`;
+
+// ---------- one paying run at a time ----------
+// Everything above protects against runs that follow one another: a later run reads the receipts
+// the earlier one left. Two runs at the SAME TIME read the same receipts — none, usually — and
+// both pay everybody. Nothing in the receipts, the split or the invoices catches it, because each
+// run is doing exactly what it should with the facts it had when it started.
+//
+// It is not a far-fetched way to use this tool. A run can sit for minutes on a wallet that is not
+// answering, and the obvious thing for someone who thinks it has hung is another terminal.
+//
+// So the whole read-then-pay is held under an exclusive file, created with 'wx' (the creation
+// fails if it already exists; the check and the creation are one operation in the kernel, which
+// is what makes it a lock and not a race of its own).
+export const lockFile = (dir, event) => join(dir, `pagando-${event}.lock`);
+export function takePayLock(dir, event, { now = Date.now } = {}) {
+  const f = lockFile(dir, event);
+  try {
+    writeFileSync(f, JSON.stringify({ pid: process.pid, host: hostname(), desde: new Date(now()).toISOString() }, null, 1), { flag: 'wx' });
+  } catch (e) {
+    if (e?.code !== 'EEXIST') throw e;
+    let quien = '';
+    try { const d = JSON.parse(readFileSync(f, 'utf8')); quien = ` (started ${show(String(d.desde), 40)} by pid ${show(String(d.pid), 12)} on ${show(String(d.host), 60)})`; } catch {}
+    // A stale lock is NOT cleared on its own. Deciding "that run must be dead by now" from its age
+    // is a guess, and the one way it can be wrong — a slow run that is still alive — pays everyone
+    // twice. A crashed run has already left payments in doubt that have to be looked at anyway.
+    throw new Error(`another paying run for "${show(event, 60)}" holds ${f}${quien}. Only one may pay at a time, or everybody gets paid twice. If you are sure no such run is alive, check your wallet first and then delete that file by hand.`);
+  }
+  return () => { try { rmSync(f); } catch {} };
+}
 // A recipient is identified by the KEY of the phone that did the challenge, not by the Nostr
 // event that carries the record: anyone can publish the same record again under a new event
 // id, and that must not look like a new recipient. (The event id + address form is kept only
@@ -97,6 +130,15 @@ export function planSplit(splits, rows, totalSats, { newSplit = false, now = Dat
  * anything is paid). Returns { paid, unknown, failed, late, file, refused }.
  */
 export async function payAll({ rows, event, totalSats, dir, resolve, payInvoice, lookupInvoice = null, retryUncertain = false, newSplit = false, log = console.log, now = Date.now }) {
+  // Held for the whole thing: reading who was already paid and then paying is one decision, and
+  // two runs making it at the same time pay everybody twice.
+  const releaseLock = takePayLock(dir, event, { now });
+  try {
+    return await payAllLocked({ rows, event, totalSats, dir, resolve, payInvoice, lookupInvoice, retryUncertain, newSplit, log, now });
+  } finally { releaseLock(); }
+}
+
+async function payAllLocked({ rows, event, totalSats, dir, resolve, payInvoice, lookupInvoice, retryUncertain, newSplit, log, now }) {
   const plan = planSplit(loadSplits(dir, event), rows, totalSats, { newSplit, now });
   if (plan.problem) { log(`  NOT PAYING: ${plan.problem}`); return { paid: 0, unknown: 0, failed: 0, late: plan.late.length, file: null, refused: plan.problem }; }
   saveSplits(dir, event, plan.splits); // before any money moves

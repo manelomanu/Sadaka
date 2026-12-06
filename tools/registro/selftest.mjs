@@ -396,6 +396,36 @@ const mkEvent = (i, t, tag) => finalizeEvent({ kind: KIND, created_at: t, tags: 
   srv.closeAllConnections?.(); await new Promise((res) => srv.close(res));
 }
 
+// ---------- two paying runs at once must not both pay ----------
+// Everything else in pay-run protects runs that FOLLOW one another: the later one reads the
+// receipts the earlier left. Two at the same time read the same receipts (none) and both pay
+// everybody, each doing exactly the right thing with the facts it had. A run can sit for minutes
+// on a wallet that is not answering, and the obvious move for somebody who thinks it hung is a
+// second terminal, so this is a normal way to use the tool, not an exotic one.
+{
+  const dir = mkdtempSync(join(tmpdir(), 'sadaka-lock-'));
+  const rows = ['ana', 'bea'].map((n, i) => ({ key: 'k' + i, nostr: 'e' + i, cobro: n + '@example.org' }));
+  let clock = 1000;
+  const base = { rows, event: 't', totalSats: 200, dir, log: () => {}, now: () => clock++, resolve: async (c) => ({ bolt11: 'inv-' + c }) };
+  const pagos = [];
+  // Slow on purpose: the first run is still inside the loop when the second starts.
+  const lenta = async (dest) => { pagos.push(dest.bolt11); await new Promise((r) => setTimeout(r, 40)); return { preimage: 'p' }; };
+  const [a, b] = await Promise.allSettled([payAll({ ...base, payInvoice: lenta }), new Promise((r) => setTimeout(r, 10)).then(() => payAll({ ...base, payInvoice: lenta }))]);
+  const hechos = [a, b].filter((x) => x.status === 'fulfilled');
+  const rotos = [a, b].filter((x) => x.status === 'rejected');
+  check(hechos.length === 1 && rotos.length === 1, `paying twice at once: exactly one run goes ahead (${hechos.length} did)`);
+  check(rotos.length === 1 && /only one may pay at a time/i.test(String(rotos[0]?.reason?.message || '')), 'paying twice at once: the second run says why it is refusing');
+  check(pagos.length === rows.length, `paying twice at once: each person is paid once, not twice (${pagos.length} payments for ${rows.length} people)`);
+  check(new Set(pagos).size === pagos.length, 'paying twice at once: no invoice is paid more than once');
+  // The lock is released when the run ends, so the next run is not blocked by the previous one.
+  const despues = await payAll({ ...base, payInvoice: async () => ({ preimage: 'p' }) });
+  check(despues.refused === null && despues.paid === rows.length, 'paying twice at once: once a run ends, the next one is free to go (and skips those already paid)');
+  check(!existsSync(join(dir, 'pagando-t.lock')), 'paying twice at once: the lock file is gone when the run ends');
+  // A run that throws must not leave the event locked for ever.
+  await payAll({ ...base, rows: [{ key: 'kx', nostr: 'ex', cobro: 'x@example.org' }], resolve: async () => { throw new Error('boom'); }, payInvoice: async () => ({ preimage: 'p' }) }).catch(() => {});
+  check(!existsSync(join(dir, 'pagando-t.lock')), 'paying twice at once: a run that fails releases the lock too');
+}
+
 // ---------- the paying loop: nobody twice, unknown outcomes, receipts on disk ----------
 {
   const dir = mkdtempSync(join(tmpdir(), 'sadaka-pay-'));
