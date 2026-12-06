@@ -8,7 +8,18 @@
 // Format (content of a kind-2178 event, tags ['d', 'sadaka-open:<event>'], ['t', 'sadaka-open']):
 //   { "v": 1, "type": "sadaka-open", "event": "<name>", "instant_ms": <ms, a multiple of 15 s>,
 //     "zone": { "lat_min_udeg", "lat_max_udeg", "lon_min_udeg", "lon_max_udeg" }   (integers, millionths of a degree)
-//     "country": "<two-letter code of the phone network, lower case>" or "" (no check) }
+//     "country": "<two-letter code of the phone network, lower case>" or "" (no check),
+//     "window_ms": <how long records are collected after the instant>  (optional) }
+//
+// THE COLLECTION WINDOW is what makes an omission arguable. A closing lists the records the
+// operator saw; whether a record that is missing from it was LEFT OUT or simply published after
+// the operator had closed cannot be told apart unless the deadline was fixed in advance — and
+// the opening is the only thing fixed in advance and signed. Without it, anybody could publish a
+// record after any closing and claim to have been omitted, which would block every payment.
+//
+// It is optional because the openings that already exist do not have it, and an opening without
+// one is still perfectly valid: it simply has no deadline, so no omission can be judged in it.
+// New openings always carry one (abrir-evento.mjs).
 import { verifyEvent } from 'nostr-tools/pure';
 import { KIND } from './common.mjs';
 
@@ -37,6 +48,15 @@ export function checkOpeningContent(c) {
     if (Object.keys(z).some((k) => !ks.includes(k))) p.push('zone: unknown fields');
   }
   if (typeof c.country !== 'string' || !/^([a-z]{2})?$/.test(c.country)) p.push('bad country code');
+  // Optional, and whole seconds so that two people reading the same opening compute the same
+  // deadline. The floor is a minute (below that a phone on a bad connection has no chance of
+  // publishing in time); the ceiling is thirty days, because a deadline nobody will wait for is
+  // not a deadline, and money held that long stops being disaster relief.
+  if (c.window_ms !== undefined) {
+    if (!int(c.window_ms) || c.window_ms < 60_000 || c.window_ms > 30 * 24 * 3600_000 || c.window_ms % 1000 !== 0) {
+      p.push('the collection window must be a whole number of seconds, between a minute and thirty days');
+    }
+  }
   return p;
 }
 
@@ -59,7 +79,10 @@ export function parseOpening(ev, event, operators) {
   const problems = checkOpeningContent(c);
   if (!problems.length && c.event !== event) problems.push('the opening names another event');
   if (problems.length) return bad(...problems);
-  return { ok: true, problems: [], opening: { id: ev.id, pubkey: ev.pubkey, event: c.event, instantMs: c.instant_ms, zone: { ...c.zone }, country: c.country } };
+  return { ok: true, problems: [], opening: { id: ev.id, pubkey: ev.pubkey, event: c.event, instantMs: c.instant_ms, zone: { ...c.zone }, country: c.country,
+    // null = this opening fixed no deadline, so no omission can be argued against it.
+    windowMs: c.window_ms === undefined ? null : c.window_ms,
+    closesAtMs: c.window_ms === undefined ? null : c.instant_ms + c.window_ms } };
 }
 
 /**

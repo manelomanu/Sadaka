@@ -3,7 +3,7 @@
 //   node abrir-evento.mjs --clave-nueva
 //       creates the operator key (once) in ~/.sadaka/operador.key and prints its public part,
 //       which goes into OPERATOR_PUBKEYS (common.mjs) and into the app (SadakaConfig.kt).
-//   node abrir-evento.mjs --event=<name> --instante="YYYY-MM-DD HH:MM:SS" --zona=<lat_min>,<lat_max>,<lon_min>,<lon_max> [--pais=es] [--publicar]
+//   node abrir-evento.mjs --event=<name> --instante="YYYY-MM-DD HH:MM:SS" --zona=<lat_min>,<lat_max>,<lon_min>,<lon_max> [--pais=es] [--ventana=<minutos>] [--publicar]
 //       instant in Madrid time (rounded down to the quarter minute is NOT done for you: it must be
 //       :00, :15, :30 or :45 seconds); zone in decimal degrees. Without --publicar it only shows
 //       what would be published.
@@ -44,7 +44,7 @@ const event = arg('event');
 const when = arg('instante');
 const zona = arg('zona');
 if (!event || !when || !zona) {
-  console.error('usage: node abrir-evento.mjs --event=<name> --instante="YYYY-MM-DD HH:MM:SS" --zona=<lat_min>,<lat_max>,<lon_min>,<lon_max> [--pais=es] [--publicar]');
+  console.error('usage: node abrir-evento.mjs --event=<name> --instante="YYYY-MM-DD HH:MM:SS" --zona=<lat_min>,<lat_max>,<lon_min>,<lon_max> [--pais=es] [--ventana=<minutos>] [--publicar]');
   process.exit(2);
 }
 if (!EVENT_NAME.test(event)) { console.error('Event name: lower-case letters, digits and hyphens, up to 64.'); process.exit(2); }
@@ -61,7 +61,18 @@ const content = {
   instant_ms: madridToMs(when),
   zone: { lat_min_udeg: udeg(nums[0]), lat_max_udeg: udeg(nums[1]), lon_min_udeg: udeg(nums[2]), lon_max_udeg: udeg(nums[3]) },
   country: (arg('pais') || '').toLowerCase(),
+  // How long records are collected after the instant. It is in the OPENING, signed and fixed
+  // before anybody takes part, because it is the only way to tell a record that was LEFT OUT of
+  // the closing from one published after the operator had closed. Without a deadline agreed in
+  // advance, anybody could publish a record after any closing, claim to have been omitted, and
+  // block the payment.
+  //
+  // A day by default: the phone has to be able to reach a relay within it, and in the places
+  // this is for, a phone can easily be without signal for an afternoon. Short values are for
+  // testing (--ventana=2).
+  window_ms: Math.round(Number(arg('ventana', '1440')) * 60_000),
 };
+if (!Number.isFinite(Number(arg('ventana', '1440')))) { console.error('--ventana must be a number of minutes'); process.exit(2); }
 const problems = checkOpeningContent(content);
 if (problems.length) { console.error('Not valid: ' + problems.join('; ')); process.exit(2); }
 const minutesAway = (content.instant_ms - Date.now()) / 60_000;
@@ -77,6 +88,11 @@ console.log(`Event:    ${event}`);
 console.log(`Instant:  ${madrid} (Madrid), in ${minutesAway.toFixed(0)} min`);
 console.log(`Zone:     ${nums[0]}..${nums[1]} N, ${nums[2]}..${nums[3]} E  (about ${kmNS.toFixed(1)} × ${kmEW.toFixed(1)} km)`);
 console.log(`Country:  ${content.country || '(not checked)'}`);
+{
+  const mins = content.window_ms / 60_000;
+  const cierra = new Date(content.instant_ms + content.window_ms).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' });
+  console.log(`Window:   ${mins >= 60 ? `${mins / 60} h` : `${mins} min`} after the instant — records are collected until ${cierra} Madrid, and the event cannot be closed before that`);
+}
 console.log(`Operator: ${pub}`);
 
 // On a regular Nostr kind nothing published can be replaced or taken back (see KIND in

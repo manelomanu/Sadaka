@@ -164,6 +164,19 @@ check(looksLikeRecord({ id: 'a', created_at: 1, content: '{"v":1}' }) && !looksL
     'a bad country code': { country: 'Spain' }, 'another type': { type: 'x' }, 'no zone': { zone: undefined } };
   for (const [what, over] of Object.entries(bad)) check(!parseOpening(mkOpen(body(over)), 'riada-1', [op]).ok, `opening: ${what} is rejected`);
   check(!parseOpening(mkOpen('not json'), 'riada-1', [op]).ok && !parseOpening(null, 'riada-1', [op]).ok, 'opening: junk is rejected');
+
+  // The collection window: the deadline the operator commits to BEFORE anybody takes part. It is
+  // what lets an omission be argued at all — without a deadline fixed in advance, a record that
+  // is not in a closing could equally be one published afterwards, and anybody could block any
+  // payment by publishing late and crying omission.
+  const conVentana = parseOpening(mkOpen(body({ window_ms: 3600_000 })), 'riada-1', [op]);
+  check(conVentana.ok && conVentana.opening.windowMs === 3600_000, 'opening: a collection window is read');
+  check(conVentana.opening.closesAtMs === body().instant_ms + 3600_000, 'opening: the deadline is the instant plus the window, worked out once for everyone');
+  check(r.opening.windowMs === null && r.opening.closesAtMs === null, 'opening: one without a window is still valid, and simply has no deadline');
+  const malas = { 'a window of seconds': { window_ms: 30_000 }, 'a window of months': { window_ms: 31 * 24 * 3600_000 },
+    'a window with a fraction of a second': { window_ms: 3600_500 }, 'a window that is not a number': { window_ms: '1h' },
+    'a negative window': { window_ms: -3600_000 } };
+  for (const [what, over] of Object.entries(malas)) check(!parseOpening(mkOpen(body(over)), 'riada-1', [op]).ok, `opening: ${what} is rejected`);
   check(pickOpening([one, mkOpen(body(), strangerSk), mkOpen(body({ country: 'Spain' }))], 'riada-1', [op]).opening?.id === one.id, 'opening: the valid one is picked among strangers\' and malformed ones');
   check(pickOpening([one, one], 'riada-1', [op]).opening?.id === one.id, 'opening: the same opening seen on two relays is one opening');
   const second = mkOpen(body({ instant_ms: body().instant_ms + 15_000 }), opSk, 'riada-1', 1_799_990_500);

@@ -47,6 +47,18 @@ if (!opening) { console.error(`No single valid opening of "${event}": ${problems
 // 2) There can be only one closing.
 const prev = await fetchAllRecords(pool, RELAYS, { kinds: [KIND], authors: OPERATOR_PUBKEYS, '#d': [closingD(event)] }, { connect });
 if (pickClosing(prev.events, event, OPERATOR_PUBKEYS, opening).closing) { console.error(`This event is already closed. A second closing would make donors disagree; none would be accepted.`); pool.close(RELAYS); process.exit(1); }
+// Not before the opening's collection window is over. The window is the deadline the operator
+// committed to in advance, and closing early would leave out people who still had time to
+// publish — who would then have a valid record missing from the closing, which is exactly what
+// an omission looks like and what the operator cannot be allowed to cause by being impatient.
+// An opening without a window (the ones made before this existed) sets no deadline, so there is
+// nothing to wait for.
+if (opening.closesAtMs !== null && Date.now() < opening.closesAtMs) {
+  const falta = Math.ceil((opening.closesAtMs - Date.now()) / 60_000);
+  const cierra = new Date(opening.closesAtMs).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' });
+  console.error(`Too early: the opening collects records until ${cierra} Madrid (${falta} min away). Closing now would leave out people who still have time, and a record left out of a closing is indistinguishable from one the operator omitted.`);
+  pool.close(RELAYS); process.exit(1);
+}
 
 // 3) Every record of the event that the relays will give. This is the one moment where the
 //    operator's view matters, so a relay that could not show everything is a reason to stop.
