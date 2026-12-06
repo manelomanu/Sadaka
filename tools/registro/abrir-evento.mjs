@@ -114,7 +114,11 @@ if (evidenciaDir) {
     console.log('      Two of those names can be one observation (two institutes reading the same satellites, or one');
     console.log('      republishing the other). Re-run tools/deteccion/detectar.mjs to get the count that the rule means.');
   }
-  const cuenta = (f) => (f?.independientes ?? (Array.isArray(f?.sources) ? f.sources.length : 0));
+  // Known or not known, kept apart. A manifest that never counted observation bases does not
+  // get its count of NAMES relabelled as a count of observations: the gate still uses it, because
+  // blunt is not wrong, but nothing prints or signs it under a word it did not earn.
+  const observaciones = (f) => (Number.isInteger(f?.independientes) ? f.independientes : null);
+  const cuenta = (f) => (observaciones(f) ?? (Array.isArray(f?.sources) ? f.sources.length : 0));
   const firm = manifest.found.filter((f) => Array.isArray(f.sources) && cuenta(f) >= 2);
   if (!firm.length) {
     console.error(`That manifest has nothing with two independent observations behind it (${manifest.found.length} finding(s), none with two). One observation is not two, and the rule exists for a reason.`);
@@ -193,7 +197,10 @@ if (evidenciaDir) {
     // is, which is the number the rule is about. Both travel, because a donor should be able to
     // see when three names turned out to be two observations.
     found: dentro.map((f) => ({ time_ms: f.time_ms, lat: f.lat, lon: f.lon, sources: f.sources.length,
-      independientes: cuenta(f), mag: magOf(f) })),
+      // Only when the manifest actually counted it. Absent means "not known", which a donor can
+      // act on; a guess written here would be a wrong number signed into a permanent record.
+      ...(observaciones(f) === null ? {} : { independientes: observaciones(f) }),
+      mag: magOf(f) })),
     // The channel decides both rules — how far the zone may reach and how long after the disaster
     // the challenge may be — so a donor cannot check either without knowing which one this is.
     channel: canal,
@@ -201,10 +208,12 @@ if (evidenciaDir) {
     ...(when.when === 'soon' && early ? { early } : {}),
     ...(when.when === 'late' && late ? { late } : {}),
   };
-  console.log(`Evidence: ${dentro.length} of ${manifest.found.length} finding(s) inside this zone, each with at least two independent observations`);
+  console.log(`Evidence: ${dentro.length} of ${manifest.found.length} finding(s) inside this zone, each with at least two ${viejo ? 'sources (names, not observations — see the note above)' : 'independent observations'}`);
   for (const f of dentro) {
     console.log(`          ${new Date(f.time_ms).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' })}  ${f.lat.toFixed(2)}, ${f.lon.toFixed(2)}  M${magOf(f) ?? '?'}  ${f.place || ''}`);
-    console.log(`            reported by ${f.sources.join(', ')} — ${cuenta(f)} independent observation(s)`);
+    console.log(observaciones(f) === null
+      ? `            reported by ${f.sources.join(', ')} — ${f.sources.length} NAME(S); this manifest did not record what each observes, so how many of them are one observation is not known`
+      : `            reported by ${f.sources.join(', ')} — ${observaciones(f)} independent observation(s)`);
     for (const c of f.salvedades || []) console.log(`            caveat: ${c}`);
   }
   console.log(`          manifest sha256 ${content.evidence.sha256}`);

@@ -76,14 +76,21 @@ else {
     // opening committed to, before anybody looked at it.
     if (opening.evidence) {
       const e = opening.evidence;
+      // An opening that does not state how many distinct observations saw a finding is not
+      // treated as if it did. "3 sources" and "3 observations" are different claims, and the
+      // weaker one must not be printed under the stronger word just because it is the number
+      // that happens to be there.
+      const sabido = e.found.every((f) => Number.isInteger(f.independientes));
       const indep = (f) => (f.independientes ?? f.sources);
-      console.log(`  Opened on evidence ${e.sha256.slice(0, 12)}…: ${e.found.length} finding(s) in this zone, each seen by ${Math.min(...e.found.map(indep))}+ independent observation(s)`);
+      console.log(`  Opened on evidence ${e.sha256.slice(0, 12)}…: ${e.found.length} finding(s) in this zone, each seen by ${Math.min(...e.found.map(indep))}+ ${sabido ? 'independent observation(s)' : 'SOURCE(S) — this opening does not say how many of them are one observation'}`);
       for (const f of e.found) {
         // Two numbers, because they are not the same and the gap between them matters: how many
         // reported it, and how many distinct observations that actually is.
-        const nota = f.independientes !== undefined && f.independientes < f.sources
-          ? `  ← ${f.sources} sources, but only ${f.independientes} distinct observation(s)` : '';
-        console.log(`    ${madrid(f.time_ms).dia} ${madrid(f.time_ms).hora}  ${f.lat.toFixed(2)}, ${f.lon.toFixed(2)}  M${f.mag ?? '?'}  ${f.sources} source(s), ${indep(f)} independent${nota}`);
+        const nota = !Number.isInteger(f.independientes)
+          ? '  ← how many of these are ONE observation is not recorded'
+          : (f.independientes < f.sources ? `  ← ${f.sources} sources, but only ${f.independientes} distinct observation(s)` : '');
+        const cuantas = Number.isInteger(f.independientes) ? `, ${f.independientes} independent` : '';
+        console.log(`    ${madrid(f.time_ms).dia} ${madrid(f.time_ms).hora}  ${f.lat.toFixed(2)}, ${f.lon.toFixed(2)}  M${f.mag ?? '?'}  ${f.sources} source(s)${cuantas}${nota}`);
       }
       // Does the zone reach further than the earthquake supports? The opening cannot be trusted
       // to have checked itself, so this is recomputed here from the positions and magnitudes the
