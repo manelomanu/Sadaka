@@ -217,15 +217,27 @@ if (totalSats > 0 && pay.length > 0) {
   if (!/torsocks/.test(process.env.LD_PRELOAD || '')) console.log('\nNote: the recipients\' payment servers will see your IP address. To hide it, run this tool through Tor (torsocks).');
   console.log(`\nPaying ${porCabeza} sats each from your wallet (NWC)…`);
   // The loop (split frozen, no double payment, unknown outcomes, receipts written as it goes) is in pay-run.mjs.
-  const done = await payAll({
-    rows: pay, event, totalSats, dir: here, retryUncertain, newSplit,
-    resolve: (cobro, msats) => resolverCobro(cobro, msats),
-    payInvoice: (dest, msats) => nwcPagar(nwc, { ...dest, amountMsats: msats }),
-    // Asked only about payments a previous run left in doubt, and it moves no money: it asks
-    // your own wallet what became of that invoice, so an unknown outcome can be closed as paid
-    // against a proof instead of being repeated or written off.
-    lookupInvoice: (bolt11) => nwcConsultar(nwc, { bolt11 }),
-  });
+  // A refusal to start (another paying run holds the lock) arrives as an exception, because
+  // inside payAll it must be impossible to ignore. Here it has to read like every other refusal:
+  // a stack trace from the tool that pays looks like a crash, and what people do after a crash is
+  // run it again — which is the very thing the lock is there to stop. No money has moved at this
+  // point: the lock is taken before anything is read or paid.
+  let done;
+  try {
+    done = await payAll({
+      rows: pay, event, totalSats, dir: here, retryUncertain, newSplit,
+      resolve: (cobro, msats) => resolverCobro(cobro, msats),
+      payInvoice: (dest, msats) => nwcPagar(nwc, { ...dest, amountMsats: msats }),
+      // Asked only about payments a previous run left in doubt, and it moves no money: it asks
+      // your own wallet what became of that invoice, so an unknown outcome can be closed as paid
+      // against a proof instead of being repeated or written off.
+      lookupInvoice: (bolt11) => nwcConsultar(nwc, { bolt11 }),
+    });
+  } catch (e) {
+    console.log(`\nNOT PAYING: ${show(e?.message || String(e), 400)}`);
+    console.log('Nothing was paid in this run: this is refused before anything is read or sent.');
+    process.exit(1);
+  }
   if (done.refused) process.exit(1);
   console.log(`\nPaid ${done.paid}/${pay.length - done.late}` + (done.unknown ? `, ${done.unknown} with unknown outcome (check your wallet)` : '') + (done.failed ? `, ${done.failed} failed` : '') + `. Receipts in ${done.file}`);
   process.exit(done.paid === pay.length - done.late ? 0 : 1);
