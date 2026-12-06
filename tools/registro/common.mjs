@@ -1,7 +1,20 @@
 // Shared settings of the public record (prototype).
 // Relays are untrusted carriers: they can hide records, never forge them. To use others (for
 // instance an own relay), set SADAKA_RELAYS to a comma-separated list of wss:// addresses.
-const DEFAULT_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://offchain.pub'];
+// Measured, not chosen by reputation: `node probar-kind.mjs --kind=2178 --relays=<list>` publishes
+// a throwaway event and asks for it back by id AND by tag. On 6-dic-2026, of eleven well-known
+// public relays, these six took it and gave it back both ways; relay.nostr.band, relay.mostr.pub,
+// nostr.oxtr.dev, relay.nostr.bg and nostr-pub.wellorder.net could not even be connected to.
+//
+// This list is longer than the app's (SadakaConfig.RELAYS, still four), and that asymmetry is on
+// purpose while the app waits for its next release: a donor LOOKING in more places than the phone
+// PUBLISHED to costs nothing and can only find more — a relay can hide a record, never forge one.
+//
+// Taking a relay's "accepted" for durability is the mistake to avoid. Records from the evening of
+// 5-dic were served by only two of these the next morning. Which relays actually KEEP an event is
+// a different measurement, made by re-running the probe days later with --id, and the honest
+// answer today is that nobody should rely on any of them for it.
+const DEFAULT_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://offchain.pub', 'wss://nostr.mom', 'wss://relay.snort.social'];
 const envRelays = (process.env.SADAKA_RELAYS || '').split(',').map((r) => r.trim()).filter((r) => /^wss?:\/\/[^\s]+$/.test(r));
 export const RELAYS = envRelays.length ? [...new Set(envRelays)] : DEFAULT_RELAYS;
 // The Nostr kind of everything this protocol publishes: openings, closings and records, told
